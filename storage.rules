@@ -48,6 +48,14 @@ service firebase.storage {
         firestore.get(configPath).data.get('storagePhotosEnabled', false) == true;
     }
 
+    function operationalWritesAllowed() {
+      let maintenancePath = /databases/(default)/documents/system_locks/operational_maintenance;
+      let state = firestore.exists(maintenancePath)
+        ? firestore.get(maintenancePath).data.get('state', 'inactive')
+        : 'inactive';
+      return !(state in ['draining', 'active', 'restore_required']);
+    }
+
     function getShipment(shipmentId) {
       return firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data;
     }
@@ -88,7 +96,7 @@ service firebase.storage {
     // Comprobantes de encomiendas y firmas de entrega (restringidos a imágenes < 2MB)
     match /shipments/{shipmentId}/{allPaths=**} {
       allow read: if canAccessShipment(shipmentId);
-      allow create: if canAccessShipment(shipmentId) && (
+      allow create: if operationalWritesAllowed() && canAccessShipment(shipmentId) && (
         (isAdmin() || getUserRole() in ['secretaria', 'encargado_agencia', 'tesoreria']) ||
         (getUserRole() == 'conductor')
       ) && request.resource.size < 2 * 1024 * 1024
@@ -100,7 +108,7 @@ service firebase.storage {
     // Fotos de inventario de bienes fijos
     match /assets/{assetId}/{fileName} {
       allow read: if isAuthoritativeActiveUser() && (isAdmin() || getUserRole() in ['encargado_agencia', 'tesoreria']);
-      allow write: if isAuthoritativeActiveUser() && (isAdmin() || getUserRole() in ['encargado_agencia', 'tesoreria']);
+      allow write: if operationalWritesAllowed() && isAuthoritativeActiveUser() && (isAdmin() || getUserRole() in ['encargado_agencia', 'tesoreria']);
     }
 
     // Por defecto: denegar todo

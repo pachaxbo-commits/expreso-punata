@@ -20,6 +20,7 @@ const hosts = {
 const tests = {
   rules: { services: 'firestore,auth,storage', command: 'node --import ./scripts/firebase-emulator-env-guard.mjs --test --test-concurrency=1 tests/rules/*.test.mjs' },
   functions: { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/*.test.mjs' },
+  maintenance: { services: 'firestore,auth', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/operationalMaintenance.test.mjs' },
   'finance-authorization': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/cashShift.test.mjs functions/test/affiliateOperations.test.mjs functions/test/unionDebtAlerts.test.mjs functions/test/unionLoanBranchAccess.test.mjs functions/test/unionFineSecretaryCreation.test.mjs functions/test/collectMemberDueSecretary.test.mjs' },
   'report-scope': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/reports.test.mjs functions/test/commissionsAndConsumables.test.mjs' },
   'caja-lifecycle': { services: 'firestore,auth', command: 'node --import ./scripts/firebase-emulator-env-guard.mjs tests/e2e/runCajaLifecycle.mjs' },

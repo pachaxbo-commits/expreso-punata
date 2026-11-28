@@ -44,6 +44,7 @@ export const CLEANUP_INVENTORY = [
   { collection: 'ticket_templates', category: 'configuracion', label: 'Plantillas oficiales de impresión', deletable: false, protectedReason: 'Plantillas y versiones oficiales compartidas.' },
   { collection: 'system_config', category: 'configuracion', label: 'Configuración técnica e institucional', deletable: false, protectedReason: 'Ajustes indispensables para operar y mantener acceso al sistema.' },
   { collection: 'system_locks', category: 'control_backend', label: 'Candados administrativos', deletable: false, protectedReason: 'Bloqueos de concurrencia y reserva para operaciones administrativas.' },
+  { collection: 'operational_write_leases', category: 'control_backend', label: 'Leases de escritores operativos', deletable: false, protectedReason: 'Registro temporal de operaciones en curso necesario para drenar escritores antes del mantenimiento.' },
   { collection: 'user_retirement_operations', category: 'control_backend', label: 'Operaciones de baja de usuarios', deletable: false, protectedReason: 'Registro reanudable de bajas administrativas.' },
   { collection: 'user_deletion_operations', category: 'control_backend', label: 'Operaciones de eliminación de acceso', deletable: false, protectedReason: 'Registro reanudable de operaciones de identidad.' },
   { collection: 'support_cleanup_plans', category: 'control_backend', label: 'Planes de limpieza', deletable: false, protectedReason: 'Planes y digest necesarios para verificar operaciones.' },

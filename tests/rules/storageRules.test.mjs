@@ -63,3 +63,14 @@ test('Storage Rules: autenticaÃ§Ã£o, sucursal, inactividad y escritura', asy
   await assertFails(uploadBytes(ref(cbba, 'shipments/ship-punata-only/photo.png'), bytes, { contentType: 'image/png' }))
   await assertFails(deleteObject(ref(punata, 'shipments/ship-punata/photo.png')))
 })
+
+test('Storage Rules bloquean nuevas evidencias comerciales durante el mantenimiento global', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore()
+    await setDoc(doc(db, 'system_config', 'expreso_punata'), { storagePhotosEnabled: true })
+    await setDoc(doc(db, 'system_locks', 'operational_maintenance'), { state: 'active', operationId: 'maintenance-storage-test' })
+  })
+  const admin = testEnv.authenticatedContext('admin-storage').storage()
+  await assertFails(uploadBytes(ref(admin, 'shipments/ship-punata/maintenance-blocked.png'), new Uint8Array([137, 80, 78, 71]), { contentType: 'image/png' }))
+  await assertFails(uploadBytes(ref(admin, 'assets/maintenance-blocked.png'), new Uint8Array([1]), { contentType: 'image/png' }))
+})
