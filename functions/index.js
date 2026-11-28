@@ -7,6 +7,7 @@ import { getStorage } from 'firebase-admin/storage'
 import { onCall, HttpsError } from 'firebase-functions/v2/https'
 import { createSupportFunctions } from './supportCenter.js'
 import { createOperationalMaintenanceFunctions, createOperationalWriteCallable } from './operationalMaintenance.js'
+import { createRecursiveFirestoreBackupFunctions } from './recursiveFirestoreBackup.js'
 import { createUserSecurityFunctions } from './userSecurity.js'
 import { createB4SettingsFunctions } from './b4Settings.js'
 import { createTicketTemplateFunctions } from './ticketTemplates.js'
@@ -33,6 +34,7 @@ export const { getOfficialPrinterPolicy, saveOfficialPrinterPolicy } = createPri
 export const { getSupportOverview, getSupportConfiguration, updateSupportConfiguration, listSupportDiagnostics, recordSupportDiagnostic, reportClientDiagnostic, updateSupportDiagnostic, getSupportCleanupInventory, simulateSupportCleanup, getSupportCleanupPlan, listSupportCleanupOperations, executeSupportCleanup, restoreSupportCleanup } = createSupportFunctions(db, authAdmin)
 export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
 export const { getOperationalMaintenanceStatus, beginOperationalMaintenance, confirmOperationalMaintenance, abortOperationalMaintenance } = createOperationalMaintenanceFunctions(db)
+export const { createSupportFullBackup, restoreSupportFullBackup } = createRecursiveFirestoreBackupFunctions(db, authAdmin)
 
 // Transitional access for legacy profiles. New administrators require both agencies.
 function isOperationalAdmin(profile) {
