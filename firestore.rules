@@ -284,7 +284,7 @@ service cloud.firestore {
       allow read: if isActive() && (
         resource.data.get('operatorUid', '') == request.auth.uid ||
         (getUserRole() == 'encargado_agencia' && isBranchAllowed(resource.data.get('branchId', ''))) ||
-        getUserRole() in ['directiva_admin', 'tesoreria'] ||
+        isAdmin() || getUserRole() == 'tesoreria' ||
         (getUserRole() == 'secretaria' && isBranchAllowed(resource.data.get('branchId', '')))
       );
 

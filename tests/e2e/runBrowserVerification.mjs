@@ -112,6 +112,9 @@ async function runE2E() {
     const page = context.pages()[0] || await context.newPage()
     page.on('console', (msg) => console.log('[Browser Console]', msg.type(), msg.text()))
     page.on('pageerror', (err) => console.log('[Browser Error]', err.message, '\nStack:', err.stack))
+    page.on('response', response => {
+      if (response.status() >= 400) console.log('[Browser HTTP]', response.status(), response.request().method(), response.url())
+    })
 
     // 1. Cargar aplicación
     console.log('[E2E] Navegando a la aplicación...')
