@@ -8,6 +8,7 @@ import { createRecursiveFirestoreBackup, restoreRecursiveFirestoreBackup } from 
 import { createFullOperationalResetFunctions } from '../fullOperationalReset.js'
 import { CLEANUP_INVENTORY } from '../cleanupInventory.js'
 import { getStorageBucketName } from '../storageConfig.js'
+import { uploadShipmentStoragePhoto } from '../index.js'
 
 if (getApps().length === 0) initializeApp()
 const db = getFirestore()
@@ -149,6 +150,22 @@ test('restablecimiento bloquea evidencia en Firebase Storage porque el respaldo 
   assert.equal(preview.storageObjectCount, 1)
   assert.ok(preview.conflicts.some(conflict => conflict.path.startsWith('firebase-storage://') && /archiv/.test(conflict.reason)))
   assert.equal((await object.exists())[0], true)
+})
+
+test('carga de evidencia usa lease operativo y se bloquea al iniciar mantenimiento', async () => {
+  const shipmentId = 'lease-protected-shipment'
+  await db.collection('shipments').doc(shipmentId).set({ originBranchId: 'punata', destinationBranchId: 'cochabamba', status: 'received' })
+  await db.collection('system_config').doc('expreso_punata').set({ storagePhotosEnabled: true })
+  const base64 = Buffer.from('synthetic image evidence').toString('base64')
+  const uploaded = await uploadShipmentStoragePhoto.run(request({ shipmentId, contentType: 'image/png', base64, originalFileName: 'evidencia.png' }))
+  assert.equal(uploaded.sizeBytes, Buffer.from(base64, 'base64').length)
+  assert.match(uploaded.storagePath, new RegExp(`^shipments/${shipmentId}/storage/`))
+  assert.equal((await storageBucket.file(uploaded.storagePath).exists())[0], true)
+
+  const maintenanceId = await activateMaintenance()
+  await assert.rejects(() => uploadShipmentStoragePhoto.run(request({ shipmentId, contentType: 'image/png', base64, originalFileName: 'otra.png' })), { code: 'failed-precondition' })
+  assert.equal((await db.collection('operational_write_leases').get()).size, 0)
+  assert.equal((await db.doc(OPERATIONAL_MAINTENANCE_PATH).get()).data().operationId, maintenanceId)
 })
 
 test('restablecimiento reanuda el mismo plan tras un lote parcial sin repetir borrados', async () => {

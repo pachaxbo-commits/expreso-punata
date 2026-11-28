@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { getApps, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { createOperationalMaintenanceFunctions, createOperationalWriteCallable, OPERATIONAL_MAINTENANCE_PATH, OPERATIONAL_WRITE_CALLABLE_NAMES, OPERATIONAL_WRITE_LEASES } from '../operationalMaintenance.js'
+import { assertOperationalWritersDrained, createOperationalMaintenanceFunctions, createOperationalWriteCallable, OPERATIONAL_MAINTENANCE_PATH, OPERATIONAL_WRITE_CALLABLE_NAMES, OPERATIONAL_WRITE_LEASES } from '../operationalMaintenance.js'
 
 if (getApps().length === 0) initializeApp()
 const db = getFirestore()
@@ -12,13 +12,22 @@ const operatorUid = 'maintenance-operator'
 const auth = uid => ({ uid, token: { auth_time: Math.floor(Date.now() / 1000) } })
 const request = (uid, data = {}) => ({ auth: auth(uid), data })
 const maintenance = createOperationalMaintenanceFunctions(db)
+const productionMaintenance = createOperationalMaintenanceFunctions(db, { GCLOUD_PROJECT: 'expreso-punata-dev' })
 
 test('el manifiesto de escritores cubre cada callable de mutación comercial identificado', async () => {
   const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
-  assert.equal(OPERATIONAL_WRITE_CALLABLE_NAMES.length, 49)
+  const backupSource = await readFile(new URL('../recursiveFirestoreBackup.js', import.meta.url), 'utf8')
+  const resetSource = await readFile(new URL('../fullOperationalReset.js', import.meta.url), 'utf8')
+  const dispatchSource = await readFile(new URL('../../src/services/dispatchService.ts', import.meta.url), 'utf8')
+  const storageRules = await readFile(new URL('../../storage.rules', import.meta.url), 'utf8')
+  assert.equal(OPERATIONAL_WRITE_CALLABLE_NAMES.length, 50)
   for (const name of OPERATIONAL_WRITE_CALLABLE_NAMES) {
     assert.match(source, new RegExp(`export const ${name} = createOperationalWriteCallable\\(db, '${name}',`), `${name} debe tomar un lease antes de escribir`)
   }
+  assert.match(backupSource, /assertOperationalWritersDrained\(db\)/, 'el respaldo integral debe bloquear todos los leases vivos')
+  assert.match(resetSource, /assertOperationalWritersDrained\(db\)/, 'el restablecimiento integral debe bloquear todos los leases vivos')
+  assert.doesNotMatch(dispatchSource, /uploadBytes\s*\(/, 'el cliente no debe subir evidencia directamente a Storage')
+  assert.match(storageRules, /allow create: if false;/, 'Storage debe denegar uploads directos que no toman lease')
 })
 
 beforeEach(async () => {
@@ -53,15 +62,21 @@ test('maintenance gate drains active business writes, blocks new calls, and requ
   })
   const running = write.run(request(operatorUid))
   await enteredPromise
+  const [liveLease] = (await db.collection(OPERATIONAL_WRITE_LEASES).where('functionName', '==', 'syntheticBusinessWrite').get()).docs
+  await liveLease.ref.update({ leaseUntilMs: Date.now() - 1, heartbeatAtMs: Date.now() - 91_000 })
   const draining = await startDrain()
   assert.equal(draining.state, 'draining')
   assert.equal(draining.activeWriters, 1)
+  assert.equal(draining.activeWriterDetails[0].heartbeatStale, true)
+  assert.equal(draining.activeWriterDetails[0].recoverable, false)
+  await assert.rejects(() => assertOperationalWritersDrained(db), { code: 'failed-precondition' })
   await assert.rejects(() => write.run(request(operatorUid)), { code: 'failed-precondition' })
   const earlyConfirm = await maintenance.confirmOperationalMaintenance.run(request(adminUid, { operationId: draining.operationId, confirmation: `CONFIRMAR MANTENIMIENTO ${draining.operationId}` }))
   assert.equal(earlyConfirm.state, 'draining')
   assert.equal(earlyConfirm.activeWriters, 1)
   finishWrite()
   assert.deepEqual(await running, { written: true })
+  assert.equal((await liveLease.ref.get()).exists, false)
   const active = await maintenance.confirmOperationalMaintenance.run(request(adminUid, { operationId: draining.operationId, confirmation: `CONFIRMAR MANTENIMIENTO ${draining.operationId}` }))
   assert.equal(active.state, 'active')
   assert.equal((await db.collection('shipments').doc('maintenance-after-drain').get()).exists, true)
@@ -104,4 +119,59 @@ test('only a current institutional administrator can activate maintenance; drain
   const aborted = await maintenance.abortOperationalMaintenance.run(request(adminUid, { operationId: draining.operationId, confirmation: `ABORTAR MANTENIMIENTO ${draining.operationId}` }))
   assert.equal(aborted.state, 'aborted')
   assert.equal((await maintenance.getOperationalMaintenanceStatus.run(request(operatorUid))).state, 'aborted')
+})
+
+test('Production permite consultar el estado, pero no iniciar ni confirmar mantenimiento destructivo', async () => {
+  const status = await productionMaintenance.getOperationalMaintenanceStatus.run(request(adminUid))
+  assert.equal(status.environment, 'Production')
+  assert.equal(status.maintenanceActivationAvailable, false)
+  await assert.rejects(() => productionMaintenance.beginOperationalMaintenance.run(request(adminUid, {
+    reason: 'Intento de inicio bloqueado por Production', confirmation: 'ACTIVAR MANTENIMIENTO',
+  })), { code: 'failed-precondition' })
+  assert.equal((await db.doc(OPERATIONAL_MAINTENANCE_PATH).get()).exists, false)
+  await db.doc(OPERATIONAL_MAINTENANCE_PATH).set({ state: 'draining', operationId: 'legacy-prod-drain' })
+  await assert.rejects(() => productionMaintenance.confirmOperationalMaintenance.run(request(adminUid, {
+    operationId: 'legacy-prod-drain', confirmation: 'CONFIRMAR MANTENIMIENTO legacy-prod-drain',
+  })), { code: 'failed-precondition' })
+  assert.equal((await db.doc(OPERATIONAL_MAINTENANCE_PATH).get()).data().state, 'draining')
+})
+
+test('lease vencido solo se recupera tras el hard deadline y la recuperación queda auditada', async () => {
+  const startedAtMs = Date.now() - 20 * 60_000
+  const leaseRef = db.collection(OPERATIONAL_WRITE_LEASES).doc('expired-synthetic-lease')
+  await leaseRef.set({ functionName: 'syntheticCrashedWriter', state: 'running', startedAtMs,
+    startedAtIso: new Date(startedAtMs).toISOString(), heartbeatAtMs: startedAtMs,
+    leaseUntilMs: startedAtMs + 90_000, hardDeadlineMs: Date.now() - 180_001, timeoutSeconds: 1 })
+  const draining = await startDrain()
+  assert.equal(draining.activeWriters, 1)
+  assert.equal(draining.activeWriterDetails[0].recoverable, true)
+  const recoveryRequest = { operationId: draining.operationId, leaseId: leaseRef.id,
+    reason: 'Instancia excedió su límite máximo y el margen de recuperación.', confirmation: `RECUPERAR LEASE ${leaseRef.id}` }
+  await assert.rejects(() => maintenance.recoverExpiredOperationalWriteLease.run(request(operatorUid, recoveryRequest)), { code: 'permission-denied' })
+  const recovered = await maintenance.recoverExpiredOperationalWriteLease.run(request(adminUid, recoveryRequest))
+  assert.equal(recovered.state, 'recovered')
+  assert.equal((await leaseRef.get()).exists, false)
+  const audit = await db.collection('audit_logs').where('action', '==', 'OPERATIONAL_WRITE_LEASE_RECOVERED').where('leaseId', '==', leaseRef.id).get()
+  assert.equal(audit.size, 1)
+  const active = await maintenance.confirmOperationalMaintenance.run(request(adminUid, {
+    operationId: draining.operationId, confirmation: `CONFIRMAR MANTENIMIENTO ${draining.operationId}`,
+  }))
+  assert.equal(active.state, 'active')
+})
+
+test('lease legacy con TTL vencido sigue bloqueando hasta superar timeout máximo y margen', async () => {
+  const startedAtMs = Date.now() - 13 * 60_000
+  const leaseRef = db.collection(OPERATIONAL_WRITE_LEASES).doc('legacy-expired-synthetic-lease')
+  await leaseRef.set({ functionName: 'legacyWriter', startedAtIso: new Date(startedAtMs).toISOString(),
+    expiresAtMs: startedAtMs + 12 * 60_000 })
+  const draining = await startDrain()
+  assert.equal(draining.activeWriters, 1)
+  assert.equal(draining.activeWriterDetails[0].legacy, true)
+  assert.equal(draining.activeWriterDetails[0].recoverable, false)
+  await assert.rejects(() => maintenance.recoverExpiredOperationalWriteLease.run(request(adminUid, {
+    operationId: draining.operationId, leaseId: leaseRef.id,
+    reason: 'Legacy lease TTL vencido, pero el límite de función no venció.',
+    confirmation: `RECUPERAR LEASE ${leaseRef.id}`,
+  })), { code: 'failed-precondition' })
+  assert.equal((await leaseRef.get()).exists, true)
 })

@@ -42,20 +42,6 @@ service firebase.storage {
       return isAuthoritativeActiveUser() && (getUserRole() == 'tesoreria' || isAdmin());
     }
 
-    function shipmentPhotosEnabled() {
-      let configPath = /databases/(default)/documents/system_config/expreso_punata;
-      return firestore.exists(configPath) &&
-        firestore.get(configPath).data.get('storagePhotosEnabled', false) == true;
-    }
-
-    function operationalWritesAllowed() {
-      let maintenancePath = /databases/(default)/documents/system_locks/operational_maintenance;
-      let state = firestore.exists(maintenancePath)
-        ? firestore.get(maintenancePath).data.get('state', 'inactive')
-        : 'inactive';
-      return !(state in ['draining', 'active', 'restore_required']);
-    }
-
     function getShipment(shipmentId) {
       return firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data;
     }
@@ -96,19 +82,19 @@ service firebase.storage {
     // Comprobantes de encomiendas y firmas de entrega (restringidos a imágenes < 2MB)
     match /shipments/{shipmentId}/{allPaths=**} {
       allow read: if canAccessShipment(shipmentId);
-      allow create: if operationalWritesAllowed() && canAccessShipment(shipmentId) && (
-        (isAdmin() || getUserRole() in ['secretaria', 'encargado_agencia', 'tesoreria']) ||
-        (getUserRole() == 'conductor')
-      ) && request.resource.size < 2 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*')
-        && shipmentPhotosEnabled();
+      // All evidence writes go through uploadShipmentStoragePhoto or a
+      // business callable that holds an operational writer lease. Direct
+      // Storage SDK uploads cannot participate in maintenance draining.
+      allow create: if false;
       allow update, delete: if false;
     }
 
     // Fotos de inventario de bienes fijos
     match /assets/{assetId}/{fileName} {
       allow read: if isAuthoritativeActiveUser() && (isAdmin() || getUserRole() in ['encargado_agencia', 'tesoreria']);
-      allow write: if operationalWritesAllowed() && isAuthoritativeActiveUser() && (isAdmin() || getUserRole() in ['encargado_agencia', 'tesoreria']);
+      // Asset photos currently have no client upload flow; keep the path
+      // closed until writes can be routed through an operational lease.
+      allow write: if false;
     }
 
     // Por defecto: denegar todo

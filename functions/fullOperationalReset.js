@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { getStorage } from 'firebase-admin/storage'
-import { OPERATIONAL_MAINTENANCE_PATH, OPERATIONAL_WRITE_LEASES } from './operationalMaintenance.js'
+import { assertOperationalWritersDrained, OPERATIONAL_MAINTENANCE_PATH } from './operationalMaintenance.js'
 import { CLEANUP_INVENTORY } from './cleanupInventory.js'
 import { firestoreValueHash, readBackupRecords, verifyBackupRecords } from './recursiveFirestoreBackup.js'
 import { getStorageBucketName } from './storageConfig.js'
@@ -185,14 +185,11 @@ function publicPreview(plan, scan, emulator) {
 }
 
 async function assertMaintenance(db, operationId, { allowRecovery = false } = {}) {
-  const [lock, leases] = await Promise.all([
-    db.doc(OPERATIONAL_MAINTENANCE_PATH).get(),
-    db.collection(OPERATIONAL_WRITE_LEASES).where('expiresAtMs', '>', Date.now()).limit(1).get(),
-  ])
+  const lock = await db.doc(OPERATIONAL_MAINTENANCE_PATH).get()
   const state = lock.data()
   const validState = state?.state === 'active' || allowRecovery && state?.state === 'restore_required' && state?.resetOperationId === operationId
   if (!lock.exists || !validState || state?.operationId !== operationId) throw new HttpsError('failed-precondition', 'La barrera de mantenimiento no está activa para esta operación.')
-  if (!leases.empty) throw new HttpsError('failed-precondition', 'Todavía hay operaciones comerciales en curso.')
+  await assertOperationalWritersDrained(db)
   return state
 }
 

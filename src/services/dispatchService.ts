@@ -8,7 +8,7 @@ import {
   limit,
 } from 'firebase/firestore'
 import { observedHttpsCallable as httpsCallable } from '../firebase/observedCallable.ts'
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage'
+import { getDownloadURL, ref } from 'firebase/storage'
 import { storagePhotosEnabled } from '../config/features.ts'
 import { db, functions, storage } from '../firebase/config.ts'
 import type {
@@ -154,11 +154,21 @@ export async function uploadShipmentStoragePhoto(shipmentId: string, file: File)
   }
   if (!file.type.startsWith('image/')) throw new Error('La evidencia debe ser una imagen.')
   if (file.size > 2 * 1024 * 1024) throw new Error('La fotografía no puede superar 2 MB.')
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const suffix = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  const storagePath = `shipments/${shipmentId}/storage/${suffix}-${safeName}`
-  await uploadBytes(ref(storage, storagePath), file, { contentType: file.type })
-  return { storagePath, contentType: file.type, sizeBytes: file.size, originalFileName: file.name }
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  const callable = httpsCallable<{ shipmentId: string; contentType: string; base64: string; originalFileName: string }, {
+    storagePath: string
+    contentType: string
+    sizeBytes: number
+    originalFileName: string
+    sha256: string
+  }>(functions, 'uploadShipmentStoragePhoto')
+  const result = await callable({ shipmentId, contentType: file.type, base64: btoa(binary), originalFileName: file.name })
+  return result.data
 }
 
 export async function getShipmentStoragePhotoUrl(storagePath: string) {

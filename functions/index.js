@@ -34,7 +34,7 @@ export const { getShipmentTicketTemplate, saveShipmentTicketTemplate, getDocumen
 export const { getOfficialPrinterPolicy, saveOfficialPrinterPolicy } = createPrinterPolicyFunctions(db, authAdmin, isOperationalAdmin)
 export const { getSupportOverview, getSupportConfiguration, updateSupportConfiguration, listSupportDiagnostics, recordSupportDiagnostic, reportClientDiagnostic, updateSupportDiagnostic, getSupportCleanupInventory, simulateSupportCleanup, getSupportCleanupPlan, listSupportCleanupOperations, executeSupportCleanup, restoreSupportCleanup } = createSupportFunctions(db, authAdmin)
 export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
-export const { getOperationalMaintenanceStatus, beginOperationalMaintenance, confirmOperationalMaintenance, abortOperationalMaintenance } = createOperationalMaintenanceFunctions(db)
+export const { getOperationalMaintenanceStatus, beginOperationalMaintenance, confirmOperationalMaintenance, abortOperationalMaintenance, recoverExpiredOperationalWriteLease } = createOperationalMaintenanceFunctions(db)
 export const { createSupportFullBackup, restoreSupportFullBackup, listSupportFullBackups } = createRecursiveFirestoreBackupFunctions(db, authAdmin)
 export const { simulateSupportFullReset, executeSupportFullReset, finishOperationalMaintenance } = createFullOperationalResetFunctions(db)
 
@@ -86,6 +86,50 @@ export const ensureLocalUserProfile = onCall({ cors: true }, async (request) => 
 
   await userRef.create(profile)
   return { created: true, profile }
+})
+
+// Shipment evidence uploads pass through the same draining lease as the
+// related operational writes; Firebase Storage Rules deny direct client uploads.
+export const uploadShipmentStoragePhoto = createOperationalWriteCallable(db, 'uploadShipmentStoragePhoto', { cors: true }, async request => {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para cargar evidencia de almacén.')
+  const profile = await getAuthenticatedCallerProfile(request)
+  if (profile.isActive !== true || request.auth.token?.isActive === false
+    || !['secretaria', 'encargado_agencia', 'tesoreria', 'conductor'].includes(profile.role) && !isOperationalAdmin(profile)) {
+    throw new HttpsError('permission-denied', 'Su perfil no puede cargar evidencia operativa.')
+  }
+  const { shipmentId, contentType, base64, originalFileName } = request.data || {}
+  if (typeof shipmentId !== 'string' || !shipmentId.trim() || shipmentId.includes('/') || shipmentId.includes('..')) {
+    throw new HttpsError('invalid-argument', 'Seleccione una encomienda válida para adjuntar evidencia.')
+  }
+  if (typeof contentType !== 'string' || !/^image\/[a-zA-Z0-9.+-]+$/.test(contentType)) {
+    throw new HttpsError('invalid-argument', 'La evidencia debe ser una imagen con tipo MIME válido.')
+  }
+  if (typeof base64 !== 'string' || !base64.length || base64.length > Math.ceil(2 * 1024 * 1024 * 4 / 3) + 8 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) {
+    throw new HttpsError('invalid-argument', 'La fotografía no es Base64 válida o supera el máximo de 2 MB.')
+  }
+  const buffer = Buffer.from(base64, 'base64')
+  if (buffer.length > 2 * 1024 * 1024 || buffer.toString('base64') !== base64) {
+    throw new HttpsError('invalid-argument', 'La fotografía supera el máximo de 2 MB o no tiene una codificación íntegra.')
+  }
+  const shipmentRef = db.collection('shipments').doc(shipmentId)
+  const [shipmentSnap, settingsSnap] = await Promise.all([
+    shipmentRef.get(), db.collection('system_config').doc('expreso_punata').get(),
+  ])
+  if (!shipmentSnap.exists) throw new HttpsError('not-found', 'No se encontró la encomienda asociada a la evidencia.')
+  const shipment = shipmentSnap.data() || {}
+  const isAdmin = isOperationalAdmin(profile)
+  const inBranch = [shipment.originBranchId, shipment.destinationBranchId].includes(profile.primaryBranchId)
+  const assignedDriver = profile.role === 'conductor' && (shipment.assignedVehicle?.driverUid === request.auth.uid || shipment.collectedByDriverUid === request.auth.uid)
+  if (!isAdmin && profile.role !== 'tesoreria' && !inBranch && !assignedDriver) {
+    throw new HttpsError('permission-denied', 'No tiene acceso a la encomienda en esta sucursal.')
+  }
+  if (settingsSnap.data()?.storagePhotosEnabled !== true) throw new HttpsError('failed-precondition', 'La evidencia fotográfica de almacén no está habilitada en la configuración oficial.')
+  const safeName = String(originalFileName || 'evidencia').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100) || 'evidencia'
+  const storagePath = `shipments/${shipmentId}/storage/${crypto.randomUUID()}-${safeName}`
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex')
+  const file = storageAdmin.bucket(getStorageBucketName()).file(storagePath)
+  await file.save(buffer, { resumable: false, metadata: { contentType, metadata: { sha256, uploadedByUid: request.auth.uid, shipmentId } } })
+  return { storagePath, contentType, sizeBytes: buffer.length, originalFileName: safeName, sha256 }
 })
 
 // Tarifas referenciales de desarrollo (no oficiales ni confirmadas con Expreso Punata)

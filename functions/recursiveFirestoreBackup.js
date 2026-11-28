@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import readline from 'node:readline'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { Timestamp, GeoPoint, DocumentReference } from 'firebase-admin/firestore'
-import { OPERATIONAL_MAINTENANCE_PATH, OPERATIONAL_WRITE_LEASES } from './operationalMaintenance.js'
+import { assertOperationalWritersDrained, OPERATIONAL_MAINTENANCE_PATH } from './operationalMaintenance.js'
 
 const BACKUPS = 'support_cleanup_backups'
 const BACKUP_LOGS = 'support_cleanup_backup_logs'
@@ -160,16 +160,13 @@ async function collectDocumentTree(doc, context) {
 }
 
 async function assertMaintenanceDrained(db, operationId, allowRecovery = false) {
-  const [maintenance, leases] = await Promise.all([
-    db.doc(OPERATIONAL_MAINTENANCE_PATH).get(),
-    db.collection(OPERATIONAL_WRITE_LEASES).where('expiresAtMs', '>', Date.now()).limit(1).get(),
-  ])
+  const maintenance = await db.doc(OPERATIONAL_MAINTENANCE_PATH).get()
   const state = maintenance.data()
   const validState = state?.state === 'active' || allowRecovery && state?.state === 'restore_required' && state?.resetStarted === true
   if (!maintenance.exists || !validState || (operationId && state.operationId !== operationId)) {
     throw new HttpsError('failed-precondition', 'El respaldo integral requiere mantenimiento global activo y confirmado.')
   }
-  if (!leases.empty) throw new HttpsError('failed-precondition', 'Hay operaciones comerciales en curso; espere a que el drenaje termine antes de respaldar.')
+  await assertOperationalWritersDrained(db)
 }
 
 async function appendBackupEvent(db, backupId, event) {
