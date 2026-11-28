@@ -8,6 +8,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https'
 import { createSupportFunctions } from './supportCenter.js'
 import { createOperationalMaintenanceFunctions, createOperationalWriteCallable } from './operationalMaintenance.js'
 import { createRecursiveFirestoreBackupFunctions } from './recursiveFirestoreBackup.js'
+import { createFullOperationalResetFunctions } from './fullOperationalReset.js'
 import { createUserSecurityFunctions } from './userSecurity.js'
 import { createB4SettingsFunctions } from './b4Settings.js'
 import { createTicketTemplateFunctions } from './ticketTemplates.js'
@@ -35,6 +36,7 @@ export const { getSupportOverview, getSupportConfiguration, updateSupportConfigu
 export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
 export const { getOperationalMaintenanceStatus, beginOperationalMaintenance, confirmOperationalMaintenance, abortOperationalMaintenance } = createOperationalMaintenanceFunctions(db)
 export const { createSupportFullBackup, restoreSupportFullBackup, listSupportFullBackups } = createRecursiveFirestoreBackupFunctions(db, authAdmin)
+export const { simulateSupportFullReset, executeSupportFullReset, finishOperationalMaintenance } = createFullOperationalResetFunctions(db)
 
 // Transitional access for legacy profiles. New administrators require both agencies.
 function isOperationalAdmin(profile) {

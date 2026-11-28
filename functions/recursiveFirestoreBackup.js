@@ -9,7 +9,7 @@ const BACKUPS = 'support_cleanup_backups'
 const BACKUP_LOGS = 'support_cleanup_backup_logs'
 const MAX_DOCUMENTS = 50_000
 const BATCH_SIZE = 150
-const SKIP_ROOTS = new Set([BACKUPS, BACKUP_LOGS, 'support_cleanup_restores'])
+const SKIP_ROOTS = new Set([BACKUPS, BACKUP_LOGS, 'support_cleanup_restores', 'system_locks', 'operational_write_leases', 'support_cleanup_plans', 'support_cleanup_operations'])
 
 function canonical(value) {
   if (value === null || typeof value !== 'object') return value
@@ -159,13 +159,14 @@ async function collectDocumentTree(doc, context) {
   }
 }
 
-async function assertMaintenanceDrained(db, operationId) {
+async function assertMaintenanceDrained(db, operationId, allowRecovery = false) {
   const [maintenance, leases] = await Promise.all([
     db.doc(OPERATIONAL_MAINTENANCE_PATH).get(),
     db.collection(OPERATIONAL_WRITE_LEASES).where('expiresAtMs', '>', Date.now()).limit(1).get(),
   ])
   const state = maintenance.data()
-  if (!maintenance.exists || state?.state !== 'active' || (operationId && state.operationId !== operationId)) {
+  const validState = state?.state === 'active' || allowRecovery && state?.state === 'restore_required' && state?.resetStarted === true
+  if (!maintenance.exists || !validState || (operationId && state.operationId !== operationId)) {
     throw new HttpsError('failed-precondition', 'El respaldo integral requiere mantenimiento global activo y confirmado.')
   }
   if (!leases.empty) throw new HttpsError('failed-precondition', 'Hay operaciones comerciales en curso; espere a que el drenaje termine antes de respaldar.')
@@ -231,7 +232,7 @@ export function verifyBackupRecords(records) {
 }
 
 export async function restoreRecursiveFirestoreBackup(db, { backupId, operatorUid, maintenanceOperationId, onProgress = async () => {} } = {}) {
-  await assertMaintenanceDrained(db, maintenanceOperationId)
+  await assertMaintenanceDrained(db, maintenanceOperationId, true)
   const backupRef = db.collection(BACKUPS).doc(backupId)
   const manifestSnapshot = await backupRef.get()
   const manifest = manifestSnapshot.data()
@@ -308,6 +309,7 @@ export function createRecursiveFirestoreBackupFunctions(db, authAdmin, runtimeEn
     const profile = (await db.collection('users').doc(request.auth.uid).get()).data()
     const isInstitutionalAdmin = profile?.role === 'directiva_admin' || profile?.role === 'afiliado_admin'
       && ['punata', 'cochabamba'].every(branch => profile.allowedBranchIds?.includes(branch))
+      && ['punata', 'cochabamba'].includes(profile.primaryBranchId)
     const support = profile?.role === 'soporte_pachax'
     if (profile?.isActive !== true || (!isInstitutionalAdmin && !support)) throw new HttpsError('permission-denied', 'Se requiere una cuenta institucional o de soporte activa.')
     if (recent) {
@@ -328,7 +330,11 @@ export function createRecursiveFirestoreBackupFunctions(db, authAdmin, runtimeEn
     return result
   })
   const restoreSupportFullBackup = onCall({ cors: true, timeoutSeconds: 540, memory: '1GiB' }, async request => {
-    await authenticate(request, true)
+    const profile = await authenticate(request, true)
+    if (!['directiva_admin', 'afiliado_admin'].includes(profile?.role)
+      || profile?.role === 'afiliado_admin' && !['punata', 'cochabamba'].every(branch => profile.allowedBranchIds?.includes(branch))) {
+      throw new HttpsError('permission-denied', 'Solo un administrador institucional autorizado puede restaurar el respaldo integral.')
+    }
     const { backupId, operationId, confirmation } = request.data || {}
     if (typeof backupId !== 'string' || typeof operationId !== 'string' || confirmation !== `RESTAURAR COMPLETO ${backupId}`) throw new HttpsError('invalid-argument', 'Confirme el ID exacto del respaldo para restaurarlo.')
     return restoreRecursiveFirestoreBackup(db, { backupId, operatorUid: request.auth.uid, maintenanceOperationId: operationId })

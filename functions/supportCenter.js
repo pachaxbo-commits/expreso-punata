@@ -71,7 +71,7 @@ export function createSupportFunctions(db, authAdmin = null, runtimeEnv = proces
     const c = versioned ? { defaultType: versioned.enabled ? versioned.type : null, defaultValue: versioned.value } : config.data()?.commissions || {}
     const value = Number(c.defaultValue)
     const validRule = ['percentage', 'fixed_per_shipment'].includes(c.defaultType) && Number.isFinite(value) && value > 0 && (c.defaultType !== 'percentage' || value <= 100)
-    return { services: { functions: 'disponible', firestore: 'disponible' }, commissionsConfigured: config.data()?.status === 'configured' && config.data()?.isOfficial === true && validRule, cleanupEnvironment: inEmulators() ? 'emulador' : 'no disponible en producción' }
+    return { services: { functions: 'disponible', firestore: 'disponible' }, commissionsConfigured: config.data()?.status === 'configured' && config.data()?.isOfficial === true && validRule, cleanupEnvironment: inEmulators() ? 'emulador' : 'Production · solo vista previa' }
   })
   const getSupportConfiguration = onCall({ cors: true }, async request => {
     if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión.')

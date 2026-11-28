@@ -96,7 +96,7 @@ test('la vista previa fuera del emulador identifica procedencia desconocida y nu
   await registerSyntheticTestRecord(db, 'shipments', id, (await db.collection('shipments').doc(id).get()).data(), `prod-preview-${suffix()}`)
   const productionRequest = { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'phone' } } }, rawRequest: { headers: { authorization: 'Bearer verified-token' } }, data: { categories: ['encomiendas'], ids: [id] } }
   const preview = await functions.simulateSupportCleanup.run(productionRequest)
-  assert.equal(preview.environment, 'no disponible en producción')
+  assert.equal(preview.environment, 'Production · solo vista previa')
   assert.equal(preview.ready, false)
   assert.equal(preview.records.length, 0)
   assert.match(preview.exclusions[0].reason, /procedencia registrada/)
@@ -154,6 +154,57 @@ test('inventario muestra colecciones operativas y clasifica libros protegidos', 
   await assert.rejects(() => simulateSupportCleanup.run(request({ categories: ['inventado'] })), { code: 'invalid-argument' })
   await assert.rejects(() => simulateSupportCleanup.run(request({ categories: ['usuarios'] })), { code: 'invalid-argument' })
   await assert.rejects(() => simulateSupportCleanup.run(request({ categories: ['configuracion'] })), { code: 'invalid-argument' })
+})
+
+test('preparar sistema inspecciona categorías operativas completas y bloquea dependencias financieras sin conciliación', async () => {
+  const shipmentId = `PUN-FULL-${suffix()}`
+  const shipment = { id: shipmentId, trackingCode: shipmentId, originBranchId: 'punata', destinationBranchId: 'cochabamba', status: 'received', paymentStatus: 'paid', createdAtIso: '2026-03-01T10:00:00.000Z' }
+  await db.collection('shipments').doc(shipmentId).set(shipment)
+  await registerSyntheticTestRecord(db, 'shipments', shipmentId, shipment, `full-reset-${suffix()}`)
+  await db.collection('financial_movements').doc(`movement-${shipmentId}`).set({ shipmentId, branchId: 'punata', amountCents: 1500, shiftId: 'shift-closed' })
+  await db.collection('cash_shifts').doc('shift-closed').set({ branchId: 'punata', status: 'closed', expectedCashCents: 1500 })
+  const inventory = await getSupportCleanupInventory.run(request({}))
+  const categories = [...new Set(inventory.categories.filter(item => item.selectable).map(item => item.category))]
+  const plan = await simulateSupportCleanup.run(request({ mode: 'full_reset', categories }))
+  assert.equal(plan.mode, 'full_reset')
+  assert.equal(plan.state, 'bloqueado')
+  assert.equal(plan.ready, false)
+  assert.ok(plan.exclusions.some(item => item.collection === 'financial_movements'))
+  assert.ok(plan.conflicts.some(item => /libro financiero|Origen no verificado|conciliación integral/i.test(item.reason)))
+  assert.ok(plan.modeBlockers.some(item => /saldos derivados|correlativos|referencias/i.test(item)))
+  assert.equal((await db.collection('shipments').doc(shipmentId).get()).exists, true)
+  assert.equal((await db.collection('users').doc(uid).get()).exists, true)
+})
+
+test('el inventario paginado cuenta más de 500 documentos y el restablecimiento detecta colecciones desconocidas', async () => {
+  const branchId = `inventory-check-${suffix()}`
+  const collectionName = `unclassified_${suffix().replace(/-/g, '')}`
+  const refs = []
+  for (let offset = 0; offset < 501; offset += 200) {
+    const batch = db.batch()
+    for (let index = offset; index < Math.min(offset + 200, 501); index++) {
+      const ref = db.collection('shipments').doc(`${branchId}-${index}`)
+      refs.push(ref)
+      batch.set(ref, { trackingCode: ref.id, originBranchId: 'punata', destinationBranchId: 'cochabamba', status: branchId })
+    }
+    await batch.commit()
+  }
+  const unknownRef = db.collection(collectionName).doc('unclassified-record')
+  await unknownRef.set({ status: 'legacy' })
+  try {
+    const inventory = await getSupportCleanupInventory.run(request({}))
+    assert.equal(inventory.categories.find(item => item.collection === collectionName)?.documentCount, 1)
+    const plan = await simulateSupportCleanup.run(request({ mode: 'full_reset', categories: ['encomiendas', 'manifiestos', 'caja'], branchId: '', origin: 'all' }))
+    assert.ok(plan.unknownCollections.some(item => item.collection === collectionName && item.documentCount === 1))
+    const selective = await simulateSupportCleanup.run(request({ categories: ['encomiendas'], status: branchId }))
+    assert.equal(selective.selectedCount, 501)
+    assert.equal(selective.state, 'bloqueado')
+  } finally {
+    const batch = db.batch()
+    refs.forEach(ref => batch.delete(ref))
+    await batch.commit()
+    await unknownRef.delete()
+  }
 })
 
 test('procedencia faltante aparece como desconocida y no se vuelve elegible', async () => {
@@ -234,7 +285,7 @@ test('dependencias de cobro enlazadas a movimientos y caja quedan protegidas', a
   assert.equal(plan.ready, false)
   assert.ok(plan.conflicts.some(conflict => conflict.path === `financial_movements/movement-${tag}`))
   assert.ok(plan.exclusions.some(record => record.path === `cash_shifts/shift-${tag}`), 'también identifica el turno compartido, sin incluirlo')
-  assert.equal(plan.protectedSummaries[`financial_movements`], 1)
+  assert.ok(plan.protectedSummaries[`financial_movements`] >= 1, 'el conteo incluye el movimiento relacionado y puede incluir otros registros del emulador')
   assert.ok(plan.financialRelatedCount >= 2, 'la vista previa cuenta los movimientos y el turno, además de cualquier candado financiero enlazado')
 })
 

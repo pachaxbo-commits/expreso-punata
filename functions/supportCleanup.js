@@ -9,8 +9,10 @@ const BACKUPS = 'support_cleanup_backups'
 const RESTORES = 'support_cleanup_restores'
 const PROVENANCE_SECRET = 'pachax-cleanup-provenance-v1-emulator-only'
 const PLAN_TTL_MS = 30 * 60 * 1000
-const SCAN_LIMIT = 501
+const SCAN_PAGE_SIZE = 500
+const MAX_SCAN_RECORDS = 50_000
 const MAX_PLAN_RECORDS = 450
+const MAX_PLAN_PREVIEW_ITEMS = 200
 const WRITE_BATCH_SIZE = 150
 const NEVER_SELECT_CATEGORIES = new Set(['usuarios', 'auditoria', 'control_backend', 'configuracion'])
 const FINANCIAL_COLLECTIONS = new Set(['financial_movements', 'cash_shifts', 'cash_shift_active_locks', 'driver_custody_accounts', 'driver_custody_records', 'driver_settlements', 'driver_commission_records', 'driver_commission_accounts', 'driver_commission_vouchers', 'passenger_ticket_operations', 'union_dues', 'union_loans', 'union_fines', 'union_worker_payments', 'union_expenses', 'expense_authorizations'])
@@ -59,7 +61,10 @@ function validateFilters(input = {}) {
   if (input.origin && !['all', 'verified', 'unknown'].includes(input.origin)) throw new HttpsError('invalid-argument', 'Filtro de procedencia no válido.')
   const dependencyType = input.dependencyType || ''
   if (dependencyType && !['all', 'manifiesto', 'sin_dependencias', 'financiera', 'operativa'].includes(dependencyType)) throw new HttpsError('invalid-argument', 'Tipo de dependencia no válido.')
-  return { categories: [...new Set(categories)].sort(), ids: [...new Set(ids.map(value => value.trim()))].sort(), branchId, from, to, status: typeof input.status === 'string' ? input.status.slice(0, 60) : '', origin: input.origin || 'all', dependencyType }
+  const mode = input.mode || 'selective'
+  if (!['selective', 'full_reset'].includes(mode)) throw new HttpsError('invalid-argument', 'Modo de restablecimiento no válido.')
+  if (mode === 'full_reset' && (branchId || from || to || ids.length || input.status || input.origin === 'verified')) throw new HttpsError('invalid-argument', 'El restablecimiento general requiere un inventario global sin filtros selectivos.')
+  return { categories: [...new Set(categories)].sort(), ids: [...new Set(ids.map(value => value.trim()))].sort(), branchId, from, to, status: typeof input.status === 'string' ? input.status.slice(0, 60) : '', origin: input.origin || 'all', dependencyType, mode }
 }
 
 function filterMatches(item, doc, filters, provenance) {
@@ -186,17 +191,27 @@ function linksFor(node, nodesByPath, nodesByCollection) {
 
 async function readModel(db, emulator = inEmulators()) {
   const catalogItems = CLEANUP_INVENTORY.filter(item => !['audit_logs', 'idempotency_keys'].includes(item.collection) && item.category !== 'configuracion' && item.category !== 'control_backend')
-  const snapshots = await Promise.all(catalogItems.map(async descriptor => [descriptor, await db.collection(descriptor.collection).limit(SCAN_LIMIT).get()]))
-  const oversized = snapshots.filter(([, snapshot]) => snapshot.size >= SCAN_LIMIT).map(([descriptor]) => descriptor.collection)
-  if (oversized.length) throw new HttpsError('resource-exhausted', `El inventario excede el límite seguro en: ${oversized.join(', ')}. Acote el conjunto antes de simular.`)
-  const registry = await db.collection(PROVENANCE).limit(2501).get()
-  if (registry.size > 2500) throw new HttpsError('resource-exhausted', 'La procedencia registrada excede el límite seguro de lectura.')
-  const provenanceByPath = new Map(registry.docs.map(doc => [doc.data()?.recordPath, doc.data()]))
+  const readAll = async collection => {
+    const docs = []
+    let cursor = null
+    while (true) {
+      let query = collection.orderBy('__name__').limit(SCAN_PAGE_SIZE)
+      if (cursor) query = query.startAfter(cursor)
+      const page = await query.get()
+      docs.push(...page.docs)
+      if (docs.length > MAX_SCAN_RECORDS) throw new HttpsError('resource-exhausted', `La colección ${collection.path} supera el límite verificable de ${MAX_SCAN_RECORDS} documentos; no se generó una vista previa parcial.`)
+      if (page.size < SCAN_PAGE_SIZE) return docs
+      cursor = page.docs.at(-1)
+    }
+  }
+  const snapshots = await Promise.all(catalogItems.map(async descriptor => [descriptor, await readAll(db.collection(descriptor.collection))]))
+  const registryDocs = await readAll(db.collection(PROVENANCE))
+  const provenanceByPath = new Map(registryDocs.map(doc => [doc.data()?.recordPath, doc.data()]))
   const nodesByPath = new Map()
   const nodesByCollection = new Map()
   for (const [descriptor, snapshot] of snapshots) {
     const values = []
-    for (const doc of snapshot.docs) {
+    for (const doc of snapshot) {
       const path = doc.ref.path
       const data = doc.data()
       const stored = provenanceByPath.get(path)
@@ -213,8 +228,19 @@ async function readModel(db, emulator = inEmulators()) {
   return { nodesByPath, nodesByCollection }
 }
 
+async function inspectUnknownRootCollections(db) {
+  const known = new Set(CLEANUP_INVENTORY.map(item => item.collection))
+  const roots = (await db.listCollections()).map(collection => collection.id).filter(name => !known.has(name)).sort()
+  const unknown = await Promise.all(roots.map(async collection => {
+    const count = await db.collection(collection).count().get()
+    return { collection, documentCount: count.data().count, protectedReason: 'Colección no incluida en el inventario revisado; no se autoriza su modificación automática.' }
+  }))
+  return unknown.filter(item => item.documentCount > 0)
+}
+
 async function inspectComponents(db, filters, emulator = inEmulators()) {
   const { nodesByPath, nodesByCollection } = await readModel(db, emulator)
+  const unknownCollections = filters.mode === 'full_reset' ? await inspectUnknownRootCollections(db) : []
   const descriptors = CLEANUP_INVENTORY.filter(item => filters.categories.includes(item.category))
   const candidates = descriptors.flatMap(descriptor => (nodesByCollection.get(descriptor.collection) || [])
     .filter(node => filterMatches(descriptor, node, filters, node.provenance)))
@@ -227,6 +253,7 @@ async function inspectComponents(db, filters, emulator = inEmulators()) {
   const adjacency = new Map()
   const exclusions = candidateStatus.filter(row => row.state !== 'candidate').map(row => ({ ...previewRecord(row.node), reason: row.state === 'unknown' ? 'Origen no verificado: falta procedencia registrada por el seeder seguro.' : row.node.descriptor.protectedReason }))
   const conflicts = []
+  for (const item of unknownCollections) conflicts.push({ path: item.collection, id: item.collection, reason: `La colección raíz sin clasificar contiene ${item.documentCount} documento(s); inclúyala en el inventario y grafo de dependencias antes de restablecer.` })
   const queue = [...selected]
   while (queue.length) {
     const node = queue.shift()
@@ -323,11 +350,12 @@ async function inspectComponents(db, filters, emulator = inEmulators()) {
   const amountCents = allRelated.reduce((sum, node) => sum + amountFrom(node.descriptor, node.data), 0)
   const digestPayload = { filters, records: records.map(node => ({ path: node.path, contentHash: node.contentHash, updateTime: node.updateTime, provenance: node.provenance, componentId: node.componentId })) }
   return {
-    filters, records, candidates, exclusions: uniqueByPath(exclusions), conflicts: uniqueConflicts(conflicts),
+    filters, records, candidates, exclusions: uniqueByPath(exclusions), conflicts: uniqueConflicts(conflicts), unknownCollections,
     digest: cleanupDataHash(digestPayload), summaries: summaryByCollection(records), selectedSummaries, protectedSummaries, financialRelatedCount: protectedRecords.filter(item => FINANCIAL_COLLECTIONS.has(item.collection)).length, branchIds,
     from: allDates[0] || null, to: allDates.at(-1) || null, amountCents,
     selectedCount: candidates.length, autoIncludedCount: records.filter(node => autoIncludedPaths.has(node.path)).length,
-    ready: records.length > 0 && conflicts.length === 0,
+    ready: records.length > 0 && conflicts.length === 0 && filters.mode !== 'full_reset',
+    modeBlockers: filters.mode === 'full_reset' ? ['El restablecimiento general requiere conciliación integral de caja, libros financieros, saldos derivados, correlativos, referencias e inventario. Estas categorías permanecen protegidas hasta ejecutar esa validación coordinada.'] : [],
   }
 }
 
@@ -336,13 +364,16 @@ function uniqueConflicts(items) { return [...new Map(items.map(item => [`${item.
 function descriptorForCollection(collection) { return CLEANUP_INVENTORY.find(item => item.collection === collection) }
 function publicPlan(plan, snapshots = [], emulator = inEmulators()) {
   return {
-    planId: plan.planId, operatorUid: plan.operatorUid, createdAtIso: plan.createdAtIso, expiresAtIso: plan.expiresAtIso,
+    planId: plan.planId, mode: plan.filters.mode || 'selective', modeBlockers: plan.modeBlockers || [], unknownCollections: plan.unknownCollections || [], operatorUid: plan.operatorUid, createdAtIso: plan.createdAtIso, expiresAtIso: plan.expiresAtIso,
     categories: plan.filters.categories, filters: plan.filters, digest: plan.digest, state: plan.state, ready: plan.ready,
-    records: snapshots.map(record => previewRecord({ ...record, descriptor: descriptorForCollection(record.collection) })), exclusions: plan.exclusions, conflicts: plan.conflicts,
+    records: snapshots.map(record => previewRecord({ ...record, descriptor: descriptorForCollection(record.collection) })), totalRecords: plan.totalRecords ?? snapshots.length,
+    recordsTruncated: (plan.totalRecords ?? snapshots.length) > snapshots.length,
+    exclusions: plan.exclusions, exclusionsCount: plan.exclusionsCount ?? plan.exclusions?.length ?? 0,
+    conflicts: plan.conflicts, conflictsCount: plan.conflictsCount ?? plan.conflicts?.length ?? 0,
     summaries: plan.summaries, selectedSummaries: plan.selectedSummaries, protectedSummaries: plan.protectedSummaries, financialRelatedCount: plan.financialRelatedCount, selectedCount: plan.selectedCount, autoIncludedCount: plan.autoIncludedCount,
     branchIds: plan.branchIds, from: plan.from, to: plan.to, amountCents: plan.amountCents,
-    consequences: plan.ready ? ['Se eliminarán únicamente documentos sintéticos verificados de guías/manifiestos.', 'Los historiales, movimientos, turnos y demás colecciones protegidas se conservan.'] : ['Plan bloqueado: resuelva conflictos mediante revisión autorizada; vuelva a simular.'],
-    environment: emulator ? 'emulador' : 'no disponible en producción',
+    consequences: plan.ready ? ['Se eliminarán únicamente documentos sintéticos verificados del conjunto mostrado.'] : [...(plan.modeBlockers || []), 'Plan bloqueado: resuelva los conflictos mediante una revisión autorizada; vuelva a simular.'],
+    environment: emulator ? 'emulador' : 'Production · solo vista previa',
   }
 }
 
@@ -378,7 +409,14 @@ export function createSupportCleanupFunctions(db, authorize, runtimeEnv = proces
   const emulator = inEmulators(runtimeEnv)
   const getSupportCleanupInventory = onCall({ cors: true }, async request => {
     await authorize(request)
-    return { environment: emulator ? 'emulador' : 'no disponible en producción', categories: CLEANUP_INVENTORY.map(item => ({ collection: item.collection, category: item.category, label: item.label, deletable: item.deletable, selectable: !NEVER_SELECT_CATEGORIES.has(item.category), protectedReason: item.protectedReason || null })), relations: CLEANUP_RELATIONS }
+    const known = new Set(CLEANUP_INVENTORY.map(item => item.collection))
+    const unknown = (await db.listCollections()).filter(collection => !known.has(collection.id))
+    const unknownItems = await Promise.all(unknown.map(async collection => {
+      const count = await collection.count().get()
+      return { collection: collection.id, category: 'sin_clasificar', label: 'Colección sin clasificar', deletable: false, selectable: false,
+        documentCount: count.data().count, protectedReason: 'No existe una clasificación de dependencias para esta colección; requiere revisión técnica.' }
+    }))
+    return { environment: emulator ? 'emulador' : 'Production · solo vista previa', categories: [...CLEANUP_INVENTORY.map(item => ({ collection: item.collection, category: item.category, label: item.label, deletable: item.deletable, selectable: !NEVER_SELECT_CATEGORIES.has(item.category), protectedReason: item.protectedReason || null })), ...unknownItems], relations: CLEANUP_RELATIONS }
   })
 
   const simulateSupportCleanup = onCall({ cors: true }, async request => {
@@ -389,8 +427,12 @@ export function createSupportCleanupFunctions(db, authorize, runtimeEnv = proces
     const createdAtIso = new Date().toISOString()
     const expiresAtIso = new Date(Date.now() + PLAN_TTL_MS).toISOString()
     const state = inspection.ready ? 'simulado' : 'bloqueado'
-    const recordSnapshots = inspection.records.map(node => ({ path: node.path, collection: node.descriptor.collection, id: node.id, data: node.data, contentHash: node.contentHash, updateTime: node.updateTime, provenance: node.provenance, componentId: node.componentId, autoIncluded: node.autoIncluded || false, inclusionReason: node.inclusionReason || null })).sort((a, b) => (a.componentId || '').localeCompare(b.componentId || '') || a.path.localeCompare(b.path))
-    const plan = { ...inspection, planId, operatorUid: request.auth.uid, createdAtIso, expiresAtIso, state: 'preparando', ready: false }
+    const allRecordSnapshots = inspection.records.map(node => ({ path: node.path, collection: node.descriptor.collection, id: node.id, data: node.data, contentHash: node.contentHash, updateTime: node.updateTime, provenance: node.provenance, componentId: node.componentId, autoIncluded: node.autoIncluded || false, inclusionReason: node.inclusionReason || null })).sort((a, b) => (a.componentId || '').localeCompare(b.componentId || '') || a.path.localeCompare(b.path))
+    const recordSnapshots = allRecordSnapshots.slice(0, MAX_PLAN_RECORDS)
+    const plan = { ...inspection, totalRecords: inspection.records.length, records: undefined, candidates: undefined,
+      exclusionsCount: inspection.exclusions.length, exclusions: inspection.exclusions.slice(0, MAX_PLAN_PREVIEW_ITEMS),
+      conflictsCount: inspection.conflicts.length, conflicts: inspection.conflicts.slice(0, MAX_PLAN_PREVIEW_ITEMS),
+      planId, operatorUid: request.auth.uid, createdAtIso, expiresAtIso, state: 'preparando', ready: false }
     const planRef = db.collection(PLANS).doc(planId)
     const { records: _records, candidates: _candidates, ...planDocument } = plan
     await planRef.create(planDocument)
