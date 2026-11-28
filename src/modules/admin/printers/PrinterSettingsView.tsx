@@ -324,7 +324,7 @@ export const PrinterSettingsView: React.FC<PrinterSettingsViewProps> = ({
                 Gestión de Impresoras y Formatos de Tickets
               </h2>
               <p className="text-xs text-slate-500">
-                Impresión térmica USB para Windows (Controlador del Navegador) y Android RawBT.
+                Preferencias físicas locales: impresora USB de esta computadora, navegador, controlador y ancho 58/80 mm. No se copian a otra agencia ni estación.
               </p>
             </div>
           </div>

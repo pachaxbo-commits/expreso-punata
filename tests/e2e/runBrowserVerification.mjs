@@ -298,6 +298,40 @@ async function runE2E() {
     await page.getByTitle('Cerrar Sesión').click()
     await login(page, await seedOperator('soporte_pachax'))
     await page.getByRole('heading', { name: 'Centro de Soporte PACHAX', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Impresoras y tickets', exact: true }).click()
+    await page.getByText('Configuración oficial compartida', { exact: false }).waitFor()
+    await page.getByText('Los perfiles siguientes se guardan solamente en esta computadora', { exact: false }).waitFor()
+    await page.waitForFunction(() => {
+      const label = [...document.querySelectorAll('label')].find(item => item.textContent?.includes('Formato predeterminado'))
+      return label?.querySelector('select')?.disabled === false
+    })
+    await page.getByLabel('Formato predeterminado').selectOption('58mm')
+    await page.getByLabel('Motivo obligatorio').fill('Verificación de persistencia de política E2E')
+    await page.getByLabel('Confirmo el cambio oficial de esta agencia').check()
+    await page.getByRole('button', { name: 'Guardar política compartida', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: 'Política oficial guardada' }).waitFor()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByRole('heading', { name: 'Centro de Soporte PACHAX', exact: true }).waitFor()
+    const sharedPolicyRead = page.waitForResponse(response => response.url().includes('/getOfficialPrinterPolicy'))
+    await page.getByRole('button', { name: 'Impresoras y tickets', exact: true }).click()
+    const sharedPolicyResponse = await sharedPolicyRead
+    const sharedPolicyBody = await sharedPolicyResponse.json()
+    const persistedFormat = sharedPolicyBody?.result?.settings?.defaultPaperFormat
+    if (persistedFormat !== '58mm') throw new Error(`La función devolvió el formato compartido ${persistedFormat || 'vacío'} después de recargar.`)
+    await page.getByLabel('Formato predeterminado').waitFor()
+    await page.waitForFunction(() => {
+      const label = [...document.querySelectorAll('label')].find(item => item.textContent?.includes('Formato predeterminado'))
+      return label?.querySelector('select')?.value === '58mm'
+    })
+    if (await page.getByLabel('Formato predeterminado').inputValue() !== '58mm') throw new Error('La política compartida de impresión no persistió después de volver a cargar.')
+    await page.getByRole('button', { name: 'Limpieza y restablecimiento', exact: true }).click()
+    await page.getByRole('button', { name: 'Seleccionar todo', exact: true }).click()
+    const cleanupSelections = page.locator('fieldset').first().locator('input[type="checkbox"]')
+    const selectedState = await cleanupSelections.evaluateAll(elements => elements.map(element => ({ checked: element.checked, category: element.parentElement?.querySelector('strong')?.textContent?.trim() })))
+    const safeSelected = selectedState.filter(item => ['encomiendas', 'manifiestos'].includes(item.category))
+    if (safeSelected.length !== 2 || safeSelected.some(item => !item.checked) || selectedState.some(item => item.category === 'usuarios' && item.checked)) throw new Error(`Seleccionar todo no marcó todas las categorías seguras o incluyó usuarios: ${JSON.stringify(selectedState)}`)
+    await page.getByRole('button', { name: 'Desmarcar todo', exact: true }).click()
+    if (await cleanupSelections.evaluateAll(elements => elements.some(element => element.checked))) throw new Error('Desmarcar todo no limpió la selección.')
     for (const name of ['Encomiendas', 'Caja del Turno', 'Configuración']) {
       if (await page.getByRole('button', { name, exact: true }).count()) {
         throw new Error('La sesión de soporte mostró un módulo operativo: ' + name)

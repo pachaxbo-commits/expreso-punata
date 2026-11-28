@@ -63,7 +63,7 @@ async function authorize(db, request, recent = false, authAdmin = null, runtimeE
 export function createSupportFunctions(db, authAdmin = null, runtimeEnv = process.env) {
   const inEmulators = () => inFirebaseEmulators(runtimeEnv)
   const authorizeSupport = (request, recent = false) => authorize(db, request, recent, authAdmin, runtimeEnv)
-  const cleanup = createSupportCleanupFunctions(db, authorizeSupport)
+  const cleanup = createSupportCleanupFunctions(db, authorizeSupport, runtimeEnv)
   const getSupportOverview = onCall({ cors: true }, async request => {
     await authorizeSupport(request)
     const config = await db.collection('system_config').doc('expreso_punata').get()

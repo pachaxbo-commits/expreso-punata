@@ -9,6 +9,7 @@ import { createSupportFunctions } from './supportCenter.js'
 import { createUserSecurityFunctions } from './userSecurity.js'
 import { createB4SettingsFunctions } from './b4Settings.js'
 import { createTicketTemplateFunctions } from './ticketTemplates.js'
+import { createPrinterPolicyFunctions } from './printerPolicies.js'
 import { getStorageBucketName } from './storageConfig.js'
 
 if (getApps().length === 0) {
@@ -27,8 +28,9 @@ import { commercialSettingsRef, createCommercialFunctions, effectiveCommercialRu
 export const { getCommercialSettings, updateCommercialSettings } = createCommercialFunctions(db, authAdmin)
 export const { getB4Settings, updateB4Settings } = createB4SettingsFunctions(db, authAdmin)
 export const { getShipmentTicketTemplate, saveShipmentTicketTemplate, getDocumentPrintTemplate, saveDocumentPrintTemplate } = createTicketTemplateFunctions(db, authAdmin, isOperationalAdmin)
+export const { getOfficialPrinterPolicy, saveOfficialPrinterPolicy } = createPrinterPolicyFunctions(db, authAdmin, isOperationalAdmin)
 export const { getSupportOverview, getSupportConfiguration, updateSupportConfiguration, listSupportDiagnostics, recordSupportDiagnostic, reportClientDiagnostic, updateSupportDiagnostic, getSupportCleanupInventory, simulateSupportCleanup, getSupportCleanupPlan, listSupportCleanupOperations, executeSupportCleanup, restoreSupportCleanup } = createSupportFunctions(db, authAdmin)
-export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
+export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
 
 // Transitional access for legacy profiles. New administrators require both agencies.
 function isOperationalAdmin(profile) {
