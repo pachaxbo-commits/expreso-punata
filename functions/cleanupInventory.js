@@ -51,6 +51,7 @@ export const CLEANUP_INVENTORY = [
   { collection: 'support_cleanup_provenance', category: 'control_backend', label: 'Registro de procedencia sintética', deletable: false, protectedReason: 'Evidencia firmada que acredita el origen de datos de prueba.' },
   { collection: 'support_cleanup_operations', category: 'control_backend', label: 'Operaciones de limpieza', deletable: false, protectedReason: 'Estado idempotente y reanudable de ejecuciones.' },
   { collection: 'support_cleanup_backups', category: 'control_backend', label: 'Respaldos de limpieza', deletable: false, protectedReason: 'Respaldos recuperables previos a cualquier ejecución.' },
+  { collection: 'support_cleanup_backup_logs', category: 'control_backend', label: 'Registro append-only de respaldos integrales', deletable: false, protectedReason: 'Eventos de creación, verificación y recuperación de respaldos; se conserva separado del contenido respaldado.' },
   { collection: 'support_cleanup_restores', category: 'control_backend', label: 'Recuperaciones de limpieza', deletable: false, protectedReason: 'Historial de recuperación y verificación.' },
   { collection: 'support_config_history', category: 'control_backend', label: 'Historial técnico de configuración', deletable: false, protectedReason: 'Versiones e historial de cambios de soporte.' },
   { collection: 'support_diagnostics', category: 'control_backend', label: 'Diagnósticos de soporte', deletable: false, protectedReason: 'Incidencias técnicas y su seguimiento.' },

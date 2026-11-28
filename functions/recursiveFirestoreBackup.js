@@ -60,6 +60,12 @@ async function streamWrite(stream, value) {
 async function writeAndVerifyExternalArtifact(bucketName, backupId, records, db) {
   const { Storage } = await import('@google-cloud/storage')
   const bucket = new Storage().bucket(bucketName)
+  const [bucketMetadata] = await bucket.getMetadata()
+  const secureBucket = bucketMetadata.iamConfiguration?.uniformBucketLevelAccess?.enabled === true
+    && bucketMetadata.iamConfiguration?.publicAccessPrevention === 'enforced'
+    && bucketMetadata.retentionPolicy?.isLocked === true
+    && Number(bucketMetadata.retentionPolicy?.retentionPeriod) >= 30 * 24 * 60 * 60
+  if (!secureBucket) throw new HttpsError('failed-precondition', 'El bucket de respaldo debe tener acceso uniforme, prevención de acceso público y una política de retención bloqueada de al menos 30 días.')
   const object = `expreso-punata/support-cleanup/${backupId}.ndjson`
   const file = bucket.file(object, { resumable: true })
   const upload = file.createWriteStream({ metadata: { contentType: 'application/x-ndjson', metadata: { backupId, format: 'firestore-recursive-snapshot-v1' } } })
@@ -327,5 +333,10 @@ export function createRecursiveFirestoreBackupFunctions(db, authAdmin, runtimeEn
     if (typeof backupId !== 'string' || typeof operationId !== 'string' || confirmation !== `RESTAURAR COMPLETO ${backupId}`) throw new HttpsError('invalid-argument', 'Confirme el ID exacto del respaldo para restaurarlo.')
     return restoreRecursiveFirestoreBackup(db, { backupId, operatorUid: request.auth.uid, maintenanceOperationId: operationId })
   })
-  return { createSupportFullBackup, restoreSupportFullBackup }
+  const listSupportFullBackups = onCall({ cors: true }, async request => {
+    await authenticate(request)
+    const snapshot = await db.collection(BACKUPS).orderBy('startedAtIso', 'desc').limit(25).get()
+    return { backups: snapshot.docs.map(doc => ({ ...doc.data(), backupId: doc.id })) }
+  })
+  return { createSupportFullBackup, restoreSupportFullBackup, listSupportFullBackups }
 }

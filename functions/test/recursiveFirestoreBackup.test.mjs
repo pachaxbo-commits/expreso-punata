@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { getApps, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { createRecursiveFirestoreBackup, firestoreValueHash, readBackupRecords, restoreRecursiveFirestoreBackup, verifyBackupRecords } from '../recursiveFirestoreBackup.js'
+import { createRecursiveFirestoreBackupFunctions } from '../recursiveFirestoreBackup.js'
 
 if (getApps().length === 0) initializeApp()
 const db = getFirestore()
@@ -79,4 +80,14 @@ test('respaldo o restauración exige mantenimiento activo y manifiesto íntegro'
   await assert.rejects(() => createRecursiveFirestoreBackup(db, { backupId, operatorUid: 'admin-test', maintenanceOperationId: operationId, rootCollections: [root] }), { code: 'failed-precondition' })
   const corrupted = [{ path: `${root}/doc`, data: { amountCents: 1 }, contentHash: 'wrong', recordHash: 'wrong' }]
   assert.equal(verifyBackupRecords(corrupted).verified, false)
+})
+
+test('Production no crea respaldo interno si falta el bucket externo endurecido', async () => {
+  const uid = `production-backup-admin-${Date.now()}`
+  await db.collection('users').doc(uid).set({ role: 'directiva_admin', isActive: true })
+  const production = createRecursiveFirestoreBackupFunctions(db, null, { FUNCTIONS_EMULATOR: 'false', GCLOUD_PROJECT: 'expreso-punata-production' })
+  const auth = { uid, token: { auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'phone' } } }
+  await assert.rejects(() => production.createSupportFullBackup.run({ auth, data: { operationId, confirmation: `RESPALDAR ${operationId}` } }), { code: 'failed-precondition' })
+  assert.equal((await db.collection('support_cleanup_backups').where('operatorUid', '==', uid).get()).size, 0)
+  await db.collection('users').doc(uid).delete()
 })
