@@ -662,6 +662,26 @@ test('11. ACCESO CRUZADO ENTRE SUCURSALES ES BLOQUEADO', async () => {
   await assertFails(getDoc(doc(crossDb, 'manifests', 'MAN-PUN-01')))
 })
 
+test('secretaría conserva lectura de turnos históricos de su agencia sin operadorUid legado', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'users', 'sec-punata-legacy-shift'), { role: 'secretaria', primaryBranchId: 'punata', allowedBranchIds: ['punata'], isActive: true })
+    await setDoc(doc(context.firestore(), 'cash_shifts', 'shift-legacy-no-operator'), { branchId: 'punata', status: 'closed', openedAt: '2025-01-01T10:00:00.000Z' })
+  })
+  const secretary = testEnv.authenticatedContext('sec-punata-legacy-shift', { role: 'secretaria', branchId: 'punata', isActive: true }).firestore()
+  await assertSucceeds(getDoc(doc(secretary, 'cash_shifts', 'shift-legacy-no-operator')))
+})
+
+test('afiliado_admin institucional puede consultar el historial de caja autorizado', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'users', 'admin-cash-history'), { role: 'afiliado_admin', primaryBranchId: 'punata', allowedBranchIds: ['punata', 'cochabamba'], isActive: true })
+    await setDoc(doc(context.firestore(), 'cash_shifts', 'admin-cash-history-punata'), { branchId: 'punata', status: 'closed', openedAt: '2026-01-01T10:00:00.000Z' })
+  })
+  const admin = testEnv.authenticatedContext('admin-cash-history').firestore()
+  const history = query(collection(admin, 'cash_shifts'), where('branchId', '==', 'punata'))
+  const result = await assertSucceeds(getDocs(history))
+  assert.equal(result.docs.some(item => item.id === 'admin-cash-history-punata'), true)
+})
+
 test('12. Conductor no asignado NO puede leer status_logs de encomienda ajena', async () => {
   await testEnv.withSecurityRulesDisabled(async context => {
     await setDoc(doc(context.firestore(), 'users', 'driver-ajeno'), {

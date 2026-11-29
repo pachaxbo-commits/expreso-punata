@@ -27,6 +27,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Ticket,
+  RefreshCw,
 } from 'lucide-react'
 import {
   useTutorial,
@@ -65,6 +66,7 @@ import { PhysicalInventoryDocumentsView } from '../modules/assets/PhysicalInvent
 import { CommercialSettings } from '../modules/support/CommercialSettings'
 import { CompanyAndAgenciesSettings, InstitutionalSettings } from '../modules/support/InstitutionalSettings'
 import { SystemConfigView } from '../modules/admin/SystemConfigView'
+import { OperationalMaintenancePanel } from '../modules/admin/OperationalMaintenancePanel'
 import type { Shipment } from '../types'
 
 const ReportsManagementView = lazy(() => import('../modules/reports/ReportsManagementView.tsx').then((module) => ({ default: module.ReportsManagementView })))
@@ -84,7 +86,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
     try { return window.localStorage.getItem('expreso-sidebar-collapsed') === 'true' } catch { return false }
   })
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
-  const [configSubTab, setConfigSubTab] = useState<'users' | 'general' | 'tariffs' | 'printers'>('users')
+  const [configSubTab, setConfigSubTab] = useState<'users' | 'general' | 'tariffs' | 'printers' | 'maintenance'>('users')
   const [manifestSubTab, setManifestSubTab] = useState<'manifests' | 'commisiones'>('manifests')
   const [assetSubTab, setAssetSubTab] = useState<'fixed' | 'documents' | 'consumables'>('fixed')
   const [unionTutorialSubTab, setUnionTutorialSubTab] = useState('members')
@@ -189,7 +191,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
     { id: 'workers', label: 'Personal & Gastos', icon: Briefcase, visible: hasRole(['directiva_admin', 'tesoreria', 'encargado_agencia']) },
     { id: 'assets', label: 'Inventario / Bienes Fijos', icon: Building2, visible: hasRole(['encargado_agencia', 'directiva_admin', 'tesoreria']) },
     { id: 'reports', label: userProfile.role === 'secretaria' ? 'Reporte del día' : 'Reportes & Estadísticas', icon: BarChart3, visible: hasRole(['secretaria', 'encargado_agencia', 'tesoreria', 'directiva_admin', 'conductor']) },
-    { id: 'config', label: 'Configuración', icon: Settings, visible: hasRole(['directiva_admin']) },
+    { id: 'config', label: 'Configuración', icon: Settings, visible: hasRole(['directiva_admin', 'afiliado_admin']) },
   ].filter(t => t.visible && (userProfile.role !== 'secretaria' ||
     ['shipments', 'tickets', 'storage', 'manifests', 'cash', 'dues', 'sports-fines', 'reports'].includes(t.id)))
 
@@ -704,6 +706,18 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
                 <Printer className="w-4 h-4" />
                 <span>Impresoras y Tickets</span>
               </button>
+              {hasRole(['directiva_admin', 'afiliado_admin']) && <button
+                type="button"
+                onClick={() => setConfigSubTab('maintenance')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
+                  configSubTab === 'maintenance'
+                    ? 'bg-[#064e3b] text-white shadow'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Mantenimiento y respaldo</span>
+              </button>}
             </div>
 
             {/* Contenido de cada subpestaña */}
@@ -731,6 +745,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
                 operatorName={userProfile.fullName || 'Operador'}
               />
             )}
+            {configSubTab === 'maintenance' && <OperationalMaintenancePanel />}
           </div>
         )}
         <footer className="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-500">

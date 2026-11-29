@@ -15,6 +15,7 @@ import { loadShipmentTicketTemplate } from './ticketTemplateService.ts'
 import type { ShipmentTicketTemplate } from './ticketTemplates.ts'
 import { loadDocumentPrintTemplate } from './documentTemplateService.ts'
 import { createDefaultDocumentTemplate, type DocumentPrintTemplate } from './documentTemplates.ts'
+import { loadOfficialPrinterPolicy } from './printerPolicyService.ts'
 
 export class PrintEngineService {
   private static instance: PrintEngineService
@@ -36,6 +37,8 @@ export class PrintEngineService {
     guideCopies?: 1 | 2,
   ): Promise<PrintResult> {
     const effectivePrinter = printerOverride || getDefaultPrinter(doc.branchId)
+    const officialPolicy = await loadOfficialPrinterPolicy(doc.branchId).catch(() => null)
+    const defaultThermalFormat: '58mm' | '80mm' = (officialPolicy?.settings.defaultPaperFormat || effectivePrinter.paperFormat) === '58mm' ? '58mm' : '80mm'
 
     const browserGuide = doc.documentType === 'shipment_guide' && effectivePrinter.connectionType === 'browser_dialog'
     if (browserGuide && this.browserGuidePrinting) {
@@ -44,7 +47,7 @@ export class PrintEngineService {
     }
     if (browserGuide) this.browserGuidePrinting = true
 
-    const paperFormat: PaperFormat = effectivePrinter.paperFormat || '80mm'
+    const paperFormat: PaperFormat = officialPolicy?.settings.defaultPaperFormat || effectivePrinter.paperFormat || '80mm'
     const options: {
       fontSize: 'compact' | 'normal' | 'large'
       marginsMm: number
@@ -59,7 +62,7 @@ export class PrintEngineService {
       marginsMm: effectivePrinter.capabilities.marginsMm,
       includeQr: effectivePrinter.capabilities.supportsQrCode,
       includeLogo: effectivePrinter.capabilities.supportsLogo,
-      cutPaper: effectivePrinter.cutPaperOnFinish,
+      cutPaper: effectivePrinter.cutPaperOnFinish && (officialPolicy ? officialPolicy.settings.allowCut : true),
       kickDrawer: effectivePrinter.kickDrawerOnReceipt,
     }
 
@@ -72,7 +75,7 @@ export class PrintEngineService {
           }),
           this.withOfficialPresentation(doc),
         ])
-        options.documentTemplate = saved.template ?? undefined
+        options.documentTemplate = saved.template ?? { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat: defaultThermalFormat, secondCopyEnabled: (officialPolicy?.settings.defaultGuideCopies ?? 2) === 2 }
         guidePresentation = presentation
       } else if (effectivePrinter.connectionType === 'browser_dialog' || effectivePrinter.connectionType === 'rawbt_intent') {
         try {
@@ -81,6 +84,7 @@ export class PrintEngineService {
           else if (doc.documentType === 'shipment_guide') {
             const legacy = await loadShipmentTicketTemplate()
             if (legacy.template) options.ticketTemplate = legacy.template
+            else options.documentTemplate = { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat: defaultThermalFormat, secondCopyEnabled: (officialPolicy?.settings.defaultGuideCopies ?? 2) === 2 }
           }
         } catch {
           // If Fase 3 Functions is not deployed yet, preserve the previously versioned guide template when available.

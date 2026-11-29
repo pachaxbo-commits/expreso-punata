@@ -59,12 +59,22 @@ export interface UserSecurityStatus {
   deletionBlockedReason: string | null
 }
 
+export interface UserAccessHistoryEntry {
+  operationId: string; userUid: string; userName: string; administratorUid: string; administratorName: string
+  branchId: string | null; reason: string; action: string; result: string; timestampIso: string; auditId: string
+}
+
 export async function getUserSecurityStatus(targetUid: string): Promise<UserSecurityStatus> {
   return (await httpsCallable<{ targetUid: string }, UserSecurityStatus>(functions, 'getUserDeletionStatus')({ targetUid })).data
 }
 
 export async function deleteRetiredUser(targetUid: string, reason: string, operationId: string): Promise<void> {
   await httpsCallable(functions, 'adminDeleteRetiredUser')({ targetUid, reason, operationId, confirmation: true })
+}
+
+export async function listUserAccessHistory(): Promise<UserAccessHistoryEntry[]> {
+  const response = await httpsCallable<void, { entries: UserAccessHistoryEntry[] }>(functions, 'listUserAccessHistory')()
+  return response.data.entries
 }
 
 /**

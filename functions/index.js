@@ -6,9 +6,13 @@ import { getAuth } from 'firebase-admin/auth'
 import { getStorage } from 'firebase-admin/storage'
 import { onCall, HttpsError } from 'firebase-functions/v2/https'
 import { createSupportFunctions } from './supportCenter.js'
+import { createOperationalMaintenanceFunctions, createOperationalWriteCallable } from './operationalMaintenance.js'
+import { createRecursiveFirestoreBackupFunctions } from './recursiveFirestoreBackup.js'
+import { createFullOperationalResetFunctions } from './fullOperationalReset.js'
 import { createUserSecurityFunctions } from './userSecurity.js'
 import { createB4SettingsFunctions } from './b4Settings.js'
 import { createTicketTemplateFunctions } from './ticketTemplates.js'
+import { createPrinterPolicyFunctions } from './printerPolicies.js'
 import { getStorageBucketName } from './storageConfig.js'
 
 if (getApps().length === 0) {
@@ -27,8 +31,12 @@ import { commercialSettingsRef, createCommercialFunctions, effectiveCommercialRu
 export const { getCommercialSettings, updateCommercialSettings } = createCommercialFunctions(db, authAdmin)
 export const { getB4Settings, updateB4Settings } = createB4SettingsFunctions(db, authAdmin)
 export const { getShipmentTicketTemplate, saveShipmentTicketTemplate, getDocumentPrintTemplate, saveDocumentPrintTemplate } = createTicketTemplateFunctions(db, authAdmin, isOperationalAdmin)
+export const { getOfficialPrinterPolicy, saveOfficialPrinterPolicy } = createPrinterPolicyFunctions(db, authAdmin, isOperationalAdmin)
 export const { getSupportOverview, getSupportConfiguration, updateSupportConfiguration, listSupportDiagnostics, recordSupportDiagnostic, reportClientDiagnostic, updateSupportDiagnostic, getSupportCleanupInventory, simulateSupportCleanup, getSupportCleanupPlan, listSupportCleanupOperations, executeSupportCleanup, restoreSupportCleanup } = createSupportFunctions(db, authAdmin)
-export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
+export const { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory } = createUserSecurityFunctions(db, authAdmin, isOperationalAdmin)
+export const { getOperationalMaintenanceStatus, beginOperationalMaintenance, confirmOperationalMaintenance, abortOperationalMaintenance, recoverExpiredOperationalWriteLease } = createOperationalMaintenanceFunctions(db)
+export const { createSupportFullBackup, restoreSupportFullBackup, listSupportFullBackups } = createRecursiveFirestoreBackupFunctions(db, authAdmin)
+export const { simulateSupportFullReset, executeSupportFullReset, finishOperationalMaintenance } = createFullOperationalResetFunctions(db)
 
 // Transitional access for legacy profiles. New administrators require both agencies.
 function isOperationalAdmin(profile) {
@@ -80,6 +88,50 @@ export const ensureLocalUserProfile = onCall({ cors: true }, async (request) => 
   return { created: true, profile }
 })
 
+// Shipment evidence uploads pass through the same draining lease as the
+// related operational writes; Firebase Storage Rules deny direct client uploads.
+export const uploadShipmentStoragePhoto = createOperationalWriteCallable(db, 'uploadShipmentStoragePhoto', { cors: true }, async request => {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para cargar evidencia de almacén.')
+  const profile = await getAuthenticatedCallerProfile(request)
+  if (profile.isActive !== true || request.auth.token?.isActive === false
+    || !['secretaria', 'encargado_agencia', 'tesoreria', 'conductor'].includes(profile.role) && !isOperationalAdmin(profile)) {
+    throw new HttpsError('permission-denied', 'Su perfil no puede cargar evidencia operativa.')
+  }
+  const { shipmentId, contentType, base64, originalFileName } = request.data || {}
+  if (typeof shipmentId !== 'string' || !shipmentId.trim() || shipmentId.includes('/') || shipmentId.includes('..')) {
+    throw new HttpsError('invalid-argument', 'Seleccione una encomienda válida para adjuntar evidencia.')
+  }
+  if (typeof contentType !== 'string' || !/^image\/[a-zA-Z0-9.+-]+$/.test(contentType)) {
+    throw new HttpsError('invalid-argument', 'La evidencia debe ser una imagen con tipo MIME válido.')
+  }
+  if (typeof base64 !== 'string' || !base64.length || base64.length > Math.ceil(2 * 1024 * 1024 * 4 / 3) + 8 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) {
+    throw new HttpsError('invalid-argument', 'La fotografía no es Base64 válida o supera el máximo de 2 MB.')
+  }
+  const buffer = Buffer.from(base64, 'base64')
+  if (buffer.length > 2 * 1024 * 1024 || buffer.toString('base64') !== base64) {
+    throw new HttpsError('invalid-argument', 'La fotografía supera el máximo de 2 MB o no tiene una codificación íntegra.')
+  }
+  const shipmentRef = db.collection('shipments').doc(shipmentId)
+  const [shipmentSnap, settingsSnap] = await Promise.all([
+    shipmentRef.get(), db.collection('system_config').doc('expreso_punata').get(),
+  ])
+  if (!shipmentSnap.exists) throw new HttpsError('not-found', 'No se encontró la encomienda asociada a la evidencia.')
+  const shipment = shipmentSnap.data() || {}
+  const isAdmin = isOperationalAdmin(profile)
+  const inBranch = [shipment.originBranchId, shipment.destinationBranchId].includes(profile.primaryBranchId)
+  const assignedDriver = profile.role === 'conductor' && (shipment.assignedVehicle?.driverUid === request.auth.uid || shipment.collectedByDriverUid === request.auth.uid)
+  if (!isAdmin && profile.role !== 'tesoreria' && !inBranch && !assignedDriver) {
+    throw new HttpsError('permission-denied', 'No tiene acceso a la encomienda en esta sucursal.')
+  }
+  if (settingsSnap.data()?.storagePhotosEnabled !== true) throw new HttpsError('failed-precondition', 'La evidencia fotográfica de almacén no está habilitada en la configuración oficial.')
+  const safeName = String(originalFileName || 'evidencia').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100) || 'evidencia'
+  const storagePath = `shipments/${shipmentId}/storage/${crypto.randomUUID()}-${safeName}`
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex')
+  const file = storageAdmin.bucket(getStorageBucketName()).file(storagePath)
+  await file.save(buffer, { resumable: false, metadata: { contentType, metadata: { sha256, uploadedByUid: request.auth.uid, shipmentId } } })
+  return { storagePath, contentType, sizeBytes: buffer.length, originalFileName: safeName, sha256 }
+})
+
 // Tarifas referenciales de desarrollo (no oficiales ni confirmadas con Expreso Punata)
 const TARIFFS_DEV_REFERENCE = {
   baseFeeCents: 1500, // Referencial desarrollo: Bs. 15.00
@@ -92,7 +144,7 @@ const TARIFFS_DEV_REFERENCE = {
  * Cloud Function Callable para la creación atómica, segura, idempotente y auditable de encomiendas.
  * Utiliza Firebase Admin SDK y transacciones de Firestore.
  */
-export const createShipment = onCall({ cors: true }, async request => {
+export const createShipment = createOperationalWriteCallable(db, 'createShipment', { cors: true }, async request => {
   try {
     return await createShipmentOperation(request)
   } catch (error) {
@@ -699,7 +751,7 @@ export const listShipmentNotifications = onCall({ cors: true }, async (request) 
   }
 })
 
-export const markShipmentNotificationRead = onCall({ cors: true }, async (request) => {
+export const markShipmentNotificationRead = createOperationalWriteCallable(db, 'markShipmentNotificationRead', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (caller.isActive !== true) throw new HttpsError('permission-denied', 'El usuario debe estar activo para marcar notificaciones.')
   const { notificationId, branchId } = request.data || {}
@@ -736,7 +788,7 @@ export const markShipmentNotificationRead = onCall({ cors: true }, async (reques
  * - Una vez entregada: prohíbe terminantemente alterar montos o revertir el estado a no entregada.
  * - En todos los casos: el identificador y correlativo de guía son inmutables.
  */
-export const updateShipment = onCall({ cors: true }, async (request) => {
+export const updateShipment = createOperationalWriteCallable(db, 'updateShipment', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para modificar encomiendas.')
   }
@@ -948,7 +1000,7 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
 })
 
 /** Anulación lógica de encomiendas antes de despacho y sin movimientos financieros. */
-export const cancelShipment = onCall({ cors: true }, async (request) => {
+export const cancelShipment = createOperationalWriteCallable(db, 'cancelShipment', { cors: true }, async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Debe iniciar sesión para anular encomiendas.')
   const callerUid = request.auth.uid
   const { trackingCode, reason } = request.data || {}
@@ -1428,7 +1480,7 @@ export const adminSendPasswordReset = onCall({ cors: true }, async (request) => 
  * CLOUD FUNCTION: openCashShift (Apertura Segura de Turno de Caja)
  * =============================================================================
  */
-export const openCashShift = onCall({ cors: true }, async (request) => {
+export const openCashShift = createOperationalWriteCallable(db, 'openCashShift', { cors: true }, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para abrir un turno de caja.')
   }
@@ -1664,7 +1716,7 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
  * CLOUD FUNCTION: closeCashShift (Cierre Seguro y Arqueo Transaccional de Caja)
  * =============================================================================
  */
-export const closeCashShift = onCall({ cors: true }, async (request) => {
+export const closeCashShift = createOperationalWriteCallable(db, 'closeCashShift', { cors: true }, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para cerrar un turno de caja.')
   }
@@ -1867,7 +1919,7 @@ export const PROVISIONAL_EXPENSE_APPROVAL_THRESHOLD_CENTS = 15000
  * Permite a un Encargado de Agencia o Directiva Admin emitir una autorización
  * verificable en base de datos para que una secretaria ejecute un egreso > Bs 150.
  */
-export const createExpenseAuthorization = onCall({ cors: true }, async (request) => {
+export const createExpenseAuthorization = createOperationalWriteCallable(db, 'createExpenseAuthorization', { cors: true }, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para autorizar un egreso.')
   }
@@ -1968,7 +2020,7 @@ export const createExpenseAuthorization = onCall({ cors: true }, async (request)
  * CLOUD FUNCTION: registerCashExpense (Registro Seguro de Egreso de Caja)
  * =============================================================================
  */
-export const registerCashExpense = onCall({ cors: true }, async (request) => {
+export const registerCashExpense = createOperationalWriteCallable(db, 'registerCashExpense', { cors: true }, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar un egreso de caja.')
   }
@@ -2238,7 +2290,7 @@ export const registerCashExpense = onCall({ cors: true }, async (request) => {
  * CLOUD FUNCTION: collectShipmentPayment (Cobro de Encomienda en Ventanilla)
  * =============================================================================
  */
-export const collectShipmentPayment = onCall({ cors: true }, async (request) => {
+export const collectShipmentPayment = createOperationalWriteCallable(db, 'collectShipmentPayment', { cors: true }, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para cobrar una encomienda.')
   }
@@ -2729,12 +2781,12 @@ async function createDispatch(request) {
   })
 }
 
-export const createDispatchManifest = onCall({ cors: true }, createDispatch)
+export const createDispatchManifest = createOperationalWriteCallable(db, 'createDispatchManifest', { cors: true }, createDispatch)
 
 /**
  * Cloud Function Callable para que el conductor asignado confirme la recepción formal y custodia de la carga.
  */
-export const driverConfirmCustody = onCall({ cors: true }, async (request) => {
+export const driverConfirmCustody = createOperationalWriteCallable(db, 'driverConfirmCustody', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para confirmar custodia.')
   }
@@ -3131,7 +3183,7 @@ async function receiveDispatch(request) {
   })
 }
 
-export const receiveDispatchManifest = onCall({ cors: true }, receiveDispatch)
+export const receiveDispatchManifest = createOperationalWriteCallable(db, 'receiveDispatchManifest', { cors: true }, receiveDispatch)
 
 async function assertTransferBranch(transaction, uid, branchId) {
   const profile = (await transaction.get(db.collection('users').doc(uid))).data()
@@ -3153,7 +3205,7 @@ function transferAudit({ action, previousStatus, newStatus, callerUid, callerDat
   }
 }
 
-export const confirmShipmentDeparture = onCall({ cors: true }, async (request) => {
+export const confirmShipmentDeparture = createOperationalWriteCallable(db, 'confirmShipmentDeparture', { cors: true }, async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Debe iniciar sesión.')
   if (process.env.SIMPLE_SHIPMENT_TRANSFER !== 'true') {
     throw new HttpsError('failed-precondition', 'El traslado simplificado está deshabilitado.')
@@ -3169,7 +3221,7 @@ export const confirmShipmentDeparture = onCall({ cors: true }, async (request) =
   })
 })
 
-export const confirmShipmentReception = onCall({ cors: true }, async (request) => {
+export const confirmShipmentReception = createOperationalWriteCallable(db, 'confirmShipmentReception', { cors: true }, async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Debe iniciar sesión.')
   if (process.env.SIMPLE_SHIPMENT_TRANSFER !== 'true') {
     throw new HttpsError('failed-precondition', 'El traslado simplificado está deshabilitado.')
@@ -3189,7 +3241,7 @@ export const confirmShipmentReception = onCall({ cors: true }, async (request) =
  * Cloud Function Callable para asignar físicamente una encomienda a un estante y módulo de almacén.
  * Valida estado de recepción formal, existencia dinámica de estante y módulo, y trazabilidad física.
  */
-export const assignShipmentStorage = onCall({ cors: true }, async (request) => {
+export const assignShipmentStorage = createOperationalWriteCallable(db, 'assignShipmentStorage', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para asignar ubicación en almacén.')
   }
@@ -3442,7 +3494,7 @@ export const assignShipmentStorage = onCall({ cors: true }, async (request) => {
 /**
  * Cloud Function Callable para administración del padrón de flota de vehículos y móviles.
  */
-export const manageVehicle = onCall({ cors: true }, async (request) => {
+export const manageVehicle = createOperationalWriteCallable(db, 'manageVehicle', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para administrar la flota.')
   }
@@ -3581,7 +3633,7 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
  * A4: Cloud Function Callable para listar conductores activos protegiendo la privacidad de los empleados.
  * Sincroniza y expone únicamente campos operativos públicos en /driver_directory.
  */
-export const listActiveDrivers = onCall({ cors: true }, async (request) => {
+export const listActiveDrivers = createOperationalWriteCallable(db, 'listActiveDrivers', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para consultar conductores.')
   }
@@ -3629,7 +3681,7 @@ export const listActiveDrivers = onCall({ cors: true }, async (request) => {
 /**
  * A5: Cloud Function Callable para gestión dinámica del catálogo de estantes y módulos por sucursal.
  */
-export const manageShelf = onCall({ cors: true }, async (request) => {
+export const manageShelf = createOperationalWriteCallable(db, 'manageShelf', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para gestionar estantes.')
   }
@@ -3913,7 +3965,7 @@ async function processAndSaveSignatureToStorage(shipmentId, signatureInput, oper
  * (en ventanilla o en ruta por conductor), con verificación fehaciente, firma en Storage,
  * liberación de almacén y cobro transaccional COD bajo custodia estricta.
  */
-export const deliverShipment = onCall({ cors: true }, async (request) => {
+export const deliverShipment = createOperationalWriteCallable(db, 'deliverShipment', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar la entrega.')
   }
@@ -4314,7 +4366,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
  * ENTREGA 3 — C1: Cloud Function Callable para la rendición y liquidación financiera
  * de conductores en caja, asegurando transferencia interna de custodia y conciliación sin duplicar ventas.
  */
-export const settleDriverCash = onCall({ cors: true }, async (request) => {
+export const settleDriverCash = createOperationalWriteCallable(db, 'settleDriverCash', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para liquidar fondos de conductores.')
   }
@@ -4876,7 +4928,7 @@ export const getDriverCustodyBalance = onCall({ cors: true }, async (request) =>
  * Cloud Function Callable para dar de alta o actualizar un socio en el padrón sindical.
  * Roles permitidos: directiva_admin, tesoreria.
  */
-export const manageUnionMember = onCall({ cors: true }, async (request) => {
+export const manageUnionMember = createOperationalWriteCallable(db, 'manageUnionMember', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para administrar socios.')
   }
@@ -5175,7 +5227,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
  * Cloud Function Callable para emitir cuotas ordinarias de un período a todos los socios activos.
  * Idempotente: si una cuota ya existe para el socio en ese período, no la duplica.
  */
-export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
+export const generateMonthlyDues = createOperationalWriteCallable(db, 'generateMonthlyDues', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para emitir cuotas.')
   }
@@ -5395,7 +5447,7 @@ export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
  * Transaccional: vincula a turno de caja activo si es cobrado en ventanilla,
  * actualiza balance, registra pago inmutable y genera movimiento financiero.
  */
-export const collectMemberDue = onCall({ cors: true }, async (request) => {
+export const collectMemberDue = createOperationalWriteCallable(db, 'collectMemberDue', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar aportes.')
   }
@@ -5893,7 +5945,7 @@ export const getUnionMembersRoster = onCall({ cors: true }, async (request) => {
 // ENTREGA 6: GESTIÓN DE PERSONAL / TRABAJADORES (Padrón y Nómina)
 // =========================================================================
 
-export const manageWorker = onCall({ cors: true }, async (request) => {
+export const manageWorker = createOperationalWriteCallable(db, 'manageWorker', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para administrar trabajadores.')
   }
@@ -6060,7 +6112,7 @@ export const manageWorker = onCall({ cors: true }, async (request) => {
   }
 })
 
-export const registerWorkerPayment = onCall({ cors: true }, async (request) => {
+export const registerWorkerPayment = createOperationalWriteCallable(db, 'registerWorkerPayment', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar pagos de personal.')
   }
@@ -6281,7 +6333,7 @@ export const registerWorkerPayment = onCall({ cors: true }, async (request) => {
 // ENTREGA 6: GESTIÓN DE EGRESOS / GASTOS OPERATIVOS (Alquiler, Luz, Agua, etc.)
 // =========================================================================
 
-export const registerGeneralExpense = onCall({ cors: true }, async (request) => {
+export const registerGeneralExpense = createOperationalWriteCallable(db, 'registerGeneralExpense', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar egresos operativos.')
   }
@@ -6517,7 +6569,7 @@ async function assertAssetResponsibleAvailable(transaction, uid) {
   }
 }
 
-export const manageFixedAsset = onCall({ cors: true }, async (request) => {
+export const manageFixedAsset = createOperationalWriteCallable(db, 'manageFixedAsset', { cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para administrar bienes fijos.')
   }
@@ -6976,7 +7028,7 @@ async function requirePatrimonialUser(request, allowedRoles, message) {
   return { uid: request.auth.uid, profile: snap.data() }
 }
 
-export const managePhysicalInventoryDocument = onCall({ cors: true }, async (request) => {
+export const managePhysicalInventoryDocument = createOperationalWriteCallable(db, 'managePhysicalInventoryDocument', { cors: true }, async (request) => {
   const { uid, profile } = await requirePatrimonialUser(request, PATRIMONIAL_MANAGE_ROLES, 'No tiene permisos para administrar documentos físicos.')
   const { action = 'create', id, title, documentType, description = '', patrimonialLocationId, sheetCount, documentDate, responsibleReference = '', status = 'active', notes = '' } = request.data || {}
   const validLocations = ['sede_punata', 'oficina_punata', 'oficina_cochabamba']
@@ -8658,7 +8710,7 @@ async function getAuthenticatedCallerProfile(request) {
 /**
  * Devengar comisión a favor de un conductor por encomiendas transportadas
  */
-export const accrueDriverCommission = onCall({ cors: true }, async (request) => {
+export const accrueDriverCommission = createOperationalWriteCallable(db, 'accrueDriverCommission', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (!caller || !caller.isActive) throw new HttpsError('unauthenticated', 'Usuario no autenticado o inactivo.')
   if (!isOperationalAdmin(caller) && !(caller.role === 'afiliado_admin' && caller.commissionAdministrationApproved === true)) {
@@ -8823,7 +8875,7 @@ export const getDriverCommissionOverview = onCall({ cors: true }, async (request
   return { accounts, records: visibleRecords }
 })
 
-export const settleDriverCommission = onCall({ cors: true }, async (request) => {
+export const settleDriverCommission = createOperationalWriteCallable(db, 'settleDriverCommission', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (!caller || !caller.isActive) {
     throw new HttpsError('unauthenticated', 'Usuario no autenticado o inactivo.')
@@ -9055,7 +9107,7 @@ export const settleDriverCommission = onCall({ cors: true }, async (request) => 
 // FASE 5B: CONSUMIBLES E INSUMOS DE OPERACIÓN
 // =========================================================================
 
-export const manageConsumable = onCall({ cors: true }, async (request) => {
+export const manageConsumable = createOperationalWriteCallable(db, 'manageConsumable', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (!caller || !caller.isActive) {
     throw new HttpsError('unauthenticated', 'Usuario no autenticado o inactivo.')
@@ -9345,7 +9397,7 @@ export const manageConsumable = onCall({ cors: true }, async (request) => {
 // FASE 5C: INCIDENCIAS, DEVOLUCIONES Y PÉRDIDAS DE ENCOMIENDAS
 // =========================================================================
 
-export const registerShipmentIncident = onCall({ cors: true }, async (request) => {
+export const registerShipmentIncident = createOperationalWriteCallable(db, 'registerShipmentIncident', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (!caller || !caller.isActive) {
     throw new HttpsError('unauthenticated', 'Usuario no autenticado o inactivo.')
@@ -9632,7 +9684,7 @@ export const registerShipmentIncident = onCall({ cors: true }, async (request) =
 // FASE 7: CONFIGURACIÓN OFICIAL PERSISTENTE
 // =========================================================================
 
-export const registerShipmentContact = onCall({ cors: true }, async (request) => {
+export const registerShipmentContact = createOperationalWriteCallable(db, 'registerShipmentContact', { cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
   if (!caller || caller.isActive !== true) throw new HttpsError('unauthenticated', 'Usuario no autenticado o inactivo.')
   if (!hasOperationalRole(caller, ['secretaria', 'encargado_agencia', 'directiva_admin'])) {
@@ -9963,7 +10015,7 @@ export const getMyUnionAccount = onCall({ cors: true }, async (request) => {
   }
 })
 
-export const createUnionLoan = onCall({ cors: true }, async (request) => {
+export const createUnionLoan = createOperationalWriteCallable(db, 'createUnionLoan', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, LOAN_CREATION_ROLES, 'registrar préstamos internos.')
   if (['tesoreria', 'secretaria'].includes(caller.role) && caller.isActive !== true) {
     throw new HttpsError('permission-denied', 'La cuenta del operador no está activa.')
@@ -10034,7 +10086,7 @@ export const createUnionLoan = onCall({ cors: true }, async (request) => {
 })
 
 // Desembolso único y completo del préstamo. Las escrituras financieras permanecen en backend.
-export const disburseUnionLoan = onCall({ cors: true }, async (request) => {
+export const disburseUnionLoan = createOperationalWriteCallable(db, 'disburseUnionLoan', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, ['directiva_admin', 'tesoreria', 'secretaria'], 'desembolsar préstamos internos.')
   if (['tesoreria', 'secretaria'].includes(caller.role) && caller.isActive !== true) {
     throw new HttpsError('permission-denied', 'La cuenta del operador no está activa.')
@@ -10098,7 +10150,7 @@ export const disburseUnionLoan = onCall({ cors: true }, async (request) => {
   })
 })
 
-export const collectUnionLoanPayment = onCall({ cors: true }, async (request) => {
+export const collectUnionLoanPayment = createOperationalWriteCallable(db, 'collectUnionLoanPayment', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, LOAN_COLLECTION_ROLES, 'cobrar préstamos internos.')
   if (['tesoreria', 'secretaria'].includes(caller.role) && caller.isActive !== true) {
     throw new HttpsError('permission-denied', 'La cuenta del operador no está activa.')
@@ -10397,7 +10449,7 @@ export const listAnnualBoards = onCall({ cors: true }, async (request) => {
   return { success: true, boards: snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })), truncated: snapshot.size === 100 }
 })
 
-export const saveAnnualBoard = onCall({ cors: true }, async (request) => {
+export const saveAnnualBoard = createOperationalWriteCallable(db, 'saveAnnualBoard', { cors: true }, async (request) => {
   const caller = await requireAnnualBoardManager(request)
   const input = request.data || {}
   const year = Number(input.year)
@@ -10475,7 +10527,7 @@ export const saveAnnualBoard = onCall({ cors: true }, async (request) => {
 
 // Multas: alta independiente, sin crear movimientos ni afectar Caja.
 const FINE_CATEGORIES = ['transporte', 'conflictos', 'deportes', 'otros']
-export const createUnionFine = onCall({ cors: true }, async (request) => {
+export const createUnionFine = createOperationalWriteCallable(db, 'createUnionFine', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, ['directiva_admin', 'secretaria'], 'registrar multas de afiliados.')
   if (caller.role === 'secretaria' && caller.isActive !== true) {
     throw new HttpsError('permission-denied', 'La cuenta de Secretaría no está activa.')
@@ -10615,7 +10667,7 @@ async function applyUnionSportsAttendance(transaction, { eventRef, participantRe
   return { fineId, financialReviewRequired, historyEntry }
 }
 
-export const createUnionSportsEvent = onCall({ cors: true }, async (request) => {
+export const createUnionSportsEvent = createOperationalWriteCallable(db, 'createUnionSportsEvent', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, UNION_SPORTS_WRITE_ROLES, 'crear jornadas deportivas.')
   const { date, scheduledTime, activityName, place = '', notes = '', memberIds, idempotencyKey } = request.data || {}
   if (!loanDateIsValid(date)) throw new HttpsError('invalid-argument', 'La fecha debe tener formato AAAA-MM-DD válido.')
@@ -10674,7 +10726,7 @@ export const createUnionSportsEvent = onCall({ cors: true }, async (request) => 
   })
 })
 
-export const setUnionSportsAttendance = onCall({ cors: true }, async (request) => {
+export const setUnionSportsAttendance = createOperationalWriteCallable(db, 'setUnionSportsAttendance', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, UNION_SPORTS_WRITE_ROLES, 'registrar asistencia deportiva.')
   const { eventId, memberId, attendance, reason = '', idempotencyKey } = request.data || {}
   if (typeof eventId !== 'string' || !eventId.trim() || typeof memberId !== 'string' || !memberId.trim()) throw new HttpsError('invalid-argument', 'La jornada y el afiliado son obligatorios.')
@@ -10715,7 +10767,7 @@ export const setUnionSportsAttendance = onCall({ cors: true }, async (request) =
   })
 })
 
-export const requestUnionSportsJustification = onCall({ cors: true }, async (request) => {
+export const requestUnionSportsJustification = createOperationalWriteCallable(db, 'requestUnionSportsJustification', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, UNION_SPORTS_WRITE_ROLES, 'registrar justificaciones deportivas.')
   const { eventId, memberId, reason, requestDate, idempotencyKey } = request.data || {}
   if (typeof eventId !== 'string' || !eventId.trim() || typeof memberId !== 'string' || !memberId.trim()) throw new HttpsError('invalid-argument', 'La jornada y el afiliado son obligatorios.')
@@ -10761,7 +10813,7 @@ export const requestUnionSportsJustification = onCall({ cors: true }, async (req
   })
 })
 
-export const decideUnionSportsJustification = onCall({ cors: true }, async (request) => {
+export const decideUnionSportsJustification = createOperationalWriteCallable(db, 'decideUnionSportsJustification', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, ['directiva_admin'], 'decidir exenciones deportivas.')
   const { eventId, memberId, justificationId, decision, decisionNotes = '', idempotencyKey } = request.data || {}
   if (typeof eventId !== 'string' || !eventId.trim() || typeof memberId !== 'string' || !memberId.trim() || typeof justificationId !== 'string' || !justificationId.trim()) throw new HttpsError('invalid-argument', 'La jornada, afiliado y justificación son obligatorios.')
@@ -10817,7 +10869,7 @@ export const decideUnionSportsJustification = onCall({ cors: true }, async (requ
   })
 })
 
-export const completeUnionSportsEvent = onCall({ cors: true }, async (request) => {
+export const completeUnionSportsEvent = createOperationalWriteCallable(db, 'completeUnionSportsEvent', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, UNION_SPORTS_WRITE_ROLES, 'cerrar jornadas deportivas.')
   const { eventId, idempotencyKey } = request.data || {}
   if (typeof eventId !== 'string' || !eventId.trim()) throw new HttpsError('invalid-argument', 'La jornada es obligatoria.')
@@ -10923,7 +10975,7 @@ export const listUnionFines = onCall({ cors: true }, async (request) => {
   return { success: true, fines }
 })
 
-export const collectUnionFinePayment = onCall({ cors: true }, async (request) => {
+export const collectUnionFinePayment = createOperationalWriteCallable(db, 'collectUnionFinePayment', { cors: true }, async (request) => {
   const caller = await requireUnionLoanCaller(request, LOAN_COLLECTION_ROLES, 'cobrar multas de afiliados.')
   const isSecretary = caller.role === 'secretaria'
   if (isSecretary && caller.isActive !== true) throw new HttpsError('permission-denied', 'La cuenta de Secretaría no está activa.')
@@ -11116,7 +11168,7 @@ function validatePassengerTicketTrip(data) {
   return { quantity, unitAmountCents, totalAmountCents: unitAmountCents * quantity }
 }
 
-export const createPassengerTicket = onCall({ cors: true }, async (request) => {
+export const createPassengerTicket = createOperationalWriteCallable(db, 'createPassengerTicket', { cors: true }, async (request) => {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para registrar pasajes.')
   const uid = request.auth.uid
   const payload = request.data || {}
@@ -11218,7 +11270,7 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
   })
 })
 
-export const verifyPassengerTicketPayment = onCall({ cors: true }, async (request) => {
+export const verifyPassengerTicketPayment = createOperationalWriteCallable(db, 'verifyPassengerTicketPayment', { cors: true }, async (request) => {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para verificar el pago QR.')
   const uid = request.auth.uid
   const payload = request.data || {}
@@ -11309,7 +11361,7 @@ export const verifyPassengerTicketPayment = onCall({ cors: true }, async (reques
   })
 })
 
-export const cancelPassengerTicketOperation = onCall({ cors: true }, async (request) => {
+export const cancelPassengerTicketOperation = createOperationalWriteCallable(db, 'cancelPassengerTicketOperation', { cors: true }, async (request) => {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para anular una operación.')
   const uid = request.auth.uid
   const payload = request.data || {}
@@ -11360,7 +11412,7 @@ export const cancelPassengerTicketOperation = onCall({ cors: true }, async (requ
   })
 })
 
-export const validatePassengerTicket = onCall({ cors: true }, async (request) => {
+export const validatePassengerTicket = createOperationalWriteCallable(db, 'validatePassengerTicket', { cors: true }, async (request) => {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para validar un pasaje.')
   const uid = request.auth.uid
   const payload = request.data || {}
@@ -11428,7 +11480,7 @@ export const validatePassengerTicket = onCall({ cors: true }, async (request) =>
   })
 })
 
-export const deliverPassengerTicketToDriver = onCall({ cors: true }, async (request) => {
+export const deliverPassengerTicketToDriver = createOperationalWriteCallable(db, 'deliverPassengerTicketToDriver', { cors: true }, async (request) => {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión para registrar la entrega al chofer.')
   const uid = request.auth.uid
   const payload = request.data || {}

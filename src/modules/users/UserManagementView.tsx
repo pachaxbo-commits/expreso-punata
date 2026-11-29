@@ -26,6 +26,8 @@ import {
   deleteRetiredUser,
   getUserSecurityStatus,
   type UserSecurityStatus,
+  listUserAccessHistory,
+  type UserAccessHistoryEntry,
   fetchUserAuditLogs,
   type ProvisionUserInput,
 } from '../../services/userService'
@@ -59,6 +61,10 @@ function confirmAdminChange(user: UserProfile, nextRole: UserRole, nextActive: b
 
 export const UserManagementView: React.FC = () => {
   const [security, setSecurity] = useState<{ user: UserProfile; status: UserSecurityStatus } | null>(null)
+  const [securityReason, setSecurityReason] = useState('')
+  const [confirmPermanentDeletion, setConfirmPermanentDeletion] = useState(false)
+  const [accessHistory, setAccessHistory] = useState<UserAccessHistoryEntry[]>([])
+  const [historyError, setHistoryError] = useState('')
   const [users, setUsers] = useState<UserProfile[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -104,6 +110,12 @@ export const UserManagementView: React.FC = () => {
     )
     return () => unsubscribe()
   }, [])
+
+  const refreshAccessHistory = async () => {
+    try { setHistoryError(''); setAccessHistory(await listUserAccessHistory()) }
+    catch (error) { setHistoryError(error instanceof Error ? error.message : 'No se pudo consultar el historial de bajas y eliminaciones.') }
+  }
+  useEffect(() => { void refreshAccessHistory() }, [])
 
   // Carga de logs de auditoría cuando se abre el modal
   useEffect(() => {
@@ -199,7 +211,7 @@ export const UserManagementView: React.FC = () => {
 
   const openSecurity = async (user: UserProfile) => {
     setActionLoading(true)
-    try { await refreshSecurity(user) }
+    try { await refreshSecurity(user); setSecurityReason(''); setConfirmPermanentDeletion(false) }
     catch (error) { alert(error instanceof Error ? error.message : 'No se pudo consultar la operación.') }
     finally { setActionLoading(false) }
   }
@@ -209,19 +221,19 @@ export const UserManagementView: React.FC = () => {
     const { user, status } = security
     const existing = status[kind]
     const isDeletion = kind === 'deletion'
-    const reason = existing?.reason ?? window.prompt('Indique el motivo de la operación (10 a 500 caracteres).')
-    if (reason === null) return
+    const reason = existing?.reason ?? securityReason
     if (reason.trim().length < 10 || reason.trim().length > 500) {
       alert('Indique un motivo de 10 a 500 caracteres.')
       return
     }
-    const effect = isDeletion ? 'Se eliminará la identidad de Firebase Authentication.' : 'Se deshabilitará la identidad y se revocarán las sesiones.'
-    if (!window.confirm(`¿Confirma la operación para ${user.fullName} (${user.email || user.uid})? ${effect} Se conservarán el perfil y los registros históricos.`)) return
+    if (isDeletion && !confirmPermanentDeletion) return
     setActionLoading(true)
     try {
       const operationId = existing?.operationId ?? crypto.randomUUID()
       if (isDeletion) await deleteRetiredUser(user.uid, reason.trim(), operationId)
       else await retireUser(user.uid, reason.trim(), operationId)
+      setSecurityReason(''); setConfirmPermanentDeletion(false)
+      await refreshAccessHistory()
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo completar la operación.')
     } finally {
@@ -639,6 +651,12 @@ export const UserManagementView: React.FC = () => {
         )}
       </div>
 
+      <section aria-labelledby="user-access-history" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5"><div><h3 id="user-access-history" className="font-extrabold">HISTORIAL DE BAJAS Y ELIMINACIONES</h3><p className="mt-1 text-xs text-slate-600">Registro persistente de operaciones, incluido el acceso Auth eliminado. Hora local de Bolivia.</p></div><button type="button" onClick={() => void refreshAccessHistory()} className="rounded border px-3 py-2 text-xs font-semibold">Actualizar historial</button></div>
+        {historyError && <p role="alert" className="p-4 text-sm text-rose-800">{historyError}</p>}
+        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-50 text-slate-600"><tr>{['Usuario afectado', 'Administrador responsable', 'Fecha y hora (Bolivia)', 'Motivo', 'Acción', 'Resultado', 'ID de auditoría'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead><tbody className="divide-y">{accessHistory.map(entry => <tr key={`${entry.action}-${entry.operationId}`}><td className="px-4 py-3">{entry.userName}<span className="block font-mono text-[10px] text-slate-500">{entry.userUid}</span></td><td className="px-4 py-3">{entry.administratorName}</td><td className="px-4 py-3">{entry.timestampIso ? new Intl.DateTimeFormat('es-BO', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/La_Paz' }).format(new Date(entry.timestampIso)) : 'Pendiente'}</td><td className="max-w-xs whitespace-normal px-4 py-3">{entry.reason}</td><td className="px-4 py-3">{entry.action}</td><td className="px-4 py-3">{entry.result}</td><td className="px-4 py-3 font-mono">{entry.auditId}</td></tr>)}{!accessHistory.length && !historyError && <tr><td colSpan={7} className="px-4 py-5 text-center text-slate-500">No hay bajas ni eliminaciones registradas.</td></tr>}</tbody></table></div>
+      </section>
+
       {/* MODAL 1: REGISTRAR NUEVO OPERADOR */}
       {isNewUserModalOpen && (
         <NewUserModal
@@ -733,15 +751,16 @@ export const UserManagementView: React.FC = () => {
       {security && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/60 p-4">
           <section role="dialog" aria-modal="true" aria-labelledby="user-security-title" className="w-full max-w-lg space-y-4 rounded-xl bg-white p-6 shadow-xl">
-            <h3 id="user-security-title" className="font-bold">Baja y eliminación de Auth</h3>
-            <p>{security.user.fullName} · {security.user.email}</p>
-            <p className="text-sm text-slate-600">El perfil, los movimientos y la auditoría se conservan.</p>
+            <h3 id="user-security-title" className="font-bold">Baja y eliminación de acceso</h3>
+            <div className="rounded-lg border bg-slate-50 p-3 text-sm"><p className="font-semibold">{security.user.fullName}</p><p>{ROLE_LABELS[security.user.role]?.label || security.user.role} · {INITIAL_BRANCHES.find(branch => branch.id === security.user.primaryBranchId)?.name || security.user.primaryBranchId}</p><p className="text-slate-500">{security.user.email || security.user.uid}</p></div>
+            <label className="block text-sm font-medium">Motivo obligatorio<textarea required minLength={10} maxLength={500} value={securityReason} onChange={event => setSecurityReason(event.target.value)} className="mt-1 w-full rounded border p-2" placeholder="Explique el motivo de esta operación (10 a 500 caracteres)" /></label>
+            <p className="text-sm text-slate-600">La baja deshabilita Auth y revoca sesiones; conserva identidad, perfil, auditoría e historial operativo. La eliminación definitiva borra únicamente la identidad de Firebase Authentication. El perfil histórico y sus referencias de guías, caja y modificaciones se conservan.</p>
             {(['retirement', 'deletion'] as const).map(kind => {
               const operation = security.status[kind]
               const label = kind === 'retirement' ? 'Baja lógica' : 'Eliminación de Auth'
-              const blocked = kind === 'deletion' ? security.status.deletionBlockedReason
-                : security.user.role === 'soporte_pachax' ? 'La cuenta técnica está protegida.'
-                : security.user.uid === auth.currentUser?.uid ? 'Otra cuenta administradora debe realizar la baja.' : null
+              const blocked = security.user.uid === auth.currentUser?.uid ? 'No puede dar de baja ni eliminar su propia cuenta desde esta sesión.'
+                : kind === 'deletion' ? security.status.deletionBlockedReason
+                : security.user.role === 'soporte_pachax' ? 'La cuenta técnica está protegida.' : null
               return (
                 <div key={kind} className="space-y-1 rounded border border-slate-200 p-3 text-sm">
                   <h4 className="font-semibold">{label}</h4>
@@ -753,13 +772,14 @@ export const UserManagementView: React.FC = () => {
                     </>
                   )}
                   {operation?.status !== 'completed' && (blocked ? <p>{blocked}</p> : (
-                    <button type="button" disabled={actionLoading} onClick={() => void runSecurityOperation(kind)} className="rounded bg-rose-700 px-3 py-2 text-white disabled:opacity-50">
-                      {operation ? `Reintentar ${label.toLowerCase()}` : kind === 'retirement' ? 'Dar de baja' : 'Eliminar identidad de Auth'}
+                    <button type="button" disabled={actionLoading || (!operation?.reason && securityReason.trim().length < 10) || (kind === 'deletion' && !confirmPermanentDeletion)} onClick={() => void runSecurityOperation(kind)} className="rounded bg-rose-700 px-3 py-2 text-white disabled:opacity-50">
+                      {operation ? `Reintentar ${label.toLowerCase()}` : kind === 'retirement' ? 'Confirmar baja' : 'Confirmar eliminación definitiva'}
                     </button>
                   ))}
                 </div>
               )
             })}
+            {security.status.deletion?.status !== 'completed' && !security.status.deletionBlockedReason && security.status.retirement?.status === 'completed' && <label className="flex items-start gap-2 rounded border border-rose-300 bg-rose-50 p-3 text-sm text-rose-950"><input type="checkbox" checked={confirmPermanentDeletion} onChange={event => setConfirmPermanentDeletion(event.target.checked)} /><span>Confirmo eliminar de forma permanente la identidad Auth de {security.user.fullName}. Su acceso desaparecerá; el perfil histórico permanecerá.</span></label>}
             <button type="button" disabled={actionLoading} onClick={() => setSecurity(null)} className="rounded bg-slate-800 px-3 py-2 text-white">Cerrar operaciones</button>
           </section>
         </div>

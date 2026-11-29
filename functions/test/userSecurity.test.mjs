@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import { createUserSecurityFunctions } from '../userSecurity.js'
-import { adminProvisionUser, adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, createPassengerTicket } from '../index.js'
+import { adminProvisionUser, adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory, createPassengerTicket } from '../index.js'
 
 test('revocar sesiones exige administración, autenticación reciente, motivo y auditoría', async () => {
   const db = getFirestore(), auth = getAuth(), suffix = randomUUID()
@@ -112,8 +112,10 @@ test('baja interrumpida mantiene reserva y se completa con el mismo identificado
 test('elimina identidad sintética dada de baja y conserva historial, con reintento', async () => {
   const db = getFirestore(), auth = getAuth(), suffix = randomUUID()
   const admin = await auth.createUser({ email: `delete-admin-${suffix}@example.test` })
+  const legacyAdmin = await auth.createUser({ email: `delete-legacy-admin-${suffix}@example.test` })
   const target = await auth.createUser({ email: `delete-target-${suffix}@example.test` })
   await db.collection('users').doc(admin.uid).set({ role: 'afiliado_admin', isActive: true, primaryBranchId: 'punata', allowedBranchIds: ['punata', 'cochabamba'] })
+  await db.collection('users').doc(legacyAdmin.uid).set({ role: 'directiva_admin', isActive: true, primaryBranchId: 'punata', allowedBranchIds: ['punata', 'cochabamba'] })
   await db.collection('users').doc(target.uid).set({ role: 'secretaria', isActive: true, primaryBranchId: 'punata', emulatorDeletionEligible: true })
   const history = db.collection('financial_movements').doc(`history-delete-${suffix}`)
   await history.set({ operatorUid: target.uid })
@@ -126,13 +128,8 @@ test('elimina identidad sintética dada de baja y conserva historial, con reinte
   await assert.rejects(() => adminRetireUser.run(technicalRequest), { code: 'permission-denied' })
   await adminRetireUser.run({ auth: callAuth, data: { targetUid: target.uid, reason: 'Baja sintética autorizada', confirmation: true, operationId: `retire-${suffix}` } })
   const req = { auth: callAuth, data: { targetUid: target.uid, reason: 'Eliminación sintética autorizada', confirmation: true, operationId: `delete-${suffix}` } }
-  const demoFlag = process.env.FUNCTIONS_EMULATOR
-  try {
-    process.env.FUNCTIONS_EMULATOR = 'false'
-    await assert.rejects(() => adminDeleteRetiredUser.run(req), /producción/)
-  } finally {
-    process.env.FUNCTIONS_EMULATOR = demoFlag
-  }
+  await assert.rejects(() => adminDeleteRetiredUser.run({ ...req, auth: { ...callAuth, uid: legacyAdmin.uid } }), { code: 'permission-denied' })
+  await assert.rejects(() => adminDeleteRetiredUser.run({ ...req, auth: { ...callAuth, uid: target.uid } }), /propia identidad/)
   assert.equal((await auth.getUser(target.uid)).disabled, true)
   const proto = Object.getPrototypeOf(auth), original = proto.deleteUser
   try { proto.deleteUser = async () => { throw new Error('fallo sintético') }; await assert.rejects(() => adminDeleteRetiredUser.run(req), { code: 'unavailable' }) }
@@ -167,6 +164,8 @@ test('elimina identidad sintética dada de baja y conserva historial, con reinte
   await assert.rejects(() => auth.getUser(target.uid), { code: 'auth/user-not-found' })
   assert.equal((await history.get()).data().operatorUid, target.uid)
   assert.equal((await db.collection('users').doc(target.uid).get()).data().syncStatus, 'auth_deleted')
+  const accessHistory = await listUserAccessHistory.run({ auth: callAuth, data: {} })
+  assert.ok(accessHistory.entries.some(entry => entry.operationId === req.data.operationId && entry.userUid === target.uid && entry.auditId === `delete-${req.data.operationId}`))
 })
 
 test('suspender a otro administrador exige sesión reciente, confirmación y motivo', async () => {

@@ -282,10 +282,10 @@ service cloud.firestore {
     match /cash_shifts/{shiftId} {
       // Secretaria lee su propio turno; encargados y tesorería ven los de su sucursal o global
       allow read: if isActive() && (
-        resource.data.operatorUid == request.auth.uid ||
-        (getUserRole() == 'encargado_agencia' && isBranchAllowed(resource.data.branchId)) ||
-        getUserRole() in ['directiva_admin', 'tesoreria'] ||
-        (getUserRole() == 'secretaria' && isBranchAllowed(resource.data.branchId))
+        resource.data.get('operatorUid', '') == request.auth.uid ||
+        (getUserRole() == 'encargado_agencia' && isBranchAllowed(resource.data.get('branchId', ''))) ||
+        isAdmin() || getUserRole() == 'tesoreria' ||
+        (getUserRole() == 'secretaria' && isBranchAllowed(resource.data.get('branchId', '')))
       );
 
       // Apertura, cierre y modificaciones: TOTALMENTE PROHIBIDAS desde clientes

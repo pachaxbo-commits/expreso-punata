@@ -2,9 +2,6 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https'
 
 const isOperationId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{12,80}$/.test(value)
 const isUid = value => typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/') && !['.', '..'].includes(value)
-const canDeleteInEmulator = () => process.env.FUNCTIONS_EMULATOR === 'true'
-  && Boolean(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST)
-  && (process.env.GCLOUD_PROJECT || '').startsWith('demo-')
 
 async function assertNoResponsibilities(tx, db, uid) {
   const query = (collection, field) => tx.get(db.collection(collection).where(field, '==', uid))
@@ -135,12 +132,12 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
     const now = Date.now() / 1000, authTime = request.auth.token?.auth_time
     if (!Number.isFinite(authTime) || now - authTime > 300 || authTime > now + 30) throw new HttpsError('failed-precondition', 'Vuelva a iniciar sesión.')
     if (!isUid(targetUid) || !isOperationId(operationId) || typeof reason !== 'string' || reason.trim().length < 10 || reason.length > 500 || confirmation !== true) throw new HttpsError('invalid-argument', 'Confirme la operación y el motivo.')
-    if (!canDeleteInEmulator()) throw new HttpsError('failed-precondition', 'Eliminación bloqueada: las responsabilidades operativas aún no están verificadas para producción.')
+    if (targetUid === request.auth.uid) throw new HttpsError('failed-precondition', 'No puede eliminar su propia identidad desde la sesión actual.')
     const profileRef = db.collection('users').doc(targetUid), opRef = db.collection('user_deletion_operations').doc(operationId), auditRef = db.collection('audit_logs').doc(`delete-${operationId}`)
     const result = await db.runTransaction(async tx => {
       await tx.get(db.collection('system_locks').doc('admin_management'))
       const caller = await tx.get(db.collection('users').doc(request.auth.uid))
-      if (caller.data()?.isActive !== true || !isOperationalAdmin(caller.data())) throw new HttpsError('permission-denied', 'Solo la administración puede eliminar cuentas.')
+      if (caller.data()?.isActive !== true || caller.data()?.role !== 'afiliado_admin' || !isOperationalAdmin(caller.data())) throw new HttpsError('permission-denied', 'Solo un administrador institucional activo puede eliminar cuentas.')
       const prior = await tx.get(opRef)
       if (prior.exists) {
         const op = prior.data()
@@ -148,7 +145,7 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
         if (op.status !== 'completed') {
           const profile = (await tx.get(profileRef)).data()
           if (profile?.authDeletionOperationId !== operationId || profile.syncStatus !== 'retired'
-            || profile.isActive !== false || profile.emulatorDeletionEligible !== true
+            || profile.isActive !== false
             || ['afiliado_admin', 'directiva_admin', 'soporte_pachax'].includes(profile.role)) {
             throw new HttpsError('failed-precondition', 'La cuenta ya no cumple los requisitos de eliminación.')
           }
@@ -161,10 +158,11 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
       if (!profile.exists) throw new HttpsError('not-found', 'Perfil no encontrado.')
       if (p.role === 'soporte_pachax') throw new HttpsError('permission-denied', 'Las cuentas técnicas están protegidas.')
       if (p.role === 'afiliado_admin' || p.role === 'directiva_admin') throw new HttpsError('failed-precondition', 'La eliminación de administradores está bloqueada.')
-      if (p.isActive !== false || p.syncStatus !== 'retired' || p.emulatorDeletionEligible !== true) throw new HttpsError('failed-precondition', 'La cuenta debe estar de baja y ser un caso sintético verificable.')
+      if (p.isActive !== false || p.syncStatus !== 'retired') throw new HttpsError('failed-precondition', 'La cuenta debe estar dada de baja antes de eliminar su identidad de acceso.')
       if (p.authDeletionOperationId) throw new HttpsError('failed-precondition', 'Ya existe una operación de eliminación para esta cuenta.')
       await assertNoResponsibilities(tx, db, targetUid)
       const op = { targetUid, reason: reason.trim(), status: 'pending', createdBy: request.auth.uid, createdAtIso: new Date().toISOString() }
+      tx.set(db.collection('system_locks').doc('admin_management'), { modifiedUid: targetUid, lastUpdateAt: new Date() }, { merge: true })
       tx.create(opRef, op)
       tx.create(auditRef, { action: 'USER_AUTH_DELETION', entityType: 'user_profile', entityId: targetUid, performedByUid: request.auth.uid, reason: op.reason, result: 'pending', timestampIso: op.createdAtIso })
       tx.update(profileRef, { authDeletionOperationId: operationId })
@@ -196,7 +194,7 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
   const getUserDeletionStatus = onCall({ cors: true }, async request => {
     if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión.')
     const caller = await db.collection('users').doc(request.auth.uid).get()
-    if (caller.data()?.isActive !== true || !isOperationalAdmin(caller.data())) throw new HttpsError('permission-denied', 'Solo la administración puede consultar operaciones.')
+    if (caller.data()?.isActive !== true || caller.data()?.role !== 'afiliado_admin' || !isOperationalAdmin(caller.data())) throw new HttpsError('permission-denied', 'Solo un administrador institucional activo puede consultar operaciones.')
     const { operationId, targetUid, kind = 'deletion' } = request.data || {}
     if (!['retirement', 'deletion'].includes(kind)) throw new HttpsError('invalid-argument', 'Tipo de operación inválido.')
     const readOperation = async (id, type) => {
@@ -219,12 +217,32 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
       readOperation(profile.retirementOperationId, 'retirement'),
       readOperation(profile.authDeletionOperationId, 'deletion'),
     ])
-    const deletionBlockedReason = !canDeleteInEmulator() ? 'Eliminación de Auth disponible únicamente en emuladores de demostración.'
-      : ['afiliado_admin', 'directiva_admin', 'soporte_pachax'].includes(profile.role) ? 'La cuenta está protegida.'
-      : profile.emulatorDeletionEligible !== true ? 'La cuenta no está marcada como sintética.'
+    const deletionBlockedReason = ['afiliado_admin', 'directiva_admin', 'soporte_pachax'].includes(profile.role) ? 'La cuenta está protegida.'
       : profile.syncStatus !== 'retired' ? 'La cuenta debe estar dada de baja.'
       : null
     return { retirement, deletion, deletionBlockedReason }
   })
-  return { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus }
+  const listUserAccessHistory = onCall({ cors: true }, async request => {
+    if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión.')
+    const caller = await db.collection('users').doc(request.auth.uid).get()
+    if (caller.data()?.isActive !== true || caller.data()?.role !== 'afiliado_admin' || !isOperationalAdmin(caller.data())) throw new HttpsError('permission-denied', 'Solo un administrador institucional activo puede consultar este historial.')
+    const [retirements, deletions] = await Promise.all([
+      db.collection('user_retirement_operations').orderBy('createdAtIso', 'desc').limit(100).get(),
+      db.collection('user_deletion_operations').orderBy('createdAtIso', 'desc').limit(100).get(),
+    ])
+    const rows = [...retirements.docs.map(doc => ({ id: doc.id, action: 'Baja', data: doc.data(), auditId: `retire-${doc.id}` })),
+      ...deletions.docs.map(doc => ({ id: doc.id, action: 'Eliminación definitiva de acceso', data: doc.data(), auditId: `delete-${doc.id}` }))]
+      .sort((a, b) => String(b.data.createdAtIso || '').localeCompare(String(a.data.createdAtIso || ''))).slice(0, 100)
+    const uids = [...new Set(rows.flatMap(row => [row.data.targetUid, row.data.actorUid || row.data.createdBy || row.data.completedByUid]).filter(Boolean))]
+    const snapshots = await Promise.all(uids.map(uid => db.collection('users').doc(uid).get()))
+    const names = new Map(snapshots.filter(doc => doc.exists).map(doc => [doc.id, doc.data()?.fullName || doc.data()?.email || doc.id]))
+    return { entries: rows.map(row => {
+      const administratorUid = row.data.actorUid || row.data.createdBy || row.data.completedByUid || ''
+      return { operationId: row.id, userUid: row.data.targetUid, userName: names.get(row.data.targetUid) || row.data.targetUid,
+        administratorUid, administratorName: names.get(administratorUid) || 'Administrador', branchId: row.data.branchId || null,
+        reason: row.data.reason || '', action: row.action, result: row.data.status || 'pending',
+        timestampIso: row.data.completedAtIso || row.data.createdAtIso || '', auditId: row.auditId }
+    }) }
+  })
+  return { adminRevokeUserSessions, adminRetireUser, adminDeleteRetiredUser, getUserDeletionStatus, listUserAccessHistory }
 }
