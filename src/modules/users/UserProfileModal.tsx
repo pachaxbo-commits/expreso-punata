@@ -1,10 +1,11 @@
+import { readableError } from '../../utils/readableError.ts'
 import React, { useState } from 'react'
 import {
   CheckCircle,
   AlertTriangle,
   LogOut,
 } from 'lucide-react'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/authContextValue.ts'
 import { updateMyPassword, sendUserPasswordResetEmail } from '../../services/userService'
 import { INITIAL_BRANCHES } from '../../domain/expresoPunataConfig'
 import type { UserRole } from '../../types'
@@ -60,14 +61,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose }) =
       setStatusMessage({ type: 'success', text: 'Contraseña actualizada correctamente.' })
       setNewPassword('')
       setConfirmPassword('')
-    } catch (err: any) {
-      if (err.code === 'auth/requires-recent-login') {
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'code' in err && err.code === 'auth/requires-recent-login') {
         setStatusMessage({
           type: 'error',
           text: 'Por seguridad, esta acción requiere un inicio de sesión reciente. Cierre sesión e ingrese nuevamente para cambiar la contraseña, o utilice la opción de envío de enlace por correo.',
         })
       } else {
-        setStatusMessage({ type: 'error', text: err.message || 'Error al actualizar contraseña.' })
+        setStatusMessage({ type: 'error', text: readableError(err, 'Error al actualizar contraseña.') })
       }
     } finally {
       setLoading(false)
@@ -89,8 +90,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose }) =
         type: 'success',
         text: `Se ha enviado el enlace oficial de restablecimiento a: ${email}. Revise su bandeja de entrada.`,
       })
-    } catch (err: any) {
-      setStatusMessage({ type: 'error', text: err.message || 'Error al enviar correo de restablecimiento.' })
+    } catch (err: unknown) {
+      setStatusMessage({ type: 'error', text: readableError(err, 'Error al enviar correo de restablecimiento.') })
     } finally {
       setLoading(false)
     }

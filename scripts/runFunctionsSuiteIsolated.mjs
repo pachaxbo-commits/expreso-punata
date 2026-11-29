@@ -21,11 +21,6 @@ async function resetProject(projectId) {
   }
 }
 
-function projectFor(file) {
-  const source = file.source
-  return source.match(/projectId:\s*'([^']+)'/)?.[1] || 'demo-expreso-punata-admin-test'
-}
-
 const files = (await readdir(path.join(functionsDir, 'test')))
   .filter(name => name.endsWith('.test.mjs'))
   .sort()

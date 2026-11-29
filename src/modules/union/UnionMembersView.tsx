@@ -57,6 +57,9 @@ import { UnionSportsView } from './UnionSportsView.tsx'
 import { AnnualBoardView } from './AnnualBoardView.tsx'
 import { UnionDebtAlertsView } from './UnionDebtAlertsView.tsx'
 
+const readableError = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message ? error.message : fallback
+
 interface UnionMembersViewProps {
   currentUser: UserProfile
   currentBranch: Branch
@@ -95,17 +98,19 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   }, [tutorialSubTab, sportsFineCollectionOnly, currentUser.role, isManagement])
   const [members, setMembers] = useState<UnionMember[]>([])
   const [loadingMembers, setLoadingMembers] = useState(true)
+  const [membersError, setMembersError] = useState(false)
 
   // Período para cuotas (por defecto mes actual AAAA-MM)
   const currentPeriodStr = useMemo(() => {
     const d = new Date()
     const m = String(d.getMonth() + 1).padStart(2, '0')
     return `${d.getFullYear()}-${m}`
-  }, [currentUser.uid])
+  }, [])
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentPeriodStr)
   const [dues, setDues] = useState<UnionMonthlyDue[]>([])
   const [loadingDues, setLoadingDues] = useState(false)
+  const [duesError, setDuesError] = useState(false)
 
   // Filtros de búsqueda
   const [searchTerm, setSearchTerm] = useState('')
@@ -143,18 +148,21 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   const canManageMembers = isManagement || currentUser.role === 'afiliado_admin'
   const canGenerateDues = isManagement
   const canPrintRoster = hasOperationalRole(currentUser, ['directiva_admin', 'tesoreria', 'encargado_agencia', 'afiliado_admin'])
-  const isCashier = isOperationalAdmin(currentUser)
+  const isCashier = isOperationalAdmin(currentUser) || currentUser.role === 'secretaria'
 
   // 1. Suscripción a socios
   useEffect(() => {
     setLoadingMembers(true)
+    setMembersError(false)
     const unsubscribe = subscribeUnionMembers(
       (list) => {
         setMembers(list)
+        setMembersError(false)
         setLoadingMembers(false)
       },
       (err) => {
         console.error('[UnionMembersView] Error socios:', err)
+        setMembersError(true)
         setLoadingMembers(false)
       }
     )
@@ -163,20 +171,24 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
 
   // 2. Suscripción a cuotas del período seleccionado
   useEffect(() => {
+    if (sportsFineCollectionOnly) return
     setLoadingDues(true)
+    setDuesError(false)
     const unsubscribe = subscribeUnionDues(
       selectedPeriod,
       (list) => {
         setDues(list)
+        setDuesError(false)
         setLoadingDues(false)
       },
       (err) => {
         console.error('[UnionMembersView] Error cuotas:', err)
+        setDuesError(true)
         setLoadingDues(false)
       }
     )
     return () => unsubscribe()
-  }, [currentUser.uid, selectedPeriod])
+  }, [currentUser.uid, selectedPeriod, sportsFineCollectionOnly])
 
   // Filtrado de socios
   const filteredMembers = useMemo(() => {
@@ -246,9 +258,9 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         setActiveDrivers([])
         setDriverLinksError(driversResult.reason?.message || 'No se pudo consultar el directorio de conductores.')
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[UnionMembersView] Error extracto:', err)
-      setFeedback({ type: 'error', message: err.message || 'Error al cargar el extracto de cuenta.' })
+      setFeedback({ type: 'error', message: readableError(err, 'Error al cargar el extracto de cuenta.') })
     } finally {
       setLoadingStatement(false)
     }
@@ -267,8 +279,8 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         type: 'success',
         message: `Padrón ${scope} generado: ${roster.length} afiliados en ${pageCount} página${pageCount === 1 ? '' : 's'}.`,
       })
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'No se pudo generar el padrón de afiliados.' })
+    } catch (err: unknown) {
+      setFeedback({ type: 'error', message: readableError(err, 'No se pudo generar el padrón de afiliados.') })
     } finally {
       setPrintingRoster(false)
     }
@@ -302,8 +314,8 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         }
       })
       setDriverLinksNotice(childId ? 'Vínculo del hijo actualizado.' : 'Chofer principal actualizado.')
-    } catch (err: any) {
-      setDriverLinksError(err?.message || 'No se pudo guardar el vínculo del conductor.')
+    } catch (err: unknown) {
+      setDriverLinksError(readableError(err, 'No se pudo guardar el vínculo del conductor.'))
     } finally {
       setSavingDriverLinkFor(null)
     }
@@ -522,7 +534,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
             <div className="flex items-center gap-2">
               <select
                 value={statusFilter}
-                onChange={(e: any) => setStatusFilter(e.target.value)}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
                 className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="all">Todos los Estados</option>
@@ -572,7 +584,9 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           )}
 
           {/* Listado de Afiliados */}
-          {loadingMembers ? (
+          {membersError ? (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">No se pudo consultar a los afiliados. Intente de nuevo o avise a administración.</p>
+          ) : loadingMembers ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-slate-200 shadow-sm">
               <RefreshCw className="w-6 h-6 text-emerald-600 animate-spin mx-auto mb-2" />
               <p className="text-xs font-bold text-slate-600">Cargando padrón oficial de afiliados...</p>
@@ -586,7 +600,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
               <p className="text-xs text-slate-500 mt-1 mb-3">
                 {searchTerm ? 'Intente con otros criterios de búsqueda.' : 'El padrón oficial sindical está listo para incorporar al primer afiliado transportista o conductor.'}
               </p>
-              {!searchTerm && (
+              {!searchTerm && canManageMembers && (
                 <button
                   type="button"
                   onClick={() => setIsMemberModalOpen(true)}
@@ -715,7 +729,9 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           </div>
 
           {/* Listado de Cuotas */}
-          {loadingDues ? (
+          {duesError ? (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">No se pudieron consultar las cuotas de este período. Intente de nuevo o avise a administración.</p>
+          ) : loadingDues ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-slate-200 shadow-sm">
               <RefreshCw className="w-6 h-6 text-emerald-600 animate-spin mx-auto mb-2" />
               <p className="text-xs font-bold text-slate-600">Cargando cuotas del período {selectedPeriod}...</p>
@@ -872,6 +888,12 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           onClose={() => setIsCollectModalOpen(false)}
           onSuccess={(receipt) => {
             setIsCollectModalOpen(false)
+            setDues((current) => current.map((due) => due.id === selectedDueToCollect.id
+              ? { ...due, balanceCents: receipt.remainingBalanceCents, balanceBob: receipt.remainingBalanceCents / 100,
+                paidAmountCents: (due.paidAmountCents || 0) + receipt.amountCents,
+                paidAmountBob: ((due.paidAmountCents || 0) + receipt.amountCents) / 100,
+                status: receipt.status }
+              : due))
             setFeedback({
               type: 'success',
               message: `Aporte registrado exitosamente. Recibo: ${receipt.receiptNumber} (${receipt.status === 'paid' ? 'Total cancelado' : 'Pago parcial'}).`,
@@ -960,8 +982,8 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                 type: 'success',
                 message: `Emisión de cuotas completada: ${res.generatedCount} cuotas creadas (${res.skippedCount} omitidas por existir previamente).`,
               })
-            } catch (err: any) {
-              setFeedback({ type: 'error', message: err.message || 'Error al emitir cuotas mensuales.' })
+            } catch (err: unknown) {
+              setFeedback({ type: 'error', message: readableError(err, 'Error al emitir cuotas mensuales.') })
             } finally {
               setGeneratingDues(false)
             }
@@ -1059,9 +1081,9 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
         notes: notes.trim() || undefined,
       })
       onSuccess(res.member)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[MemberFormModal] Error:', err)
-      setErrorMessage(err.message || 'Error al guardar los datos del afiliado.')
+      setErrorMessage(readableError(err, 'Error al guardar los datos del afiliado.'))
     } finally {
       setLoading(false)
     }
@@ -1114,7 +1136,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
               </label>
               <select
                 value={status}
-                onChange={(e: any) => setStatus(e.target.value)}
+                onChange={(e) => setStatus(e.target.value as typeof status)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               >
                 <option value="active">Activo</option>
@@ -1189,7 +1211,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
               </label>
               <select
                 value={category}
-                onChange={(e: any) => setCategory(e.target.value)}
+                onChange={(e) => setCategory(e.target.value as typeof category)}
                 className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               >
                 <option value="propietario_transporte">Propietario</option>
@@ -1351,9 +1373,9 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
 
       setCompletedResult(res)
       onSuccess(res)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[CollectDueModal] Error:', err)
-      setErrorMessage(err.message || 'Error al procesar el pago de la cuota.')
+      setErrorMessage(readableError(err, 'Error al procesar el pago de la cuota.'))
     } finally {
       setLoading(false)
     }
@@ -1624,8 +1646,8 @@ const AddChildModal: React.FC<AddChildModalProps> = ({ member, child, onClose, o
         address: address.trim(),
         notes: notes.trim(),
       })
-    } catch (err: any) {
-      setError(err?.message || 'No se pudo registrar al hijo. Verifica tu autorización e inténtalo nuevamente.')
+    } catch (err: unknown) {
+      setError(readableError(err, 'No se pudo registrar al hijo. Verifica tu autorización e inténtalo nuevamente.'))
     } finally {
       setSaving(false)
     }

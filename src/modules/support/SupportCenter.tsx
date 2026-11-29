@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { observedHttpsCallable as httpsCallable } from '../../firebase/observedCallable.ts'
 import { functions } from '../../firebase/config'
 import { CommercialSettings } from './CommercialSettings'
 import { InstitutionalSettings } from './InstitutionalSettings'
 import { B4Settings } from './B4Settings'
 import { CleanupCenter } from './CleanupCenter'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/authContextValue.ts'
 
 type Overview = { services: { functions: string; firestore: string }; commissionsConfigured: boolean; cleanupEnvironment: string }
 type Diagnostic = {
@@ -31,28 +31,29 @@ export const SupportCenter: React.FC = () => {
   const [summary, setSummary] = useState({ total: 0, open: 0, investigating: 0, resolved: 0 })
   const [filters, setFilters] = useState<Filters>(emptyFilters)
   const [selected, setSelected] = useState<Diagnostic | null>(null)
+  const [reviewStatus, setReviewStatus] = useState('pendiente')
   const [observation, setObservation] = useState('')
   const [diagnostic, setDiagnostic] = useState(emptyDiagnostic)
-  const refreshDiagnostics = async (filter = filters) => {
+  const refreshDiagnostics = useCallback(async (filter: Filters) => {
     const response = await diagnosticsCall(filter)
     setDiagnostics(response.data.entries)
     setSummary(response.data.summary)
     setSelected(current => current ? response.data.entries.find(entry => entry.id === current.id) || null : null)
-  }
+  }, [])
   useEffect(() => {
     overviewCall().then(r => setOverview(r.data)).catch(() => setMessage('No se pudo consultar el estado. Verifique la autorización y autenticación multifactor.'))
     void refreshDiagnostics(emptyFilters).catch(() => {})
-  }, [])
+  }, [refreshDiagnostics])
   const saveDiagnostic = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setMessage('')
-    try { await recordDiagnosticCall(diagnostic); await refreshDiagnostics(); setDiagnostic(emptyDiagnostic); setMessage('Observación técnica registrada.') }
+    try { await recordDiagnosticCall(diagnostic); await refreshDiagnostics(filters); setDiagnostic(emptyDiagnostic); setMessage('Observación técnica registrada.') }
     catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo registrar la observación.') }
     finally { setBusy(false) }
   }
   const saveReview = async () => {
     if (!selected) return
     setBusy(true); setMessage('')
-    try { await updateDiagnosticCall({ id: selected.id, status: selected.status, observation }); setObservation(''); await refreshDiagnostics(); setMessage('Revisión guardada y auditada.') }
+    try { await updateDiagnosticCall({ id: selected.id, status: reviewStatus, observation }); setObservation(''); await refreshDiagnostics(filters); setMessage('Revisión guardada y auditada.') }
     catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo guardar la revisión.') }
     finally { setBusy(false) }
   }
@@ -73,8 +74,8 @@ export const SupportCenter: React.FC = () => {
           <div className="flex items-end gap-2"><button className="rounded bg-slate-800 px-4 py-2 text-white" onClick={() => void refreshDiagnostics(filters)}>Filtrar</button><button className="rounded border px-4 py-2" onClick={() => { setFilters(emptyFilters); void refreshDiagnostics(emptyFilters) }}>Limpiar</button></div>
         </div>
         <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4" aria-label="Resumen de incidencias">{[['Encontradas', summary.total], ['Pendientes', summary.open], ['Investigando', summary.investigating], ['Resueltas', summary.resolved]].map(([label, count]) => <div key={label} className="rounded bg-slate-50 p-3"><span>{label}</span><strong className="ml-2">{count}</strong></div>)}</div>
-        <div className="grid gap-4 lg:grid-cols-2"><ul className="max-h-96 space-y-2 overflow-auto text-sm">{diagnostics.map(item => <li key={item.id}><button onClick={() => { setSelected(item); setObservation('') }} className={`w-full rounded border p-3 text-left ${selected?.id === item.id ? 'border-emerald-700 bg-emerald-50' : 'bg-white'}`}><span className="font-semibold">{item.createdAtIso}</span> · {item.module}/{item.operation}<br /><span>{item.code} · {item.severity || 'info'} · {item.status} · ID {item.correlationId}</span></button></li>)}</ul>
-          <div className="rounded-lg border p-4 text-sm">{selected ? <><h3 className="font-bold">Detalle seguro · {selected.correlationId}</h3><p className="mt-2">{selected.messageSafe || 'Observación técnica manual.'}</p><p>Categoría: {selected.category || 'manual'} · Estado operación: {selected.operationState || 'observación'}</p><p>Agencia autorizada: {selected.branchId || 'no determinada'}</p><p>Frontend: {selected.frontendVersion || 'no disponible'} · Backend: {selected.backendRevision || 'no disponible'}</p><p>Fecha: {selected.createdAtIso}</p>{selected.supportObservation && <p className="mt-2">Observación actual: {selected.supportObservation}</p>}<label className="mt-3 block">Estado de revisión<select className="mt-1 block w-full rounded border p-2" value={selected.status} onChange={e => setSelected({ ...selected, status: e.target.value })}><option value="pendiente">Pendiente</option><option value="investigando">Investigando</option><option value="resuelto">Resuelto</option></select></label><label className="mt-3 block">Observación (sin datos personales ni secretos)<textarea maxLength={500} className="mt-1 block w-full rounded border p-2" value={observation} onChange={e => setObservation(e.target.value)} /></label><button disabled={busy} className="mt-3 rounded bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-40" onClick={() => void saveReview()}>Guardar revisión</button></> : <p>Seleccione una incidencia para ver su detalle.</p>}</div></div>
+        <div className="grid gap-4 lg:grid-cols-2"><ul className="max-h-96 space-y-2 overflow-auto text-sm">{diagnostics.map(item => <li key={item.id}><button onClick={() => { setSelected(item); setReviewStatus(item.status); setObservation('') }} className={`w-full rounded border p-3 text-left ${selected?.id === item.id ? 'border-emerald-700 bg-emerald-50' : 'bg-white'}`}><span className="font-semibold">{item.createdAtIso}</span> · {item.module}/{item.operation}<br /><span>{item.code} · {item.severity || 'info'} · {item.status} · ID {item.correlationId}</span></button></li>)}</ul>
+          <div className="rounded-lg border p-4 text-sm">{selected ? <><h3 className="font-bold">Detalle seguro · {selected.correlationId}</h3><p className="mt-2">{selected.messageSafe || 'Observación técnica manual.'}</p><p>Categoría: {selected.category || 'manual'} · Estado operación: {selected.operationState || 'observación'}</p><p>Agencia autorizada: {selected.branchId || 'no determinada'}</p><p>Frontend: {selected.frontendVersion || 'no disponible'} · Backend: {selected.backendRevision || 'no disponible'}</p><p>Fecha: {selected.createdAtIso}</p>{selected.supportObservation && <p className="mt-2">Observación actual: {selected.supportObservation}</p>}<label className="mt-3 block">Estado de revisión<select className="mt-1 block w-full rounded border p-2" value={reviewStatus} onChange={e => setReviewStatus(e.target.value)}><option value="pendiente">Pendiente</option><option value="investigando">Investigando</option><option value="resuelto">Resuelto</option></select></label><label className="mt-3 block">Observación (sin datos personales ni secretos)<textarea maxLength={500} className="mt-1 block w-full rounded border p-2" value={observation} onChange={e => setObservation(e.target.value)} /></label><button disabled={busy} className="mt-3 rounded bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-40" onClick={() => void saveReview()}>Guardar revisión</button></> : <p>Seleccione una incidencia para ver su detalle.</p>}</div></div>
         <details><summary className="cursor-pointer text-sm font-semibold">Registrar observación manual</summary><form onSubmit={event => void saveDiagnostic(event)} className="mt-3 grid gap-3 text-sm sm:grid-cols-2">{([['module', 'Módulo'], ['operation', 'Operación'], ['code', 'Código'], ['correlationId', 'ID de correlación']] as const).map(([key, label]) => <label key={key}>{label}<input required maxLength={64} pattern="[A-Za-z0-9_.-]+" className="mt-1 block w-full rounded border p-2" value={diagnostic[key]} onChange={event => setDiagnostic({ ...diagnostic, [key]: event.target.value })} /></label>)}<label>Estado<select className="mt-1 block w-full rounded border p-2" value={diagnostic.status} onChange={event => setDiagnostic({ ...diagnostic, status: event.target.value })}><option value="pendiente">Pendiente</option><option value="investigando">Investigando</option><option value="resuelto">Resuelto</option></select></label><button disabled={busy} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-40">Registrar</button></form></details>
       </section>
       <CleanupCenter environment={overview?.cleanupEnvironment} />

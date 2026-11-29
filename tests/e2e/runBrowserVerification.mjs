@@ -16,16 +16,17 @@ if (process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099' ||
 }
 const adminApp = initializeApp({ projectId })
 
-async function seedOperator(role) {
+async function seedOperator(role, branchId = 'punata', extra = {}) {
   const uid = randomUUID()
   const email = `${uid}@example.test`
   const password = randomUUID()
   await getAuth(adminApp).createUser({ uid, email, password })
   await getFirestore(adminApp).collection('users').doc(uid).set({
-    uid, email, role, fullName: 'Operador E2E', primaryBranchId: 'punata',
-    allowedBranchIds: role === 'afiliado_admin' ? ['punata', 'cochabamba'] : ['punata'], isActive: true,
+    uid, email, role, fullName: 'Operador E2E', primaryBranchId: branchId,
+    allowedBranchIds: role === 'afiliado_admin' ? ['punata', 'cochabamba'] : [branchId], isActive: true,
+    ...extra,
   })
-  return { email, password }
+  return { uid, email, password }
 }
 
 async function login(page, { email, password }) {
@@ -110,7 +111,9 @@ async function runE2E() {
       return route.abort('blockedbyclient')
     })
     const page = context.pages()[0] || await context.newPage()
+    const permissionErrors = []
     page.on('console', (msg) => console.log('[Browser Console]', msg.type(), msg.text()))
+    page.on('console', (msg) => { if (/PERMISSION_DENIED/i.test(msg.text())) permissionErrors.push(msg.text()) })
     page.on('pageerror', (err) => console.log('[Browser Error]', err.message, '\nStack:', err.stack))
 
     // 1. Cargar aplicación
@@ -129,7 +132,27 @@ async function runE2E() {
     console.log('[E2E] Iniciando sesión como Secretaria Punata...')
     await page.screenshot({ path: path.join(evidenceDir, '01-login-screen.png') })
 
-    await login(page, await seedOperator('secretaria'))
+    const secretary = await seedOperator('secretaria')
+    const branchMemberIds = { punata: randomUUID(), cochabamba: randomUUID() }
+    const period = new Date().toISOString().slice(0, 7)
+    const unionDb = getFirestore(adminApp)
+    for (const [branchId, memberId] of Object.entries(branchMemberIds)) {
+      await unionDb.collection('union_members').doc(memberId).set({
+        id: memberId, branchId, memberNumber: branchId === 'punata' ? 'P-TEST-01' : 'C-TEST-01',
+        fullName: branchId === 'punata' ? 'Afiliado Prueba Punata' : 'Afiliado Prueba Cochabamba',
+        ci: 'PRIVADO', phone: '70000000', status: 'active', category: 'socio_general',
+        joinedAt: '2026-01-01', monthlyFeeCents: 5000, monthlyFeeBob: 50,
+      })
+      await unionDb.collection('union_dues').doc(`due-${memberId}`).set({
+        id: `due-${memberId}`, memberId, branchId,
+        memberNumber: branchId === 'punata' ? 'P-TEST-01' : 'C-TEST-01',
+        memberName: branchId === 'punata' ? 'Afiliado Prueba Punata' : 'Afiliado Prueba Cochabamba',
+        period, periodLabel: period, dueDate: `${period}-20`, status: 'pending',
+        amountCents: 5000, amountBob: 50, paidAmountCents: 0, paidAmountBob: 0,
+        balanceCents: 5000, balanceBob: 50,
+      })
+    }
+    await login(page, secretary)
 
     // Esperar que cargue el dashboard
     await page.waitForSelector('text=Agencia Central Punata (PUN)', { timeout: 8000 })
@@ -142,11 +165,61 @@ async function runE2E() {
     }
 
     await page.screenshot({ path: path.join(evidenceDir, '02-desktop-dashboard.png') })
+    for (const width of [390, 768, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.waitForTimeout(200)
+      const pageWidth = await page.evaluate(() => globalThis.document.documentElement.scrollWidth)
+      if (pageWidth > width + 1) throw new Error(`El inicio desborda horizontalmente a ${width}px: ${pageWidth}px`)
+      await page.screenshot({ path: path.join(evidenceDir, `02-dashboard-${width}px.png`) })
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
 
-    // 3. Abrir Asistente Nueva Encomienda
-    console.log('[E2E] Abriendo Asistente "Nueva Encomienda"...')
+    await page.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
+    await page.getByText('Afiliado Prueba Punata', { exact: true }).first().waitFor()
+    if (await page.getByText('Afiliado Prueba Cochabamba', { exact: true }).count()) throw new Error('Secretaría Punata recibió afiliados de otra sucursal.')
+    await page.getByRole('button', { name: /Cuotas y Mensualidades/ }).click()
+    await page.getByText('Afiliado Prueba Punata', { exact: true }).first().waitFor()
+    await page.getByRole('button', { name: 'Deudas', exact: true }).click()
+    await page.getByText('Afiliado Prueba Punata', { exact: false }).first().waitFor()
+    if (permissionErrors.length) throw new Error(`Secretaría recibió PERMISSION_DENIED en una operación legítima: ${permissionErrors[0]}`)
+    await page.getByRole('button', { name: 'Encomiendas', exact: true }).click()
+
+    // 3. Caja obligatoria antes de abrir una nueva encomienda para Secretaría
+    const operatorShipments = () => getFirestore(adminApp).collection('shipments')
+      .where('registeredByUid', '==', secretary.uid).get()
+    const shipmentCountBeforeCashGate = (await operatorShipments()).size
+    console.log('[E2E] Verificando que Secretaría no abra el formulario sin Caja...')
+    await page.click('button:has-text("Nueva Encomienda")')
+    const cashGate = page.locator('[data-cash-gate-dialog]')
+    await cashGate.waitFor({ timeout: 5000 })
+    await page.getByText('Para registrar una nueva encomienda, primero debes abrir Caja.', { exact: true }).waitFor()
+    if (await page.getByText('1. Ruta', { exact: true }).count()) throw new Error('El formulario se abrió antes de contar con Caja.')
+    await page.screenshot({ path: path.join(evidenceDir, '03-cash-required-desktop.png') })
+    if ((await operatorShipments()).size !== shipmentCountBeforeCashGate) throw new Error('El aviso de Caja creó una encomienda inesperadamente.')
+    await cashGate.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    if ((await operatorShipments()).size !== shipmentCountBeforeCashGate) throw new Error('Cancelar el aviso creó una encomienda inesperadamente.')
+
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.click('button:has-text("Nueva Encomienda")')
+    await cashGate.waitFor({ timeout: 5000 })
+    await page.screenshot({ path: path.join(evidenceDir, '04-cash-required-mobile-360x800.png') })
+    await cashGate.getByRole('button', { name: 'Abrir Caja', exact: true }).click()
+    await page.getByText('Apertura de Turno de Caja', { exact: true }).waitFor({ timeout: 8000 })
+    await page.screenshot({ path: path.join(evidenceDir, '05-cash-opening-mobile-360x800.png') })
+    await page.locator('input[type="number"]').fill('100')
+    await page.getByRole('button', { name: 'Confirmar y Abrir Turno', exact: true }).click()
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.waitForSelector('text=1. Ruta', { timeout: 8000 })
+    await page.screenshot({ path: path.join(evidenceDir, '06-wizard-resumed-desktop.png') })
+    await page.getByRole('button', { name: 'Cerrar asistente de encomienda' }).click()
+
+    // Con Caja abierta, el botón debe abrir el asistente directamente.
     await page.click('button:has-text("Nueva Encomienda")')
     await page.waitForSelector('text=1. Ruta', { timeout: 5000 })
+    if (await cashGate.count()) throw new Error('Con Caja abierta se mostró el aviso para abrirla nuevamente.')
+
+    // 4. Revisar el wizard en escritorio
+    console.log('[E2E] Abriendo Asistente "Nueva Encomienda" con Caja abierta...')
 
     // Captura Paso 1 en Escritorio
     await page.screenshot({ path: path.join(evidenceDir, '03-wizard-step1-desktop.png') })
@@ -295,6 +368,25 @@ async function runE2E() {
     await page.screenshot({ path: path.join(evidenceDir, '17-caja-mobile-360x800.png') })
     await page.setViewportSize({ width: 1280, height: 800 })
 
+    await page.getByTitle('Cerrar Sesión').click()
+    for (const role of ['tesoreria', 'directiva_admin']) {
+      await login(page, await seedOperator(role))
+      await page.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
+      await page.getByText('Afiliado Prueba Punata', { exact: true }).first().waitFor()
+      await page.getByText('Afiliado Prueba Cochabamba', { exact: true }).first().waitFor()
+      await page.getByTitle('Cerrar Sesión').click()
+    }
+    await login(page, await seedOperator('afiliado', 'punata', { unionMemberId: branchMemberIds.punata }))
+    await page.getByTitle('Cerrar Sesión').waitFor()
+    await page.goto(`http://127.0.0.1:${PORT}/dues`, { waitUntil: 'domcontentloaded' })
+    await page.getByTitle('Cerrar Sesión').waitFor()
+    if (await page.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).count()) throw new Error('El afiliado vio administración por acceso directo.')
+    await page.getByTitle('Cerrar Sesión').click()
+    await login(page, await seedOperator('secretaria', 'cochabamba'))
+    await page.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
+    await page.getByText('Afiliado Prueba Cochabamba', { exact: true }).first().waitFor()
+    if (await page.getByText('Afiliado Prueba Punata', { exact: true }).count()) throw new Error('Secretaría Cochabamba recibió afiliados de Punata.')
+    if (permissionErrors.length) throw new Error(`Permiso inesperado en sucursal Cochabamba: ${permissionErrors[0]}`)
     await page.getByTitle('Cerrar Sesión').click()
     await login(page, await seedOperator('soporte_pachax'))
     await page.getByRole('heading', { name: 'Centro de Soporte PACHAX', exact: true }).waitFor()

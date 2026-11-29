@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createServer as createViteServer } from 'vite'
@@ -83,7 +83,9 @@ try {
     'PUN-TEST-2026-0001', '70000099', 'Remitente de Prueba', '70000001', '10000001',
     'Punata', 'Destinataria Ficticia', '70000002', '20000002', 'Cochabamba',
     'Bs. 25,00', 'Bs. 5,00', 'Bs. 12,00', 'Bs. 42,00', 'PAGADO EN ORIGEN',
+    'DOCUMENTO OPERATIVO INTERNO', 'NO CONSTITUYE FACTURA FISCAL',
   ]) assert.ok(text.includes(expected), `el PDF debe incluir ${expected}`)
+  assert.ok(!text.includes('DOCUMENTO DE PRUEBA EN DESARROLLO'))
 
   const textBlocks = [...rawPdf.matchAll(/BT([\s\S]*?)ET/g)].map((match) => match[1]).filter((block) => block.includes('Tj'))
   const decodePdfText = (value) => value.replace(/\\([\\()])/g, '$1')

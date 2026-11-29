@@ -11,7 +11,9 @@ import { reportObservedError } from './observedCallable.ts'
 
 function appendIncident(error: unknown, id: string | null) {
   if (id && error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-    try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${id})` }) } catch {}
+    try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${id})` }) } catch {
+      // Conservar el error original cuando su mensaje no es modificable.
+    }
   }
 }
 

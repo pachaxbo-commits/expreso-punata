@@ -28,7 +28,7 @@ import { createShipmentThroughBackend, extractCustomerSuggestions } from '../../
 import { printShipmentGuidePdf } from '../../services/pdfService.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
 import { FileText } from 'lucide-react'
-import { useAuth } from '../auth/AuthContext.tsx'
+import { useAuth } from '../auth/authContextValue.ts'
 import { subscribeActiveCashShift } from '../../services/cashService.ts'
 
 interface WizardProps {
@@ -150,7 +150,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
       })
     }
     return () => { isMounted = false }
-  }, [isOpen])
+  }, [isOpen, demo])
 
   if (!isOpen) return null
 
@@ -1001,6 +1001,16 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
           {/* ============================================================ */}
           {step === 4 && (
             <div className="space-y-4">
+              {!demo && userProfile?.role === 'secretaria' && cashShiftState === 'closed' && (
+                <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  No hay una caja abierta para tu usuario en {INITIAL_BRANCHES.find(branch => branch.id === originBranchId)?.name || originBranchId}. Secretaría necesita un turno abierto para registrar cualquier encomienda. Si Caja se cerró mientras llenabas el formulario, consérvalo y vuelve a abrir Caja antes de guardarlo.
+                </div>
+              )}
+              {!demo && userProfile?.role === 'secretaria' && cashShiftState === 'unavailable' && (
+                <div role="status" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                  No se pudo comprobar el turno de Caja. El servidor comprobará el usuario, la sucursal y que el turno siga abierto antes de guardar.
+                </div>
+              )}
               {/* Opciones de Cobro */}
               <div data-tutorial-target="shipment-payment-mode" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
@@ -1053,7 +1063,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
               {/* Si es pagado en origen, seleccionar medio de pago */}
               {paymentTiming === 'origin_paid' && (
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                  {!demo && cashShiftState === 'closed' && (
+                  {!demo && userProfile?.role !== 'secretaria' && cashShiftState === 'closed' && (
                     <div role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                       No hay una caja abierta para tu usuario en {INITIAL_BRANCHES.find(branch => branch.id === originBranchId)?.name || originBranchId}. Abre tu turno desde “Caja del Turno” antes de registrar un cobro en origen. También puedes elegir “Por pagar” si el destinatario pagará en destino.
                     </div>

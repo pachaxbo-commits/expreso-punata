@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import React, { useState, useEffect } from 'react'
 import {
   X,
@@ -8,7 +9,7 @@ import {
   DollarSign,
   Wallet,
 } from 'lucide-react'
-import type { UserProfile, Branch } from '../../types/index.ts'
+import type { UserProfile, Branch, DriverCustodyRecord } from '../../types/index.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import {
   settleDriverCashThroughBackend,
@@ -16,6 +17,7 @@ import {
   getDriverCustodyBalanceThroughBackend,
 } from '../../services/dispatchService.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
+import { createDriverSettlementReceipt, type DriverSettlementReceipt } from '../../domain/driverSettlementReceipt.ts'
 
 interface DriverSettlementModalProps {
   isOpen: boolean
@@ -42,14 +44,14 @@ export const DriverSettlementModal: React.FC<DriverSettlementModalProps> = ({
     totalCollectedCents: number
     totalRemittedCents: number
   } | null>(null)
-  const [pendingRecords, setPendingRecords] = useState<any[]>([])
+  const [pendingRecords, setPendingRecords] = useState<DriverCustodyRecord[]>([])
   const [loadingCustody, setLoadingCustody] = useState(false)
   const [amountBob, setAmountBob] = useState<string>('')
   const [shipmentCodes, setShipmentCodes] = useState<string>('')
   const [notes, setNotes] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [completedSettlement, setCompletedSettlement] = useState<any | null>(null)
+  const [completedSettlement, setCompletedSettlement] = useState<DriverSettlementReceipt | null>(null)
   const [activeIdempotencyKey, setActiveIdempotencyKey] = useState<string>('')
 
   useEffect(() => {
@@ -87,7 +89,7 @@ export const DriverSettlementModal: React.FC<DriverSettlementModalProps> = ({
         setPendingRecords(res.pendingRecords || [])
         // Si hay guías pendientes, auto-sugerir en el campo de texto
         if (res.pendingRecords && res.pendingRecords.length > 0) {
-          const codes = res.pendingRecords.map((r: any) => r.trackingCode || r.shipmentId).filter(Boolean)
+          const codes = res.pendingRecords.map((record) => record.trackingCode || record.shipmentId).filter(Boolean)
           setShipmentCodes(codes.join(', '))
         } else {
           setShipmentCodes('')
@@ -176,23 +178,20 @@ export const DriverSettlementModal: React.FC<DriverSettlementModalProps> = ({
       })
 
       const driverObj = drivers.find((d) => d.uid === selectedDriverUid)
-      const settlementData = {
-        settlementNumber: res.settlementNumber,
+      const settlementData = createDriverSettlementReceipt(res, {
+        branchId: currentBranch.id,
         driverName: driverObj?.fullName || 'Conductor',
         receivedByName: currentUser.fullName || 'Cajero',
-        amountCents: res.amountCents,
-        previousDriverBalanceCents: res.previousDriverBalanceCents ?? custodyAccount.pendingRemittanceCents,
-        remainingDriverBalanceCents: res.remainingDriverBalanceCents ?? (custodyAccount.pendingRemittanceCents - amountCents),
-        reconciledShipmentIds: res.reconciledShipmentIds || parsedShipmentIds,
-        createdAtIso: res.settledAtIso,
+        pendingBeforeCents: custodyAccount.pendingRemittanceCents,
+        requestedShipmentIds: parsedShipmentIds,
         notes: notes.trim(),
-      }
+      })
 
       setCompletedSettlement(settlementData)
       onSuccess()
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[DriverSettlementModal] Error:', err)
-      setErrorMessage(err.message || 'Error al procesar la rendición en caja.')
+      setErrorMessage(readableError(err, 'Error al procesar la rendición en caja.'))
     } finally {
       setLoading(false)
     }

@@ -1,4 +1,5 @@
 import QRCode from 'qrcode'
+import { readableError } from '../../utils/readableError.ts'
 import { buildShipmentTicketTemplateHtml } from './shipmentTicketTemplateRenderer.ts'
 import type { ShipmentTicketTemplate } from '../../services/printing/ticketTemplates.ts'
 import { buildDocumentTemplateHtml } from './documentTemplateRenderer.ts'
@@ -227,7 +228,7 @@ export async function buildDocumentHtml(
     ${doc.financials.paymentMethod ? `
       <div class="info-row">
         <span class="info-label">Método Pago:</span>
-        <span class="uppercase">${escapeHtml(doc.financials.paymentMethod === 'cash' ? 'Efectivo' : doc.financials.paymentMethod === 'qr' ? 'Pago QR' : 'Transferencia')}</span>
+        <span class="uppercase">${escapeHtml(doc.financials.paymentMethod === 'cash' ? 'Efectivo' : doc.financials.paymentMethod === 'qr' ? 'Pago QR' : doc.financials.paymentMethod === 'check' ? 'Cheque' : 'Transferencia')}</span>
       </div>
     ` : ''}
     ${doc.financials.initialCashBob !== undefined ? `
@@ -347,7 +348,9 @@ export async function printViaBrowserDialog(
       cleanedUp = true
       try {
         if (iframe.parentNode) document.body.removeChild(iframe)
-      } catch {}
+      } catch {
+        // El documento ya salió del flujo; la limpieza del iframe es secundaria.
+      }
     }
 
     // Esperar fuentes e imágenes antes de disparar print()
@@ -364,13 +367,7 @@ export async function printViaBrowserDialog(
             message: 'Trabajo enviado al flujo de impresión de Chrome. Verifique el papel en la impresora.',
             dispatchedAtIso: nowIso,
           }
-          let timer: ReturnType<typeof setTimeout>
-          printWindow.addEventListener('afterprint', () => {
-            clearTimeout(timer)
-            cleanup()
-            if (options.copyIndex !== undefined) resolve(result)
-          }, { once: true })
-          timer = setTimeout(() => {
+          const timer = setTimeout(() => {
             cleanup()
             if (options.copyIndex !== undefined) resolve({
               ...result,
@@ -380,6 +377,11 @@ export async function printViaBrowserDialog(
               message: 'Chrome no confirmó el cierre del diálogo. Revise la impresora antes de volver a imprimir.',
             })
           }, 45000)
+          printWindow.addEventListener('afterprint', () => {
+            clearTimeout(timer)
+            cleanup()
+            if (options.copyIndex !== undefined) resolve(result)
+          }, { once: true })
           try {
             printWindow.focus()
             printWindow.print()
@@ -388,7 +390,7 @@ export async function printViaBrowserDialog(
             throw error
           }
           if (options.copyIndex === undefined) resolve(result)
-        } catch (err: any) {
+        } catch (err: unknown) {
           cleanup()
           resolve({
             success: false,
@@ -396,7 +398,7 @@ export async function printViaBrowserDialog(
             connectionType: 'browser_dialog',
             status: 'failed',
             message: 'Error al abrir diálogo de impresión en Windows.',
-            errorMessage: err?.message || 'Error al disparar el cuadro de impresión.',
+            errorMessage: readableError(err, 'Error al disparar el cuadro de impresión.'),
             errorClassification: 'safeToRetry',
             dispatchedAtIso: nowIso,
           })
@@ -412,14 +414,14 @@ export async function printViaBrowserDialog(
         setTimeout(triggerPrint, 300)
       }
     })
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       jobId,
       connectionType: 'browser_dialog',
       status: 'failed',
       message: 'Fallo al preparar el documento para impresión.',
-      errorMessage: err?.message || 'Error preparando el documento para impresión.',
+      errorMessage: readableError(err, 'Error preparando el documento para impresión.'),
       errorClassification: 'unsafeToRetry',
       dispatchedAtIso: nowIso,
     }

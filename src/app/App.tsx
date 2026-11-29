@@ -36,7 +36,8 @@ import {
   TutorialCompletionModal,
   type TutorialSection,
 } from '../modules/tutorial'
-import { AuthProvider, useAuth } from '../modules/auth/AuthContext'
+import { AuthProvider } from '../modules/auth/AuthContext'
+import { useAuth } from '../modules/auth/authContextValue.ts'
 import { LoginView } from '../modules/auth/LoginView'
 import { DemoView } from '../modules/demo/DemoView'
 import { EXPRESO_PUNATA_LOGO_PATH, EXPRESO_PUNATA_COMPANY, INITIAL_BRANCHES } from '../domain/expresoPunataConfig'
@@ -51,7 +52,7 @@ import { ShipmentCustody } from '../modules/shipments/ShipmentCustody'
 import { ShipmentsManagementView } from '../modules/shipments/ShipmentsManagementView'
 import { NewShipmentWizardModal } from '../modules/shipments/NewShipmentWizardModal'
 import { ShipmentDeliveryModal } from '../modules/shipments/ShipmentDeliveryModal'
-import { CashManagementView, CounterCashShift } from '../modules/cash/CashManagementView'
+import { CashManagementView, CounterCashShift, type CashShiftAvailability } from '../modules/cash/CashManagementView'
 import { DispatchManifestView } from '../modules/dispatch/DispatchManifestView'
 import { StorageManagementView } from '../modules/storage/StorageManagementView'
 import { UserManagementView } from '../modules/users/UserManagementView'
@@ -96,10 +97,90 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
   const [ticketTutorialContextOpen, setTicketTutorialContextOpen] = useState(false)
   const [realShipments, setRealShipments] = useState<Shipment[]>([])
   const [backendConnected, setBackendConnected] = useState(true)
+  const [cashShiftAvailability, setCashShiftAvailability] = useState<CashShiftAvailability>('loading')
+  const [cashGateDialog, setCashGateDialog] = useState<'checking' | 'closed' | 'error' | null>(null)
+  const [autoOpenCashShiftForShipment, setAutoOpenCashShiftForShipment] = useState(false)
+  const pendingShipmentCashCheckRef = useRef(false)
+  const continueShipmentAfterCashRef = useRef(false)
   const canReadShipments = hasRole(['secretaria', 'encargado_agencia', 'directiva_admin'])
   const displayName = typeof userProfile.fullName === 'string' && userProfile.fullName.trim()
     ? userProfile.fullName.trim()
     : 'Operador'
+
+  const handleCashShiftAvailabilityChange = (availability: CashShiftAvailability) => {
+    setCashShiftAvailability(availability)
+    if (!pendingShipmentCashCheckRef.current || availability === 'loading') return
+
+    pendingShipmentCashCheckRef.current = false
+    setCashGateDialog(null)
+    if (availability === 'open') setIsWizardOpen(true)
+    else setCashGateDialog(availability === 'closed' ? 'closed' : 'error')
+  }
+
+  const requestNewShipment = (tutorialStep?: number | null) => {
+    setShipmentTutorialStep(tutorialStep ?? null)
+    if (userProfile.role !== 'secretaria') {
+      setIsWizardOpen(true)
+      return
+    }
+
+    if (!['shipments', 'tickets'].includes(requestedTab)) {
+      pendingShipmentCashCheckRef.current = true
+      setCashGateDialog('checking')
+      setActiveTab('shipments')
+      return
+    }
+
+    if (cashShiftAvailability === 'open') {
+      setCashGateDialog(null)
+      setIsWizardOpen(true)
+      return
+    }
+    if (cashShiftAvailability === 'closed') {
+      setCashGateDialog('closed')
+      return
+    }
+
+    pendingShipmentCashCheckRef.current = true
+    setCashGateDialog('checking')
+  }
+
+  const openCashAndContinueShipment = () => {
+    pendingShipmentCashCheckRef.current = false
+    continueShipmentAfterCashRef.current = true
+    setCashGateDialog(null)
+    setAutoOpenCashShiftForShipment(true)
+    setActiveTab('cash')
+  }
+
+  const handleShipmentCashShiftOpened = () => {
+    setAutoOpenCashShiftForShipment(false)
+    setCashShiftAvailability('open')
+    setActiveTab('shipments')
+    const shouldContinue = continueShipmentAfterCashRef.current
+    continueShipmentAfterCashRef.current = false
+    if (shouldContinue) {
+      setShipmentTutorialStep(null)
+      setIsWizardOpen(true)
+    }
+  }
+
+  const handleShipmentCashShiftOpenCancelled = () => {
+    setAutoOpenCashShiftForShipment(false)
+    continueShipmentAfterCashRef.current = false
+    pendingShipmentCashCheckRef.current = false
+  }
+
+  useEffect(() => {
+    if (autoOpenCashShiftForShipment && requestedTab !== 'cash') {
+      setAutoOpenCashShiftForShipment(false)
+      continueShipmentAfterCashRef.current = false
+    }
+    if (cashGateDialog === 'checking' && !['shipments', 'tickets'].includes(requestedTab)) {
+      pendingShipmentCashCheckRef.current = false
+      setCashGateDialog(null)
+    }
+  }, [autoOpenCashShiftForShipment, cashGateDialog, requestedTab])
 
   // Orquestador de Capacitación y Tutoriales Interactivos
   const tutorial = useTutorial({
@@ -111,16 +192,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
     simplifiedTransfer: !advancedDispatchVisible,
     onNavigateToTab: (tabId) => { if (tabs.some(tab => tab.id === tabId)) setActiveTab(tabId) },
     onSetSubTab: (module, subTabId) => {
-      if (module === 'manifests') setManifestSubTab(subTabId as any)
-      if (module === 'assets') setAssetSubTab(subTabId as any)
-      if (module === 'config') setConfigSubTab(subTabId as any)
+      if (module === 'manifests' && (subTabId === 'manifests' || subTabId === 'commisiones')) setManifestSubTab(subTabId)
+      if (module === 'assets' && (subTabId === 'fixed' || subTabId === 'documents' || subTabId === 'consumables')) setAssetSubTab(subTabId)
+      if (module === 'config' && (subTabId === 'users' || subTabId === 'general' || subTabId === 'tariffs' || subTabId === 'printers')) setConfigSubTab(subTabId)
       if (module === 'dues') setUnionTutorialSubTab(subTabId)
     },
     onOpenModalContext: (modalId, wizardStep) => {
       if (modalId === 'shipment-new') {
-        setActiveTab('shipments')
-        setIsWizardOpen(true)
-        setShipmentTutorialStep(wizardStep ?? null)
+        requestNewShipment(wizardStep ?? null)
       }
       if (modalId === 'ticket-new') {
         setActiveTab('tickets')
@@ -418,7 +497,12 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
         </div>
 
         {userProfile.role === 'secretaria' && ['shipments', 'tickets'].includes(activeTab) && (
-          <CounterCashShift key={userProfile.uid + ':' + currentBranch.id} currentUser={userProfile} currentBranch={currentBranch} />
+          <CounterCashShift
+            key={userProfile.uid + ':' + currentBranch.id}
+            currentUser={userProfile}
+            currentBranch={currentBranch}
+            onShiftAvailabilityChange={handleCashShiftAvailabilityChange}
+          />
         )}
 
         {activeTab === 'shipments' && userProfile.role === 'secretaria' && !simpleTransferEnabled && (
@@ -439,7 +523,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
             shipments={displayedShipments}
             currentUser={userProfile}
             currentBranch={currentBranch}
-            onOpenNewWizard={() => setIsWizardOpen(true)}
+            onOpenNewWizard={() => requestNewShipment()}
             onOpenDeliveryModal={(target) => {
               setDeliveryTargetShipment(target || null)
               setIsDeliveryModalOpen(true)
@@ -452,11 +536,68 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
           />
         )}
 
+            {cashGateDialog && (
+              <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4" data-cash-gate-dialog>
+                <section
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="cash-required-title"
+                  className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
+                >
+                  <h2 id="cash-required-title" className="text-lg font-extrabold text-slate-900">
+                    {cashGateDialog === 'checking' ? 'Consultando Caja' : cashGateDialog === 'error' ? 'No se pudo consultar Caja' : 'Abre Caja para continuar'}
+                  </h2>
+                  <p role="status" className="mt-2 text-sm leading-relaxed text-slate-700">
+                    {cashGateDialog === 'checking'
+                      ? 'Estamos comprobando si tienes un turno abierto en tu sucursal.'
+                      : cashGateDialog === 'error'
+                        ? 'No se pudo comprobar el turno de Caja. El formulario de encomienda no se abrirá.'
+                        : 'Para registrar una nueva encomienda, primero debes abrir Caja.'}
+                  </p>
+                  <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    {cashGateDialog === 'closed' ? (
+                      <button
+                        type="button"
+                        onClick={openCashAndContinueShipment}
+                        className="min-h-11 rounded-xl bg-[#064e3b] px-5 py-2.5 text-sm font-extrabold text-[#facc15] hover:bg-emerald-900"
+                      >
+                        Abrir Caja
+                      </button>
+                    ) : cashGateDialog === 'error' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCashGateDialog(null)
+                          setActiveTab('cash')
+                        }}
+                        className="min-h-11 rounded-xl bg-[#064e3b] px-5 py-2.5 text-sm font-extrabold text-[#facc15] hover:bg-emerald-900"
+                      >
+                        Ir a Caja
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pendingShipmentCashCheckRef.current = false
+                        setCashGateDialog(null)
+                      }}
+                      className="min-h-11 rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+
             {/* Modal de Asistente de Nueva Encomienda */}
             <NewShipmentWizardModal
               isOpen={isWizardOpen}
               tutorialStep={shipmentTutorialStep}
-              onClose={() => setIsWizardOpen(false)}
+              onClose={() => {
+                setIsWizardOpen(false)
+                setShipmentTutorialStep(null)
+              }}
               onSuccess={() => {
                 // La lista se actualiza automáticamente gracias a onSnapshot
               }}
@@ -551,6 +692,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
             currentUser={userProfile}
             currentBranch={currentBranch}
             onNavigateToShipments={() => setActiveTab('shipments')}
+            autoOpenShiftForShipment={autoOpenCashShiftForShipment}
+            onShipmentCashShiftOpened={handleShipmentCashShiftOpened}
+            onShipmentCashShiftOpenCancelled={handleShipmentCashShiftOpenCancelled}
           />
         )}
 

@@ -1,5 +1,6 @@
+import { readableError } from '../../utils/readableError.ts'
 import { hasOperationalRole } from '../auth/operationalRoles'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
   Boxes,
   Plus,
@@ -53,7 +54,7 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
   const [configuredUnits, setConfiguredUnits] = useState<string[]>(['unidades', 'rollos', 'cajas', 'paquetes', 'sobres', 'metros', 'litros', 'pares'])
   const [movements, setMovements] = useState<ConsumableMovement[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [_loading, setLoading] = useState(true)
+  const [, setLoading] = useState(true)
   const [showHistory, setShowHistory] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
@@ -78,24 +79,24 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
   const [actionRefDoc, setActionRefDoc] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true)
       const data = await fetchBranchConsumables(selectedBranchId)
       setItems(data)
       const movs = await fetchConsumableMovements(selectedBranchId)
       setMovements(movs)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cargando consumibles:', err)
-      setFeedback({ type: 'error', message: err.message || 'Error al cargar inventario de consumibles.' })
+      setFeedback({ type: 'error', message: readableError(err, 'Error al cargar inventario de consumibles.') })
     } finally {
       setLoading(false)
     }
-  }
+  }, [selectedBranchId])
 
   useEffect(() => {
-    loadData()
-  }, [selectedBranchId])
+    void loadData()
+  }, [loadData])
 
   useEffect(() => { void getB4Setting('catalogs').then(setting => {
     if (setting?.value?.consumableCategories) setConfiguredCategories(setting.value.consumableCategories)
@@ -139,8 +140,8 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
       setNewCode('')
       setNewName('')
       await loadData()
-    } catch (err: any) {
-      alert(err.message || 'Error al crear consumible.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error al crear consumible.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -168,8 +169,8 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
       setActionQuantity('1')
       setActionReason('')
       await loadData()
-    } catch (err: any) {
-      alert(err.message || 'Error registrando entrada.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error registrando entrada.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -200,8 +201,8 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
       setActionQuantity('1')
       setActionReason('')
       await loadData()
-    } catch (err: any) {
-      alert(err.message || 'Error registrando consumo.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error registrando consumo.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -232,8 +233,8 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
       setActionQuantity('0')
       setActionReason('')
       await loadData()
-    } catch (err: any) {
-      alert(err.message || 'Error al ajustar inventario.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error al ajustar inventario.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -560,7 +561,10 @@ export const ConsumablesManagementView: React.FC<ConsumablesManagementViewProps>
                   <label className="block font-bold text-slate-700 mb-1">Categoría</label>
                   <select
                     value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as any)}
+                    onChange={(e) => {
+                      const category = e.target.value
+                      if (Object.hasOwn(CATEGORY_LABELS, category)) setNewCategory(category as ConsumableCategory)
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl"
                   >
                     {configuredCategories.filter(option => option.active || option.id === newCategory).map(({ id: catKey, label }) => (

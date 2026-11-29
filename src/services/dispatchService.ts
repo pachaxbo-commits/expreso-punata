@@ -13,6 +13,11 @@ import { storagePhotosEnabled } from '../config/features.ts'
 import { db, functions, storage } from '../firebase/config.ts'
 import type {
   DispatchManifest,
+  DriverCustodyRecord,
+  DriverDirectoryEntry,
+  ParcelDeliveryRecord,
+  ParcelPhysicalLocation,
+  StorageShelf,
   Vehicle,
   UserProfile,
 } from '../types/index.ts'
@@ -141,7 +146,7 @@ export async function assignShipmentStorageThroughBackend(input: AssignStorageIn
     success: boolean
     shipmentId: string
     trackingCode: string
-    storageLocation: any
+    storageLocation: ParcelPhysicalLocation
   }>(functions, 'assignShipmentStorage')
 
   const response = await callable(input)
@@ -203,7 +208,7 @@ export function subscribeManifestsByBranch(
     (snapshot) => {
       const list: DispatchManifest[] = []
       snapshot.forEach((doc) => {
-        const data = doc.data() as any
+        const data = doc.data() as Omit<DispatchManifest, 'id'> & { dispatchedAt?: { toDate?: () => Date }; receivedAt?: { toDate?: () => Date } }
         list.push({
           id: doc.id,
           ...data,
@@ -242,7 +247,7 @@ export function subscribeDriverManifests(
     (snapshot) => {
       const list: DispatchManifest[] = []
       snapshot.forEach((doc) => {
-        const data = doc.data() as any
+        const data = doc.data() as Omit<DispatchManifest, 'id'> & { dispatchedAt?: { toDate?: () => Date }; receivedAt?: { toDate?: () => Date } }
         list.push({
           id: doc.id,
           ...data,
@@ -276,7 +281,7 @@ export function subscribeVehicles(
     (snapshot) => {
       const list: Vehicle[] = []
       snapshot.forEach((doc) => {
-        const data = doc.data() as any
+        const data = doc.data() as Omit<Vehicle, 'id'> & { createdAt?: { toDate?: () => Date } }
         list.push({
           id: doc.id,
           ...data,
@@ -375,7 +380,7 @@ export async function deliverShipmentThroughBackend(input: DeliverShipmentInput)
     status: 'delivered'
     deliveredAtIso: string
     paymentCollected: boolean
-    deliveryRecord: any
+    deliveryRecord: ParcelDeliveryRecord
   }>(functions, 'deliverShipment')
 
   const response = await callable(input)
@@ -408,8 +413,8 @@ export async function settleDriverCashThroughBackend(input: SettleDriverCashInpu
 export async function manageShelfThroughBackend(input: ManageShelfInput) {
   const callable = httpsCallable<ManageShelfInput, {
     success: boolean
-    shelves?: any[]
-    shelf?: any
+    shelves?: StorageShelf[]
+    shelf?: StorageShelf
   }>(functions, 'manageShelf')
 
   const response = await callable(input)
@@ -422,7 +427,7 @@ export async function manageShelfThroughBackend(input: ManageShelfInput) {
 export async function listActiveDriversThroughBackend() {
   const callable = httpsCallable<void, {
     success: boolean
-    drivers: any[]
+    drivers: DriverDirectoryEntry[]
   }>(functions, 'listActiveDrivers')
 
   const response = await callable()
@@ -442,7 +447,7 @@ export async function getDriverCustodyBalanceThroughBackend(input: GetDriverCust
       totalCollectedCents: number
       totalRemittedCents: number
     }
-    pendingRecords: any[]
+    pendingRecords: DriverCustodyRecord[]
     pendingCount: number
   }>(functions, 'getDriverCustodyBalance')
 

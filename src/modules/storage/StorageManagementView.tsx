@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useEffect, useState } from 'react'
 import {
@@ -158,8 +159,8 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
         },
       }))
       setSuccessMsg(`${selectedShelfId} configurado: ${configFloorCount} pisos y ${configSpaceCount} espacios por piso.`)
-    } catch (err: any) {
-      setErrorMsg(err.message || 'No se pudo guardar la configuración física.')
+    } catch (err: unknown) {
+      setErrorMsg(readableError(err, 'No se pudo guardar la configuración física.'))
     } finally {
       setConfigSaving(false)
     }
@@ -299,9 +300,9 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
       setShipmentToAssign(null)
       setStoragePhoto(null)
       setPhotoPreviewUrl(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleSaveStorageLocation] Error:', err)
-      setErrorMsg(err.message || 'Error al ubicar en almacén.')
+      setErrorMsg(readableError(err, 'Error al ubicar en almacén.'))
     } finally {
       setLoading(false)
     }

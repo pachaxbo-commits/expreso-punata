@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { openLegacyLocalBrowser } from './legacyLocalHarness.mjs'
 
+if (process.env.SIMPLE_SHIPMENT_TRANSFER !== 'true') {
+  const harness = await openLegacyLocalBrowser({ port: 4188 })
+  try {
+    const context = await harness.browser.newContext({ serviceWorkers: 'block' })
+    await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+    const page = await context.newPage()
+    await page.goto('http://127.0.0.1:4188/demo')
+    await page.getByRole('button', { name: 'Iniciar Sesión' }).waitFor()
+    assert.equal(await page.getByTitle(/^Cambiar perfil simulado/).count(), 0)
+    assert.equal(await page.getByText('Modo Demostración').count(), 0)
+    assert.equal(await page.getByRole('link', { name: /demo/i }).count(), 0)
+    await context.close()
+    await harness.page.locator('[data-tutorial-target="btn-new-shipment"]').waitFor()
+    console.log('Ruta /demo no expone operaciones ni perfiles simulados; el formulario real exige sesión. El traslado vigente se cubre en runLogisticsLifecycle.mjs.')
+  } finally {
+    await harness.close()
+  }
+} else {
 const base = new URL(process.argv[2] || 'http://127.0.0.1:4178')
 assert(['localhost', '127.0.0.1'].includes(base.hostname))
 const browser = await chromium.launch({ channel: 'chrome' })
@@ -79,7 +98,7 @@ try {
   for (const [width, height] of [[1920, 1080], [1366, 768], [390, 844], [375, 667]]) {
     await page.setViewportSize({ width, height })
     await page.waitForFunction(({ width, height }) => {
-      const box = document.querySelector('[data-tutorial-card="true"]')?.getBoundingClientRect()
+      const box = globalThis.document.querySelector('[data-tutorial-card="true"]')?.getBoundingClientRect()
       return box && box.left >= -1 && box.top >= -1 && box.right <= width + 1 && box.bottom <= height + 1
     }, { width, height })
   }
@@ -87,4 +106,5 @@ try {
   console.log('Cinco perfiles y recorrido de demo completos, sin solicitudes a Firebase real.')
 } finally {
   await browser.close()
+}
 }

@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import { hasOperationalRole, isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
@@ -46,6 +47,9 @@ const CATEGORY_LABELS: Record<FixedAssetCategory, string> = {
 }
 
 const LOCATION_LABELS: Record<PatrimonialLocationId, string> = { sede_punata: 'Sede Punata', oficina_punata: 'Oficina Punata', oficina_cochabamba: 'Oficina Cochabamba' }
+const isAssetCategory = (value: string): value is FixedAssetCategory => Object.hasOwn(CATEGORY_LABELS, value)
+const isAssetStatus = (value: string): value is FixedAssetStatus => Object.hasOwn(STATUS_LABELS, value)
+const isPatrimonialLocation = (value: string): value is PatrimonialLocationId => Object.hasOwn(LOCATION_LABELS, value)
 
 const STATUS_LABELS: Record<FixedAssetStatus, { label: string; color: string }> = {
   in_use: { label: 'En Uso Activo', color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
@@ -253,9 +257,9 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
         propertyType: '',
         address: '',
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error registrando activo fijo:', err)
-      setErrorMsg(err.message || 'No se pudo registrar el activo.')
+      setErrorMsg(readableError(err, 'No se pudo registrar el activo.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -276,9 +280,9 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       })
       setSuccessMsg(res.message || 'Transferencia registrada.')
       setSelectedAssetForTransfer(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error transfiriendo activo:', err)
-      setErrorMsg(err.message || 'Error al transferir activo.')
+      setErrorMsg(readableError(err, 'Error al transferir activo.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -292,7 +296,7 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       const costCents = Math.round(Number(editForm.acquisitionCostBob || 0) * 100)
       await manageFixedAsset({ id: selectedAssetForEdit.id, action: 'update', name: editForm.name, category: editForm.category, description: editForm.description, patrimonialLocationId: editForm.patrimonialLocationId, propertyType: editForm.propertyType, address: editForm.address, acquisitionDate: editForm.acquisitionDate, acquisitionCostCents: costCents, responsiblePersonName: editForm.responsiblePersonName, status: editForm.status, notes: editForm.notes })
       setSuccessMsg(`Activo ${selectedAssetForEdit.assetCode} actualizado; su identificador QR se conserva.`); setSelectedAssetForEdit(null)
-    } catch (err: any) { setErrorMsg(err.message || 'No se pudo actualizar el bien.') } finally { setIsSubmitting(false) }
+    } catch (err: unknown) { setErrorMsg(readableError(err, 'No se pudo actualizar el bien.')) } finally { setIsSubmitting(false) }
   }
 
   const handleChangeStatus = async (e: React.FormEvent) => {
@@ -310,9 +314,9 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       })
       setSuccessMsg(res.message || 'Estado actualizado.')
       setSelectedAssetForStatus(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cambiando estado:', err)
-      setErrorMsg(err.message || 'Error al cambiar estado.')
+      setErrorMsg(readableError(err, 'Error al cambiar estado.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -337,9 +341,9 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       setSuccessMsg(res.message || 'Activo dado de baja con éxito.')
       setSelectedAssetForDispose(null)
       setDisposeReason('')
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error dando de baja activo:', err)
-      setErrorMsg(err.message || 'Error al procesar baja.')
+      setErrorMsg(readableError(err, 'Error al procesar baja.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -351,9 +355,9 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       const doc = printEngine.buildFromFixedAssetLabel(asset, asset.branchId)
       await printEngine.printDocument(doc)
       setSuccessMsg(`Etiqueta de activo ${asset.assetCode} enviada a impresión.`)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error imprimiendo etiqueta de activo:', err)
-      setErrorMsg(`Error de impresión: ${err.message}`)
+      setErrorMsg(`Error de impresión: ${readableError(err, 'No se pudo imprimir.')}`)
     }
   }
 
@@ -363,7 +367,7 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
       const selected = assets.filter((asset) => selectedForLabels.includes(asset.id))
       await downloadFixedAssetLabelsPdf(selected)
       setSuccessMsg(`${selected.length} etiqueta(s) QR preparadas en PDF.`)
-    } catch (err: any) { setErrorMsg(err.message || 'No se pudo generar el PDF de etiquetas.') }
+    } catch (err: unknown) { setErrorMsg(readableError(err, 'No se pudo generar el PDF de etiquetas.')) }
   }
 
   return (
@@ -459,7 +463,10 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
           {/* Filtro Sucursal */}
           <select
             value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value as any)}
+            onChange={(e) => {
+              const location = e.target.value
+              if (location === 'all' || isPatrimonialLocation(location)) setBranchFilter(location)
+            }}
             className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#064e3b]"
           >
             <option value="all">Todas las sedes y oficinas</option>
@@ -602,7 +609,7 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
                     <Printer className="w-3.5 h-3.5" />
                     <span>Etiqueta</span>
                   </button>
-                  <button type="button" onClick={() => void downloadFixedAssetLabelsPdf([asset]).then(() => setSuccessMsg(`Etiqueta QR ${asset.assetCode} descargada.`)).catch((err) => setErrorMsg(err.message || 'No se pudo generar la etiqueta.'))} title="Descargar etiqueta QR en PDF" className="p-1.5 bg-slate-100 text-slate-700 hover:bg-emerald-700 hover:text-white rounded-lg flex items-center gap-1 text-[11px] font-semibold"><QrCode className="w-3.5 h-3.5"/><span>PDF QR</span></button>
+                  <button type="button" onClick={() => void downloadFixedAssetLabelsPdf([asset]).then(() => setSuccessMsg(`Etiqueta QR ${asset.assetCode} descargada.`)).catch((err) => setErrorMsg(readableError(err, 'No se pudo generar la etiqueta.')))} title="Descargar etiqueta QR en PDF" className="p-1.5 bg-slate-100 text-slate-700 hover:bg-emerald-700 hover:text-white rounded-lg flex items-center gap-1 text-[11px] font-semibold"><QrCode className="w-3.5 h-3.5"/><span>PDF QR</span></button>
 
                   <div className="flex items-center gap-1">
                     <button
@@ -699,7 +706,10 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
                   </label>
                   <select
                     value={newAsset.category}
-                    onChange={(e) => setNewAsset({ ...newAsset, category: e.target.value as any, quantity: e.target.value === 'inmuebles' ? '1' : newAsset.quantity })}
+                    onChange={(e) => {
+                      const category = e.target.value
+                      if (isAssetCategory(category)) setNewAsset({ ...newAsset, category, quantity: category === 'inmuebles' ? '1' : newAsset.quantity })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#064e3b]"
                   >
                     {configuredCategories.filter(item => item.active || item.id === newAsset.category).map(({ id: cat, label }) => (
@@ -906,7 +916,10 @@ export const FixedAssetsView: React.FC<FixedAssetsViewProps> = ({
                 </label>
                 <select
                   value={statusForm.status}
-                  onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value as any })}
+                  onChange={(e) => {
+                    const status = e.target.value
+                    if (isAssetStatus(status)) setStatusForm({ ...statusForm, status })
+                  }}
                   className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-600"
                 >
                   <option value="in_use">En Uso Activo</option>

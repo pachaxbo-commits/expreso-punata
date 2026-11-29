@@ -25,7 +25,7 @@ const EVERYDAY_FIELDS = new Set(['tradeName', 'legalName', 'logoUrl',
 
 function validateInstitutionalValue(field, value, restoring) {
   const max = field.endsWith('Phone') ? 24 : field === 'logoUrl' ? 1000 : field.endsWith('Notice') ? 160 : 100
-  if (value.length > max || /[\x00-\x1f\x7f]/.test(value)) throw new HttpsError('invalid-argument', `El campo ${field} admite hasta ${max} caracteres en una línea.`)
+  if (value.length > max || Array.from(value).some(char => char.charCodeAt(0) <= 31 || char.charCodeAt(0) === 127)) throw new HttpsError('invalid-argument', `El campo ${field} admite hasta ${max} caracteres en una línea.`)
   if ((field === 'tradeName' || field.endsWith('Name')) && value.length < 2 && !(restoring && !value)) throw new HttpsError('invalid-argument', 'Ingrese un nombre de al menos dos caracteres.')
   if (field.endsWith('Phone') && value && (!/^[+0-9 ()-]+$/.test(value) || value.replace(/\D/g, '').length < 7)) throw new HttpsError('invalid-argument', 'El teléfono debe incluir al menos siete dígitos.')
   if (field === 'reportDatePreset' && !['', 'today', 'this_week', 'this_month', 'last_month'].includes(value)) {
@@ -49,8 +49,6 @@ function configValue(config, key) {
   const value = CONFIG_FIELDS[key].split('.').reduce((obj, part) => obj?.[part], config)
   return typeof value === 'string' ? value : ''
 }
-const inEmulators = inFirebaseEmulators
-
 async function authorize(db, request, recent = false, authAdmin = null, runtimeEnv = process.env) {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicie sesión.')
   const profile = await db.collection('users').doc(request.auth.uid).get()

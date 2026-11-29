@@ -10,7 +10,9 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   const qrContent = doc.qrContent || (doc.trackingCode ? `EXPRESO-PUNATA:${doc.trackingCode}` : '')
   let qr = ''
   if (options.includeQr !== false && qrContent && template.copies.some(copy => copy.visibleFields.includes('qr'))) {
-    try { qr = await QRCode.toDataURL(qrContent, { width: 180, margin: 1, errorCorrectionLevel: 'M' }) } catch {}
+    try { qr = await QRCode.toDataURL(qrContent, { width: 180, margin: 1, errorCorrectionLevel: 'M' }) } catch (error) {
+      throw new Error('No se pudo generar el QR del comprobante.', { cause: error })
+    }
   }
   const width = paper === '58mm' ? 58 : 80
   const font = template.fontSize === 'compact' ? '10.5px' : template.fontSize === 'large' ? '13px' : '12px'

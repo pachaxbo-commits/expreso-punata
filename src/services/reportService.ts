@@ -33,6 +33,7 @@ export interface GetSystemReportInput {
   operatorUid?: string
   driverUid?: string
   memberId?: string
+  patrimonialLocationId?: string
   page?: number
   pageSize?: number
 }
@@ -181,7 +182,7 @@ export interface DriversReportResult {
   summary: DriversReportSummary
   custodyDataScope?: 'global' | 'own' | 'unavailable'
   driverSummaries: DriverSummaryItem[]
-  records: any[]
+  records: Array<Record<string, unknown>>
 }
 
 // B4: Union Dues & Members
@@ -387,9 +388,29 @@ export interface ConsolidatedDashboardResult {
 /**
  * Consulta el endpoint centralizado de reportes en Cloud Functions
  */
-export async function fetchSystemReport(input: GetSystemReportInput): Promise<any> {
+export interface ReportViewData {
+  success?: boolean
+  reportType: ReportType
+  dateRange?: { startIso: string; endIso: string }
+  branchId?: string
+  summary?: Partial<ShipmentsReportSummary & CashFinancialSummary & DriversReportSummary & UnionDuesSummary & PayrollExpensesSummary & FixedAssetsSummary>
+  dashboard?: ConsolidatedDashboardResult['dashboard'] & { custodyDataAvailable?: boolean }
+  pagination?: PaginationMeta
+  truncated?: boolean
+  custodyDataScope?: DriversReportResult['custodyDataScope']
+  records?: unknown[]
+  documents?: unknown[]
+  driverSummaries?: DriverSummaryItem[]
+  debtors?: DebtorItem[]
+  payrollPayments?: WorkerPaymentRecord[]
+  expenses?: OperationalExpenseRecord[]
+  disposedAssets?: DisposedAssetRecord[]
+  period?: string
+}
+
+export async function fetchSystemReport(input: GetSystemReportInput): Promise<ReportViewData> {
   const { functions } = await import('../firebase/config.ts')
-  const getSystemReportFn = httpsCallable<GetSystemReportInput, any>(functions, 'getSystemReport')
+  const getSystemReportFn = httpsCallable<GetSystemReportInput, ReportViewData>(functions, 'getSystemReport')
   const result = await getSystemReportFn(input)
   return result.data
 }

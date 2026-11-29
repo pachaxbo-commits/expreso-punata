@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useEffect, useState } from 'react'
 import {
@@ -24,6 +25,7 @@ import { formatCurrencyBob } from '../../domain/parcelEngine'
 import { printShipmentGuidePdf, printDeliveryProofPdf } from '../../services/pdfService'
 import { printEngine } from '../../services/printing/printEngineService'
 import { cancelShipmentThroughBackend, updateShipmentThroughBackend } from '../../services/shipmentService'
+import { shipmentStatusAfterIncident, type ReportedIncidentType } from '../../domain/shipmentIncidentStatus.ts'
 import { fetchShipmentContacts, registerShipmentContact, reportShipmentIncident } from '../../services/incidentService'
 import type { ShipmentContact, ShipmentContactMethod, ShipmentContactResult } from '../../types'
 
@@ -39,6 +41,11 @@ interface ShipmentDetailModalProps {
   onDeliverShipment?: (shipment: Shipment) => void
 }
 
+const REPORTABLE_INCIDENTS = ['uncollected', 'returned', 'lost', 'damaged', 'exceptional_delivery'] as const satisfies readonly ReportedIncidentType[]
+const isReportedIncidentType = (value: string): value is ReportedIncidentType => REPORTABLE_INCIDENTS.some(option => option === value)
+const CONTACT_METHOD_LABELS: Record<ShipmentContactMethod, string> = { phone: 'Llamada', whatsapp: 'WhatsApp', sms: 'SMS', other: 'Otro' }
+const CONTACT_RESULT_LABELS: Record<ShipmentContactResult, string> = { answered: 'Respondió', no_answer: 'No respondió', wrong_number: 'Número incorrecto', pickup_commitment: 'Compromiso de retiro' }
+
 export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   shipment,
   localTransfer,
@@ -51,7 +58,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   onDeliverShipment,
 }) => {
   const [activeTab, setActiveTab] = useState<'info' | 'history' | 'edit' | 'incidents' | 'contacts'>('info')
-  const [incidentType, setIncidentType] = useState<'uncollected' | 'returned' | 'lost' | 'damaged' | 'exceptional_delivery'>('damaged')
+  const [incidentType, setIncidentType] = useState<ReportedIncidentType>('damaged')
   const [incidentDesc, setIncidentDesc] = useState('')
   const [incidentResponsible, setIncidentResponsible] = useState('')
   const [incidentEvidenceUrl, setIncidentEvidenceUrl] = useState('')
@@ -102,8 +109,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
       setContacts((current) => [response.contact, ...current])
       setContactNotes('')
       setContactMessage('Gestión de contacto registrada correctamente.')
-    } catch (err: any) {
-      setContactMessage(err.message || 'No se pudo registrar la gestión de contacto.')
+    } catch (err: unknown) {
+      setContactMessage(readableError(err, 'No se pudo registrar la gestión de contacto.'))
     } finally { setContactLoading(false) }
   }
 
@@ -133,13 +140,13 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
       if (onShipmentUpdated) {
         onShipmentUpdated({
           ...shipment,
-          status: incidentType === 'exceptional_delivery' ? 'delivered' : (incidentType as any),
+          status: shipmentStatusAfterIncident(shipment.status, incidentType),
           hasIncident: true,
           currentIncidentNumber: res.incident.incidentNumber,
         })
       }
-    } catch (err: any) {
-      alert(err.message || 'Error registrando incidencia.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error registrando incidencia.'))
     } finally {
       setIsSubmittingIncident(false)
     }
@@ -853,7 +860,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     Historial de Incidencias Operativas
                   </h4>
                   <div className="space-y-2">
-                    {shipment.incidentHistory.map((inc: any, i: number) => (
+                    {shipment.incidentHistory.map((inc, i: number) => (
                       <div key={i} className="p-3 bg-white border border-slate-200 rounded-lg text-xs space-y-1">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-bold text-rose-800">[{inc.incidentNumber}]</span>
@@ -885,7 +892,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Tipo de Incidencia *</label>
                     <select
                       value={incidentType}
-                      onChange={e => setIncidentType(e.target.value as any)}
+                      onChange={e => { if (isReportedIncidentType(e.target.value)) setIncidentType(e.target.value) }}
                       className="w-full p-2 border border-slate-300 rounded-lg bg-white font-bold"
                     >
                       <option value="damaged">Dañada / Averiada (rotura o deterioro)</option>
@@ -956,8 +963,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 <h4 className="text-xs font-black uppercase text-slate-700 tracking-wider">Historial de contactos</h4>
                 {contacts.length === 0 ? <p className="text-xs text-slate-500">Todavía no hay gestiones registradas.</p> : contacts.map((contact) => (
                   <div key={contact.id} className="p-3 bg-white border border-slate-200 rounded-lg text-xs space-y-1">
-                    <div className="flex justify-between font-bold"><span>{({ phone: 'Llamada', whatsapp: 'WhatsApp', sms: 'SMS', other: 'Otro' } as any)[contact.method]}</span><span>{new Date(contact.contactedAtIso).toLocaleString('es-BO')}</span></div>
-                    <p>Resultado: <strong>{({ answered: 'Respondió', no_answer: 'No respondió', wrong_number: 'Número incorrecto', pickup_commitment: 'Compromiso de retiro' } as any)[contact.result]}</strong></p>
+                    <div className="flex justify-between font-bold"><span>{CONTACT_METHOD_LABELS[contact.method]}</span><span>{new Date(contact.contactedAtIso).toLocaleString('es-BO')}</span></div>
+                    <p>Resultado: <strong>{CONTACT_RESULT_LABELS[contact.result]}</strong></p>
                     {contact.notes && <p className="text-slate-600">{contact.notes}</p>}
                     <p className="text-[10px] text-slate-400">Realizado por {contact.performedByName} · Sucursal {contact.branchId}</p>
                   </div>

@@ -173,6 +173,7 @@ describe('FASE 2 & 4: Seguridad RBAC y Asignación Automática de Sucursales', (
 
   test('8. Transición limpia entre dos usuarios sucesivos sin arrastrar sucursales previas', () => {
     let activeBranchId = 'punata'
+    assert.strictEqual(activeBranchId, 'punata')
 
     // Login 1: Secretaria Cochabamba
     activeBranchId = 'cochabamba'
@@ -180,9 +181,9 @@ describe('FASE 2 & 4: Seguridad RBAC y Asignación Automática de Sucursales', (
 
     // Logout
     activeBranchId = 'punata' // Reset limpio
+    assert.strictEqual(activeBranchId, 'punata')
 
     // Login 2: Secretaria Punata
-    activeBranchId = 'punata'
     assert.strictEqual(activeBranchId, 'punata')
   })
 })

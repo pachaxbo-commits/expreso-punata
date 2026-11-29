@@ -62,7 +62,7 @@ describe('CICLO DE VIDA DE AUTENTICACIÓN Y PRESERVACIÓN DE FORMULARIO', () => 
 
   it('4. Simulación de handleSubmit: el estado del correo no se reinicia tras un error', async () => {
     // Modelo de estado de LoginView
-    let formState = {
+    const formState = {
       email: 'operador@expresopunata.com',
       password: 'ClaveIncorrecta',
       error: null as string | null,
@@ -71,6 +71,8 @@ describe('CICLO DE VIDA DE AUTENTICACIÓN Y PRESERVACIÓN DE FORMULARIO', () => 
 
     // Mock de signIn fallido
     const mockSignInFailed = async (_email: string, _pass: string) => {
+      assert.equal(_email, formState.email)
+      assert.equal(_pass, formState.password)
       throw new Error('auth/invalid-credential')
     }
 
@@ -93,7 +95,7 @@ describe('CICLO DE VIDA DE AUTENTICACIÓN Y PRESERVACIÓN DE FORMULARIO', () => 
   })
 
   it('5. isInitializing vs signIn: el estado de inicialización global no muta durante el intento de login', async () => {
-    let isInitializing = false
+    const isInitializing = false
     let isLoggingIn = false
     let userProfile: { uid: string; email: string; role: string; isActive: boolean } | null = null
 
@@ -108,9 +110,7 @@ describe('CICLO DE VIDA DE AUTENTICACIÓN Y PRESERVACIÓN DE FORMULARIO', () => 
     }
 
     // Intento fallido
-    try {
-      await mockSignIn('admin@expresopunata.com', 'Mala')
-    } catch {}
+    await assert.rejects(mockSignIn('admin@expresopunata.com', 'Mala'), /auth\/wrong-password/)
 
     assert.equal(isInitializing, false, 'isInitializing NUNCA debe volverse true durante un login')
     assert.equal(isLoggingIn, false)
@@ -121,6 +121,6 @@ describe('CICLO DE VIDA DE AUTENTICACIÓN Y PRESERVACIÓN DE FORMULARIO', () => 
     assert.equal(isInitializing, false)
     assert.equal(isLoggingIn, false)
     assert.ok(userProfile !== null)
-    assert.equal((userProfile as any).email, 'admin@expresopunata.com')
+    assert.equal((userProfile as { email: string }).email, 'admin@expresopunata.com')
   })
 })

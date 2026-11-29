@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { createShipment, updateShipment, listShipmentNotifications, markShipmentNotificationRead, confirmShipmentDeparture } from '../index.js'
+import { createShipment, updateShipment, listShipmentNotifications, markShipmentNotificationRead, confirmShipmentDeparture, openCashShift } from '../index.js'
 
 if (getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT })
 const db = getFirestore()
@@ -24,6 +24,7 @@ test('Avisos entre agencias: creación atómica, acceso por destino, lectura, id
     makeUser(deniedUid, 'secretaria', 'punata'),
     makeUser(driverUid, 'conductor', 'punata'),
   ])
+  await openCashShift.run({ auth: { uid: originUid }, data: { branchId: 'punata', initialCashCents: 0 } })
   await db.collection('vehicles').doc(vehicleId).set({ id: vehicleId, branchId: 'punata', status: 'active', plate: 'TEST-NOTICE', mobileNumber: `NT${suffix.slice(-6)}` })
 
   const idempotencyKey = `notice-create-${suffix}`

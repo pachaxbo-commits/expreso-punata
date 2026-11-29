@@ -15,7 +15,7 @@ import {
   X,
   Loader2,
 } from 'lucide-react'
-import { useAuth } from './AuthContext'
+import { useAuth } from './authContextValue.ts'
 import { isEmulatedEnvironment } from '../../firebase/config'
 import { EXPRESO_PUNATA_LOGO_PATH, EXPRESO_PUNATA_COMPANY } from '../../domain/expresoPunataConfig'
 import type { UserRole } from '../../types'

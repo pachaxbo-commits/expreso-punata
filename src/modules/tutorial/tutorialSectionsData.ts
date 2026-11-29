@@ -24,11 +24,11 @@ export const TUTORIAL_SECTIONS: TutorialSection[] = [
         "title": "Botón «Nueva Encomienda»",
         "whatIsIt": "Es el botón principal de ventanilla que inicia el registro de un nuevo paquete o envío interprovincial.",
         "whatIsItFor": "Abre el asistente de registro dividido en dos columnas: datos del cliente a la izquierda y cotización/pago a la derecha.",
-        "whatToWriteOrSelect": "Haz clic en \"Nueva Encomienda\" cada vez que un cliente se acerque a ventanilla a despachar carga.",
+        "whatToWriteOrSelect": "Haz clic en \"Nueva Encomienda\" para iniciar el registro. Si eres Secretaría y tu Caja está cerrada, pulsa \"Abrir Caja\", completa la apertura y el formulario continuará; si pulsas \"Cancelar\", no se crea ninguna guía.",
         "example": "Un cliente en Punata desea enviar 2 cajas de repuestos para camión a la ciudad de Cochabamba.",
-        "whatHappensAfter": "Se abre el formulario completo con la sucursal de origen preseleccionada según tu agencia.",
-        "importantTip": "Antes de abrir el formulario, confirma con el cliente si el paquete ya está debidamente embalado y rotulado.",
-        "audioScript": "Para comenzar la atención en ventanilla, pulsa el botón Nueva Encomienda. Esto abrirá el formulario de recepción de carga.",
+        "whatHappensAfter": "Con un turno abierto, se abre el formulario completo con la sucursal de origen preseleccionada. Si Caja está cerrada, aparece la opción de abrirla antes de continuar.",
+        "importantTip": "Antes de abrir el formulario, confirma con el cliente si el paquete ya está debidamente embalado y rotulado. Secretaría debe abrir Caja al inicio de su turno.",
+        "audioScript": "Para comenzar la atención en ventanilla, pulsa Nueva Encomienda. Si Caja está cerrada, elige Abrir Caja y completa la apertura; después se abrirá el formulario. Cancelar no registra una guía.",
         "requiredContext": {
           "tab": "shipments"
         }
@@ -304,11 +304,11 @@ export const TUTORIAL_SECTIONS: TutorialSection[] = [
         "title": "Estado de la Caja y Apertura de Turno",
         "whatIsIt": "La tarjeta principal que indica si la caja de la agencia se encuentra abierta o cerrada y el operador responsable del turno.",
         "whatIsItFor": "Garantiza que ningún cobro o pago se realice sin un turno formalmente abierto con su fondo inicial de cambio.",
-        "whatToWriteOrSelect": "Al comenzar tu jornada, haz clic en \"Abrir Caja\". Ingresa el fondo de cambio en efectivo recibido (ej. Bs 200).",
+        "whatToWriteOrSelect": "Al comenzar tu jornada, haz clic en \"Abrir Caja\" e ingresa el fondo de cambio en efectivo recibido (ej. Bs 200). Si intentas registrar una encomienda con Caja cerrada, pulsa \"Abrir Caja\" en el aviso; al terminar, el formulario de encomienda continuará.",
         "example": "Inicias el turno matutino en Agencia Punata con Bs 150 en monedas y billetes chicos para dar vuelto.",
-        "whatHappensAfter": "La caja queda en estado \"Abierta\" y habilita automáticamente los botones de cobro en ventanilla.",
+        "whatHappensAfter": "La caja queda en estado \"Abierta\" y habilita la atención en ventanilla. Si llegaste desde Nueva Encomienda, el formulario se abrirá automáticamente al terminar la apertura.",
         "importantTip": "Cuenta físicamente el dinero del fondo antes de registrar la apertura; no aceptes montos no verificados.",
-        "audioScript": "Para comenzar a atender cobros en ventanilla, debes abrir el turno de caja indicando el fondo inicial de efectivo para dar cambio.",
+        "audioScript": "Para comenzar la jornada, abre Caja e indica el fondo inicial de efectivo para dar cambio. Si intentaste registrar una encomienda con Caja cerrada, al completar la apertura volverás directamente al formulario. Si cancelas la apertura, no se registra ninguna guía.",
         "requiredContext": {
           "tab": "cash"
         }
@@ -1631,7 +1631,7 @@ export const TUTORIAL_SECTIONS: TutorialSection[] = [
 
 export function getSectionsForRole(role: string): TutorialSection[] {
   return TUTORIAL_SECTIONS.filter((section: TutorialSection) =>
-    section.allowedRoles.includes(role as any)
+    section.allowedRoles.some(allowedRole => allowedRole === role)
   )
 }
 

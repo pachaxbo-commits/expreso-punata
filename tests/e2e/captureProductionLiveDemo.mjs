@@ -11,7 +11,7 @@ async function saveScreenshot(page, filename) {
   await page.screenshot({ path: p1 })
   try {
     fs.copyFileSync(p1, p2)
-  } catch (e) {
+  } catch {
     // ignore
   }
 }

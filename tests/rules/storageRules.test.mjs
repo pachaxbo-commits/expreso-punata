@@ -1,5 +1,4 @@
 import { test, before, after } from 'node:test'
-import assert from 'node:assert/strict'
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { doc, setDoc } from 'firebase/firestore'
 import { ref, uploadBytes, getBytes, deleteObject } from 'firebase/storage'
@@ -12,7 +11,6 @@ const storageEndpoint = /^127\.0\.0\.1:(\d+)$/.exec(process.env.FIREBASE_STORAGE
 if (projectId !== 'demo-expreso-punata-finalization' || !firestoreEndpoint || !storageEndpoint) {
   throw new Error('storageRules requiere el lanzador aislado y Firestore/Storage Emulator en loopback.')
 }
-const STORAGE_PORT = Number(storageEndpoint[1])
 
 before(async () => {
   testEnv = await initializeTestEnvironment({

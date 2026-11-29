@@ -1,4 +1,4 @@
-import { runControlledPurge, TARGET_PROJECT_ID, TARGET_DATABASE_ID, DEFAULT_BACKUP_PATH, EXPECTED_BACKUP_SHA256, REQUIRED_CONFIRMATION_PHRASE, ALLOWED_PURGE_TARGETS } from '../scripts/controlledFirestorePurge.mjs'
+import { runControlledPurge, TARGET_PROJECT_ID, TARGET_DATABASE_ID, DEFAULT_BACKUP_PATH, REQUIRED_CONFIRMATION_PHRASE, ALLOWED_PURGE_TARGETS } from '../scripts/controlledFirestorePurge.mjs'
 import { restoreDocuments } from '../scripts/restoreFromPrivateBackup.mjs'
 import fs from 'node:fs'
 import path from 'node:path'

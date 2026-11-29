@@ -5,8 +5,28 @@ import { spawn } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
+import { openLegacyLocalBrowser, legacyDb } from './legacyLocalHarness.mjs'
+import { confirmShipmentDeparture, confirmShipmentReception } from '../../functions/index.js'
 
-const project = 'demo-expreso-punata-transfer'
+if (process.env.SIMPLE_SHIPMENT_TRANSFER !== 'true') {
+  const harness = await openLegacyLocalBrowser({ port: 4187 })
+  try {
+    const { page, uid } = harness
+    const menu = page.getByRole('complementary', { name: 'Navegación principal' })
+    await menu.getByRole('button', { name: 'Caja del Turno' }).waitFor()
+    assert.equal(await menu.getByRole('button', { name: 'Configuración' }).count(), 0)
+    assert.equal(await menu.getByRole('button', { name: 'Soporte PACHAX' }).count(), 0)
+    const before = (await legacyDb.collection('financial_movements').get()).size
+    await assert.rejects(confirmShipmentDeparture.run({ auth: { uid }, data: { shipmentId: 'synthetic', originBranchId: 'punata', destinationBranchId: 'cochabamba' } }), { code: 'failed-precondition' })
+    await assert.rejects(confirmShipmentReception.run({ auth: { uid }, data: { shipmentId: 'synthetic', manifestId: 'synthetic', receivedPackages: 1 } }), { code: 'failed-precondition' })
+    assert.equal((await legacyDb.collection('financial_movements').get()).size, before)
+    console.log('Navegador autenticado: Secretaría ve Caja, no Configuración ni Soporte; traslado simplificado rechazado sin movimiento. El traslado actual se prueba en el flujo de manifiestos.')
+  } finally {
+    await harness.close()
+  }
+} else {
+const project = process.env.E2E_FIREBASE_PROJECT_ID
+assert.match(project || '', /^demo-/)
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):8080$/)
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):9099$/)
 const db = getFirestore(initializeApp({ projectId: project }))
@@ -31,7 +51,7 @@ await db.collection('vehicles').doc('browser-' + nonce).set({ status: 'active', 
 await db.collection('driver_directory').doc(driver.uid).set({ uid: driver.uid, fullName: 'conductor', isActive: true })
 const base = 'http://127.0.0.1:4187'
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4187', '--strictPort'], { stdio: 'inherit' })
-const browser = await chromium.launch({ channel: 'chrome' })
+const browser = await chromium.launch({ channel: 'chrome', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
 try {
   async function login(user, readiness = '[data-tutorial-target="nav-tabs-bar"]', checkDemo = false) {
     const context = await browser.newContext({ serviceWorkers: 'block' })
@@ -399,4 +419,5 @@ try {
 } finally {
   await browser.close()
   preview.kill()
+}
 }

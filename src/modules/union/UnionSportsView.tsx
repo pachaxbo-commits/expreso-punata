@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, RefreshCw, ShieldCheck, UserCheck, UserX } from 'lucide-react'
 import type { UnionMember, UnionSportsAttendance, UnionSportsEvent } from '../../types/index.ts'
 import {
@@ -10,6 +10,7 @@ import {
   setUnionSportsAttendanceThroughBackend,
 } from '../../services/unionService.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
+import { readableError } from '../../utils/readableError.ts'
 
 const attendanceLabels: Record<UnionSportsAttendance, string> = {
   pending: 'Pendiente de control', present: 'Presente', late: 'Tardanza', absent: 'Ausente', exempt: 'Exento autorizado',
@@ -37,7 +38,7 @@ export const UnionSportsView: React.FC<{
   const [form, setForm] = useState({ date: '', scheduledTime: '09:00', activityName: '', place: '', notes: '', memberIds: [] as string[] })
   const createOperationRef = useRef<{ fingerprint: string; key: string } | null>(null)
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     setLoading(true); setError('')
     try {
       setEvents(await listUnionSportsEventsThroughBackend({
@@ -46,10 +47,10 @@ export const UnionSportsView: React.FC<{
         ...(dateFilter ? { startDate: dateFilter, endDate: dateFilter } : {}),
         ...(statusFilter !== 'all' ? { status: statusFilter as 'scheduled' | 'completed' } : {}),
       }))
-    } catch (e: any) { setError(e?.message || 'No se pudieron consultar las jornadas deportivas.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudieron consultar las jornadas deportivas.')) }
     finally { setLoading(false) }
-  }
-  useEffect(() => { void reload() }, [memberFilter, eventFilter, dateFilter, statusFilter])
+  }, [memberFilter, eventFilter, dateFilter, statusFilter])
+  useEffect(() => { void reload() }, [reload])
 
   const visibleEvents = useMemo(() => events, [events])
   const createEvent = async (event: React.FormEvent) => {
@@ -62,7 +63,7 @@ export const UnionSportsView: React.FC<{
       setForm((current) => ({ ...current, activityName: '', place: '', notes: '', memberIds: [] }))
       createOperationRef.current = null
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo crear la jornada.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo crear la jornada.')) }
     finally { setSaving(false) }
   }
 
@@ -72,7 +73,7 @@ export const UnionSportsView: React.FC<{
       const result = await setUnionSportsAttendanceThroughBackend({ eventId: event.id, memberId, attendance, reason: 'Registro de asistencia', idempotencyKey: makeKey('sports-attendance') })
       setNotice(result.financialReviewRequired ? 'Asistencia actualizada. La multa ya tiene pagos y requiere revisión financiera autorizada.' : result.fineId ? 'Asistencia registrada con multa deportiva vinculada.' : 'Asistencia actualizada; no se generó una nueva multa.')
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo actualizar la asistencia.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo actualizar la asistencia.')) }
     finally { setSaving(false) }
   }
 
@@ -86,7 +87,7 @@ export const UnionSportsView: React.FC<{
       setJustificationReasons((current) => ({ ...current, [key]: '' }))
       setNotice('Justificación registrada. No concede exención hasta la decisión del Directorio.')
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo registrar la justificación.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo registrar la justificación.')) }
     finally { setSaving(false) }
   }
 
@@ -98,7 +99,7 @@ export const UnionSportsView: React.FC<{
         ? result.financialReviewRequired ? 'Exención autorizada. La multa ya tiene pagos; la situación financiera requiere revisión autorizada.' : 'Exención autorizada por el Directorio; la deuda impaga fue anulada sin movimiento de Caja.'
         : 'Justificación rechazada por el Directorio. Se conserva la asistencia registrada.')
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo guardar la decisión del Directorio.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo guardar la decisión del Directorio.')) }
     finally { setSaving(false) }
   }
 
@@ -108,7 +109,7 @@ export const UnionSportsView: React.FC<{
       await completeUnionSportsEventThroughBackend({ eventId: event.id, idempotencyKey: makeKey('sports-complete') })
       setNotice('Jornada completada. El historial de asistencia quedó disponible.')
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo completar la jornada.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo completar la jornada.')) }
     finally { setSaving(false) }
   }
 

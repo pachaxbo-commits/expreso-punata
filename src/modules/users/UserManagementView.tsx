@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import React, { useState, useEffect } from 'react'
 import {
   Users,
@@ -172,8 +173,8 @@ export const UserManagementView: React.FC = () => {
         ...confirmation,
       })
       alert(`Usuario ${actionLabel === 'activar' ? 'reactivado' : 'suspendido'} exitosamente.`)
-    } catch (err: any) {
-      alert(`Error al cambiar estado del usuario: ${err.message}`)
+    } catch (err: unknown) {
+      alert(`Error al cambiar estado del usuario: ${readableError(err, 'Error inesperado.')}`)
     } finally {
       setActionLoading(false)
     }
@@ -256,8 +257,8 @@ export const UserManagementView: React.FC = () => {
       })
       alert(`Rol actualizado a "${ROLE_LABELS[newSelectedRole]?.label || newSelectedRole}" exitosamente.`)
       setRoleChangeUser(null)
-    } catch (err: any) {
-      alert(`Error al actualizar rol: ${err.message}`)
+    } catch (err: unknown) {
+      alert(`Error al actualizar rol: ${readableError(err, 'Error inesperado.')}`)
     } finally {
       setActionLoading(false)
     }
@@ -279,8 +280,8 @@ export const UserManagementView: React.FC = () => {
       const { email } = await requestPasswordResetLink(targetEmail, user.uid)
       await sendUserPasswordResetEmail(email)
       alert(`Correo oficial de restablecimiento enviado exitosamente a: ${targetEmail}.\nEl operador debe abrir el enlace recibido para configurar su contraseña.`)
-    } catch (err: any) {
-      alert(`Error al procesar restablecimiento: ${err.message}`)
+    } catch (err: unknown) {
+      alert(`Error al procesar restablecimiento: ${readableError(err, 'Error inesperado.')}`)
     } finally {
       setActionLoading(false)
     }
@@ -883,7 +884,7 @@ const NewUserModal: React.FC<NewUserModalProps> = ({ onClose, onSuccess }) => {
     }
     getUnionMembersRosterThroughBackend()
       .then((members) => setAvailableMembers(members.filter((member) => member.branchId === primaryBranchId && member.status === 'active')))
-      .catch((err) => setFormError(err.message || 'No se pudieron cargar los afiliados disponibles.'))
+      .catch((err) => setFormError(readableError(err, 'No se pudieron cargar los afiliados disponibles.')))
   }, [role, primaryBranchId])
 
   const handleBranchCheckbox = (branchId: string) => {
@@ -941,8 +942,8 @@ const NewUserModal: React.FC<NewUserModalProps> = ({ onClose, onSuccess }) => {
       onSuccess({
         profile: res.profile,
       })
-    } catch (err: any) {
-      setFormError(err.message || 'Error al aprovisionar usuario.')
+    } catch (err: unknown) {
+      setFormError(readableError(err, 'Error al aprovisionar usuario.'))
     } finally {
       setLoading(false)
     }
@@ -1192,7 +1193,7 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ user, onClose, onSuccess 
     if (!['afiliado', 'afiliado_admin'].includes(user.role)) return
     getUnionMembersRosterThroughBackend()
       .then(members => setAvailableMembers(members.filter(member => member.branchId === primaryBranchId && member.status === 'active')))
-      .catch(err => setFormError(err.message || 'No se pudieron cargar los afiliados disponibles.'))
+      .catch(err => setFormError(readableError(err, 'No se pudieron cargar los afiliados disponibles.')))
   }, [primaryBranchId, user.role])
 
   const handleBranchCheckbox = (branchId: string) => {
@@ -1240,8 +1241,8 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ user, onClose, onSuccess 
 
       await provisionUserThroughBackend(input)
       onSuccess()
-    } catch (err: any) {
-      setFormError(err.message || 'Error al actualizar usuario.')
+    } catch (err: unknown) {
+      setFormError(readableError(err, 'Error al actualizar usuario.'))
     } finally {
       setLoading(false)
     }

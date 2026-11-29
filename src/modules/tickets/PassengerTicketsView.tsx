@@ -92,7 +92,7 @@ export const PassengerTicketsView: React.FC<Props> = ({ currentUser, currentBran
   }, (err) => {
     setError(err.message || 'No se pudieron consultar los pasajes.')
     setLoading(false)
-  }), [currentUser.uid, currentUser.role, currentBranch.id])
+  }), [currentUser, currentBranch.id])
 
   useEffect(() => {
     if (!canRegister) return

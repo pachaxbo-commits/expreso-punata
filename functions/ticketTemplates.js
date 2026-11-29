@@ -41,7 +41,7 @@ function sanitizeCopy(input, fallback) {
     }
   }
   const cleanText = (value, max) => typeof value === 'string'
-    ? value.trim().replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, max)
+    ? Array.from(value.trim()).filter(char => { const code = char.charCodeAt(0); return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127) }).join('').slice(0, max)
     : ''
   return {
     visibleFields,

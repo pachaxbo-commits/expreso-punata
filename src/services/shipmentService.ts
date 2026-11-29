@@ -1,9 +1,10 @@
-import { collection, doc, getDocFromServer, query, where, or, onSnapshot, limit, orderBy, startAfter } from 'firebase/firestore'
+import { collection, doc, getDocFromServer, query, where, or, onSnapshot, limit, orderBy, startAfter, type QueryConstraint, type QueryDocumentSnapshot } from 'firebase/firestore'
 import { getDoc, getDocs } from '../firebase/observedFirestore.ts'
 import { observedHttpsCallable as httpsCallable } from '../firebase/observedCallable.ts'
 import { db, functions, auth } from '../firebase/config.ts'
 import type { Shipment, ParcelCustomer, ParcelItem, PaymentTiming, PaymentMethod } from '../types/index.ts'
 import { formatShipmentCreationError } from './shipmentErrors.ts'
+import { withShipmentCities } from '../utils/shipmentLocation.ts'
 
 export interface CreateShipmentInput {
   originBranchId: string
@@ -100,10 +101,10 @@ export async function createShipmentThroughBackend(
       ...(diagnosticId ? { diagnosticId } : {}),
     })
 
-    return res.data
+    return { ...res.data, shipment: withShipmentCities(res.data.shipment) }
   } catch (err: unknown) {
     const detail = formatShipmentCreationError(err)
-    throw new Error(diagnosticId ? detail + ' ID de diagnóstico: ' + diagnosticId : detail)
+    throw new Error(diagnosticId ? detail + ' ID de diagnóstico: ' + diagnosticId : detail, { cause: err })
   }
 }
 
@@ -130,7 +131,7 @@ export async function updateShipmentThroughBackend(
     console.error('[shipmentService] Error al invocar updateShipment:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al actualizar la encomienda.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -142,7 +143,7 @@ export async function cancelShipmentThroughBackend(input: { trackingCode: string
     return response.data
   } catch (err: unknown) {
     const errorObj = err as { message?: string }
-    throw new Error(errorObj.message || 'No se pudo anular la encomienda.')
+    throw new Error(errorObj.message || 'No se pudo anular la encomienda.', { cause: err })
   }
 }
 
@@ -178,11 +179,11 @@ export function subscribeShipmentsByBranch(
       const list: Shipment[] = []
       snapshot.forEach((d) => {
         const data = d.data() as Shipment
-        list.push({
+        list.push(withShipmentCities({
           ...data,
           id: d.id,
           trackingCode: data.trackingCode || d.id,
-        })
+        }))
       })
 
       // Ordenar descendente por fecha de registro
@@ -210,7 +211,7 @@ export async function fetchCurrentShipment(shipmentId: string): Promise<Shipment
   const snapshot = await getDocFromServer(doc(db, 'shipments', shipmentId))
   if (!snapshot.exists()) return null
   const shipment = snapshot.data() as Shipment
-  return { ...shipment, id: snapshot.id, trackingCode: shipment.trackingCode || snapshot.id }
+  return withShipmentCities({ ...shipment, id: snapshot.id, trackingCode: shipment.trackingCode || snapshot.id })
 }
 
 export async function fetchShipmentByTrackingCode(
@@ -223,11 +224,11 @@ export async function fetchShipmentByTrackingCode(
   let docSnap = await getDoc(doc(db, 'shipments', cleanCode))
   if (docSnap.exists()) {
     const data = docSnap.data() as Shipment
-    return {
+    return withShipmentCities({
       ...data,
       id: docSnap.id,
       trackingCode: data.trackingCode || docSnap.id,
-    }
+    })
   }
 
   // 2. Si contenía guiones, buscar en formato limpio sin guiones
@@ -236,11 +237,11 @@ export async function fetchShipmentByTrackingCode(
     docSnap = await getDoc(doc(db, 'shipments', noDashes))
     if (docSnap.exists()) {
       const data = docSnap.data() as Shipment
-      return {
+      return withShipmentCities({
         ...data,
         id: docSnap.id,
         trackingCode: data.trackingCode || docSnap.id,
-      }
+      })
     }
   } else if (/^[A-Z]{3}\d{9}$/.test(cleanCode)) {
     // 3. Si no contenía guiones pero tiene formato PUN202600001, buscar en formato antiguo con guiones
@@ -248,11 +249,11 @@ export async function fetchShipmentByTrackingCode(
     docSnap = await getDoc(doc(db, 'shipments', withDashes))
     if (docSnap.exists()) {
       const data = docSnap.data() as Shipment
-      return {
+      return withShipmentCities({
         ...data,
         id: docSnap.id,
         trackingCode: data.trackingCode || docSnap.id,
-      }
+      })
     }
   }
 
@@ -331,11 +332,11 @@ export async function fetchShipmentsQuery(
   const list: Shipment[] = []
   snap.forEach((d) => {
     const data = d.data() as Shipment
-    list.push({
+    list.push(withShipmentCities({
       ...data,
       id: d.id,
       trackingCode: data.trackingCode || d.id,
-    })
+    }))
   })
 
   list.sort((a, b) => {
@@ -398,7 +399,7 @@ export async function searchShipmentsServer(
   for (const snapshot of snapshots) {
     snapshot.forEach(doc => {
       const data = doc.data() as Shipment
-      resultsMap.set(doc.id, { ...data, id: doc.id, trackingCode: data.trackingCode || doc.id })
+      resultsMap.set(doc.id, withShipmentCities({ ...data, id: doc.id, trackingCode: data.trackingCode || doc.id }))
     })
   }
 
@@ -416,12 +417,12 @@ export interface FetchShipmentsPageOptions {
   pageSize?: number
   createdFrom?: string
   createdUntil?: string
-  lastVisibleDoc?: any
+  lastVisibleDoc?: QueryDocumentSnapshot
 }
 
 export interface FetchShipmentsPageResult {
   shipments: Shipment[]
-  lastDoc: any | null
+  lastDoc: QueryDocumentSnapshot | null
   hasMore: boolean
 }
 
@@ -434,7 +435,7 @@ export async function fetchShipmentsPage(
   const { branchId = 'all', pageSize = 20, lastVisibleDoc = null, createdFrom, createdUntil } = options
   const shipmentsRef = collection(db, 'shipments')
 
-  const constraints: any[] = [
+  const constraints: QueryConstraint[] = [
     orderBy('createdAtIso', 'desc'),
     limit(pageSize),
   ]
@@ -448,14 +449,14 @@ export async function fetchShipmentsPage(
 
   let q
   if (branchId !== 'all') {
-    q = query(
+    const branchQuery = query(
       shipmentsRef,
       or(
         where('originBranchId', '==', branchId),
         where('destinationBranchId', '==', branchId)
-      ),
-      ...constraints
+      )
     )
+    q = query(branchQuery, ...constraints)
   } else {
     q = query(shipmentsRef, ...constraints)
   }
@@ -464,11 +465,11 @@ export async function fetchShipmentsPage(
   const shipments: Shipment[] = []
   snap.forEach((d) => {
     const data = d.data() as Shipment
-    shipments.push({
+    shipments.push(withShipmentCities({
       ...data,
       id: d.id,
       trackingCode: data.trackingCode || d.id,
-    })
+    }))
   })
 
   const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null

@@ -16,6 +16,7 @@ export const ALLOWED_STATUS_TRANSITIONS: Record<ParcelShipmentStatus, readonly P
   ready_for_pickup: ['delivered', 'uncollected', 'returned', 'lost'],
   in_delivery: ['delivered', 'received_at_dest', 'uncollected', 'returned'],
   delivered: [], // Terminal
+  damaged: [], // Incidencia gestionada por backend; sin transición directa desde esta tabla
   uncollected: ['final_disposition_authorized', 'returned', 'ready_for_pickup'],
   returned: [], // Terminal
   lost: ['final_disposition_authorized'],

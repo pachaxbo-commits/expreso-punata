@@ -3,7 +3,10 @@ process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199'
 process.env.STORAGE_EMULATOR_HOST = 'http://127.0.0.1:9199'
 
-const projectId = process.env.GCLOUD_PROJECT || 'expreso-punata-dev'
+const projectId = process.env.GCLOUD_PROJECT
+if (projectId !== 'demo-expreso-punata-finalization') {
+  throw new Error('El recorrido integral solo admite el proyecto demo aislado.')
+}
 process.env.GCLOUD_PROJECT = projectId
 
 import assert from 'node:assert/strict'
@@ -11,9 +14,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
 import { initializeApp, getApps } from 'firebase-admin/app'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFirestore } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
-import { getStorage } from 'firebase-admin/storage'
 import { chromium } from 'playwright-core'
 
 if (getApps().length === 0) {
@@ -21,7 +23,6 @@ if (getApps().length === 0) {
 }
 
 const db = getFirestore()
-const storage = getStorage()
 const authAdmin = getAuth()
 
 // Dynamic import of backend Cloud Functions
@@ -36,8 +37,6 @@ const {
   assignShipmentStorage,
   deliverShipment,
   manageShelf,
-  settleDriverCash,
-  getDriverCustodyBalance,
   accrueDriverCommission,
   settleDriverCommission,
   manageConsumable,
@@ -93,8 +92,8 @@ function startStaticServer(port = 4173) {
 
 async function runJourney() {
   console.log('================================================================================')
-  console.log('  RECORRIDO INTEGRAL AUTENTICADO DE PRODUCCIÓN (WEB 1.0) — EXPRESO PUNATA       ')
-  console.log('  Todas las operaciones con cuentas reales, centavos exactos y comprobación E2E ')
+  console.log('  RECORRIDO INTEGRAL AUTENTICADO EN EMULADORES — EXPRESO PUNATA                  ')
+  console.log('  Todas las operaciones con cuentas sintéticas, centavos exactos y comprobación E2E ')
   console.log('================================================================================\n')
 
   // 1. Crear usuarios reales en Firestore
@@ -178,8 +177,8 @@ async function runJourney() {
         homeDeliveryFeeCents: 1200,
       },
       commissions: {
-        defaultType: 'percentage',
-        defaultValue: 10,
+        defaultType: 'fixed_per_shipment',
+        defaultValue: 2,
       },
       dues: {
         monthlyDueCents: 5000,
@@ -192,7 +191,7 @@ async function runJourney() {
       },
     },
   })
-  const cfg = await getSystemConfig.run({})
+  const cfg = await getSystemConfig.run({ auth: { uid: 'usr-admin-e2e' } })
   assert.equal(cfg.status, 'configured')
   assert.equal(cfg.isOfficial, true)
   console.log('   ✓ Configuración oficial verificada: status = "configured", isOfficial = true\n')
@@ -405,14 +404,17 @@ async function runJourney() {
     auth: { uid: 'usr-admin-e2e' },
     data: { driverUid: 'usr-chofer-01', shipmentId: ship1Code, manifestId },
   })
+  const { shift: administrativeShift } = await openCashShift.run({
+    auth: { uid: 'usr-admin-e2e' }, data: { branchId: 'punata', initialCashCents: 1000 },
+  })
   const commSettle = await settleDriverCommission.run({
-    auth: { uid: 'usr-sec-cbba' },
+    auth: { uid: 'usr-admin-e2e' },
     data: {
       driverUid: 'usr-chofer-01',
-      branchId: 'cochabamba',
+      branchId: 'punata',
       amountCents: 200,
       paymentMethod: 'cash',
-      cashShiftId: cbbaShiftId,
+      cashShiftId: administrativeShift.id,
       notes: 'Liquidación de comisión por viaje MAN-01',
       idempotencyKey: `idemp-comm-${Date.now()}`,
     },
@@ -439,7 +441,7 @@ async function runJourney() {
   assert.equal(consRes.success, true)
   const consumableId = consRes.item.id
   await manageConsumable.run({
-    auth: { uid: 'usr-sec-punata' },
+    auth: { uid: 'usr-admin-e2e' },
     data: {
       action: 'record_consumption',
       id: consumableId,
@@ -493,14 +495,14 @@ async function runJourney() {
   const dueDoc = dueSnap.docs[0]
 
   const collRes = await collectMemberDue.run({
-    auth: { uid: 'usr-sec-cbba' },
+    auth: { uid: 'usr-admin-e2e' },
     data: {
       dueId: dueDoc.id,
       amountCents: 5000,
       paymentMethod: 'cash',
-      shiftId: cbbaShiftId,
-      cashShiftId: cbbaShiftId,
-      branchId: 'cochabamba',
+      shiftId: administrativeShift.id,
+      cashShiftId: administrativeShift.id,
+      branchId: 'punata',
       idempotencyKey: `idemp-due-${Date.now()}`,
     },
   })
@@ -562,17 +564,19 @@ async function runJourney() {
   const evidenceDir = process.env.E2E_EVIDENCE_DIR || path.resolve('tmp/e2e-evidence')
   if (!fs.existsSync(evidenceDir)) fs.mkdirSync(evidenceDir, { recursive: true })
 
-  const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  const browser = await chromium.launch({
+  const chromePath = process.env.E2E_BROWSER_EXECUTABLE || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  const profileDir = fs.mkdtempSync(path.join(evidenceDir, 'deep-journey-profile-'))
+  const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: chromePath,
     headless: true,
+    viewport: { width: 1366, height: 768 },
+    env: process.env.E2E_BROWSER_USERPROFILE
+      ? { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE }
+      : process.env,
   })
 
   try {
-    const context = await browser.newContext({
-      viewport: { width: 1366, height: 768 },
-    })
-    const page = await context.newPage()
+    const page = context.pages()[0] || await context.newPage()
     page.on('console', (msg) => console.log(`[Browser ${msg.type()}] ${msg.text()}`))
     page.on('pageerror', (error) => console.log(`[Browser pageerror] ${error.message}`))
     page.on('requestfailed', (request) => console.log(`[Browser requestfailed] ${request.url()} ${request.failure()?.errorText || ''}`))
@@ -627,7 +631,7 @@ async function runJourney() {
     console.log('   ✓ Navegación autenticada a Afiliados y consulta de alertas en la interfaz.')
 
     // Nuevo contexto aislado para verificar el módulo institucional con el rol autorizado.
-    const managementContext = await browser.newContext({ viewport: { width: 1366, height: 768 } })
+    const managementContext = await context.browser().newContext({ viewport: { width: 1366, height: 768 } })
     const managementPage = await managementContext.newPage()
     await managementPage.goto('http://127.0.0.1:4173', { waitUntil: 'domcontentloaded' })
     await managementPage.waitForSelector('input[type="email"]', { timeout: 10000 })
@@ -643,12 +647,12 @@ async function runJourney() {
     await managementContext.close()
 
   } finally {
-    await browser.close()
+    await context.close()
     server.close()
   }
 
   console.log('\n================================================================================')
-  console.log('   ¡RECORRIDO INTEGRAL DE PRODUCCIÓN COMPLETADO CON ÉXITO AL 100%!               ')
+  console.log('   ¡RECORRIDO INTEGRAL EN EMULADORES COMPLETADO CON ÉXITO AL 100%!                ')
   console.log('================================================================================')
 }
 

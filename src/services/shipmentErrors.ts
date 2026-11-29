@@ -16,6 +16,12 @@ export function formatShipmentCreationError(error: unknown): string {
   }
   if (code === 'failed-precondition') {
     const lowerDetail = detail.toLowerCase()
+    if (
+      lowerDetail.includes('antes de registrar una nueva encomienda') ||
+      lowerDetail.includes('el turno de caja') && (lowerDetail.includes('no está abierto') || lowerDetail.includes('no existe en el sistema'))
+    ) {
+      return `No se registró la encomienda. Abre Caja del Turno en la misma sucursal y con tu usuario, y vuelve a intentarlo. Detalle: ${detail}${suffix}`
+    }
     if (lowerDetail.includes('turno de caja') || lowerDetail.includes('caja')) {
       return `${detail} Abre Caja del Turno en la misma sucursal y con tu usuario, o selecciona “Por pagar” si corresponde cobrar en destino.${suffix}`
     }

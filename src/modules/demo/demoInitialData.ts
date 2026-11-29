@@ -196,16 +196,20 @@ export const INITIAL_DEMO_CASH_SHIFT: CashShift = {
   breakdown: {
     initialCashCents: 20000,
     cashIncomeCents: 12500,
+    qrIncomeCents: 0,
+    transferIncomeCents: 0,
     totalIncomeCents: 12500,
-    carrierRemittanceIncomeCents: 0,
+    shipmentsIncomeCents: 12500,
     codIncomeCents: 0,
-    unionMonthlyDuesIncomeCents: 0,
-    cashExpensesCents: 2500,
-    totalExpenseCents: 2500,
-    expectedCashCents: 30000,
-    declaredCashCents: 0,
-    differenceCents: 0,
-  } as any,
+    fineIncomeCents: 0,
+    contributionsIncomeCents: 0,
+    monthlyFeesIncomeCents: 0,
+    otherIncomeCents: 0,
+    expensesCents: 2500,
+    refundsCents: 0,
+    pendingIncomeCents: 0,
+    netCashCents: 30000,
+  },
 }
 
 export const INITIAL_DEMO_MEMBERS: UnionMember[] = [

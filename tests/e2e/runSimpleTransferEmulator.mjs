@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 
-const project = 'demo-expreso-punata-transfer'
+const project = process.env.E2E_FIREBASE_PROJECT_ID
+assert.match(project || '', /^demo-/)
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):8080$/)
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):9099$/)
 const db = getFirestore(initializeApp({ projectId: project }))
@@ -41,11 +42,19 @@ await db.collection('vehicles').doc(vehicleId).set({ status: 'active', branchId:
 const originShift = (await call('openCashShift', origin, { branchId: 'punata', initialCashCents: 10000, idempotencyKey: 'origin-' + nonce })).shift.id
 const destinationShift = (await call('openCashShift', destination, { branchId: 'cochabamba', initialCashCents: 5000, idempotencyKey: 'destination-' + nonce })).shift.id
 
+if (process.env.SIMPLE_SHIPMENT_TRANSFER !== 'true') {
+  const before = (await db.collection('financial_movements').get()).size
+  await assert.rejects(call('confirmShipmentDeparture', manager, { shipmentId: 'synthetic-' + nonce, originBranchId: 'punata', destinationBranchId: 'cochabamba', vehicleId, driverUid: driver.uid }), { code: 'FAILED_PRECONDITION' })
+  await assert.rejects(call('confirmShipmentReception', destination, { shipmentId: 'synthetic-' + nonce, manifestId: 'synthetic-' + nonce, receivedPackages: 1, condition: 'good' }), { code: 'FAILED_PRECONDITION' })
+  assert.equal((await db.collection('financial_movements').get()).size, before)
+  console.log('Traslado simplificado deshabilitado: ambas llamadas rechazadas sin movimientos. El flujo actual se cubre en runLogisticsLifecycle.mjs y runDeliveryAndCodLifecycle.mjs.')
+} else {
 for (const paymentTiming of ['origin_paid', 'destination_cod']) {
   const { shipment } = await call('createShipment', origin, {
     originBranchId: 'punata', destinationBranchId: 'cochabamba',
     sender: { name: 'Remitente Demo', phone: '71000001' }, recipient: { name: 'Destinataria Demo', phone: '72000002' },
     items: [{ description: 'Caja de prueba', quantity: 1, packaging: 'caja', weightKg: 2 }],
+    agreedAmountCents: 2500,
     paymentTiming, paymentMethod: 'cash', cashShiftId: originShift,
     prohibitedGoodsNoticeAccepted: true, idempotencyKey: paymentTiming + nonce,
   })
@@ -95,4 +104,5 @@ for (const paymentTiming of ['origin_paid', 'destination_cod']) {
     assert.equal(shift.breakdown.codIncomeCents, shipment.finalAmountCents)
   }
   console.log('Flujo HTTP verificado:', paymentTiming, shipmentId)
+}
 }

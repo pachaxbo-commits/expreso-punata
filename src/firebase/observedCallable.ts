@@ -83,7 +83,9 @@ export function observedHttpsCallable<Request = unknown, Response = unknown>(
     } catch (error) {
       const id = await reportObservedError(error, { module, operation: name })
       if (id && error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-        try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${id})` }) } catch {}
+        try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${id})` }) } catch {
+          // Conservar el error original cuando su mensaje no es modificable.
+        }
       }
       throw error
     }

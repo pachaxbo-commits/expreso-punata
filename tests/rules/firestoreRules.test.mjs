@@ -1056,7 +1056,6 @@ test('administración institucional y perfiles de agencia mantienen fronteras de
     await setDoc(doc(seed, 'union_members', 'scope-member-punata'), { branchId: 'punata' })
     await setDoc(doc(seed, 'union_members', 'scope-member-cocha'), { branchId: 'cochabamba' })
   })
-  const full = testEnv.authenticatedContext('scope-full').firestore()
   const limited = testEnv.authenticatedContext('scope-limit').firestore()
   const secretary = testEnv.authenticatedContext('scope-secretary').firestore()
   await assertSucceeds(getDoc(doc(secretary, 'financial_movements', 'scope-financial-own-branch')))

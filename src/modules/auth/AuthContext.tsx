@@ -1,5 +1,5 @@
 import { isOperationalAdmin, hasOperationalRole } from './operationalRoles'
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   onAuthStateChanged, signInWithEmailAndPassword, signOut as fbSignOut, sendPasswordResetEmail, User as FirebaseUser, } from 'firebase/auth'
 import { observedHttpsCallable as httpsCallable } from '../../firebase/observedCallable.ts'
@@ -9,6 +9,8 @@ import { auth, db, functions, isEmulatedEnvironment } from '../../firebase/confi
 import { reportObservedError } from '../../firebase/observedCallable.ts'
 import type { UserProfile, UserRole } from '../../types'
 import { parseUserProfile } from './profileValidation'
+import { verifiedSignOut } from './verifiedSignOut'
+import { AuthContext } from './authContextValue.ts'
 
 export interface AuthContextType {
   currentUser: FirebaseUser | null
@@ -26,8 +28,6 @@ export interface AuthContextType {
   devSwitchRole: (role: UserRole, branchId?: string) => Promise<void>
   hasRole: (roles: UserRole[]) => boolean
 }
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -55,7 +55,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (p) {
         try {
           localStorage.setItem('expreso_punata_user_profile', JSON.stringify(p))
-        } catch {}
+        } catch {
+          // El almacenamiento local puede estar bloqueado; Firebase conserva la sesión.
+        }
       } else {
         localStorage.removeItem('expreso_punata_user_profile')
       }
@@ -196,7 +198,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (auth.currentUser) {
         const incidentId = await reportObservedError(err, { module: 'auth', operation: 'signInOrProfileRead' })
         if (incidentId && err instanceof Error) {
-          try { Object.defineProperty(err, 'message', { configurable: true, value: `${err.message} (Incidencia: ${incidentId})` }) } catch {}
+          try { Object.defineProperty(err, 'message', { configurable: true, value: `${err.message} (Incidencia: ${incidentId})` }) } catch {
+            // Algunos errores de Firebase no permiten cambiar el mensaje.
+          }
         }
       }
       setUserProfile(null)
@@ -208,14 +212,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const signOut = async () => {
-    try {
-      await fbSignOut(auth)
-    } catch {}
-    setAuthError(null)
-    setUserProfile(null)
-    _setCurrentBranchId('punata')
-    saveProfile(null)
-    localStorage.removeItem('expreso_punata_user_profile')
+    await verifiedSignOut(
+      () => fbSignOut(auth),
+      () => {
+        setAuthError(null)
+        setUserProfile(null)
+        _setCurrentBranchId('punata')
+        saveProfile(null)
+        localStorage.removeItem('expreso_punata_user_profile')
+      },
+      (message, error) => {
+        console.error('[AuthContext] No se pudo cerrar sesión:', error)
+        setAuthError(message)
+        window.alert(message)
+      },
+    )
   }
 
   const resetPassword = async (emailToReset: string) => {
@@ -342,10 +353,4 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
     </AuthContext.Provider>
   )
-}
-
-export const useAuth = () => {
-  const context = useContext(AuthContext)
-  if (!context) throw new Error('useAuth debe usarse dentro de un AuthProvider')
-  return context
 }

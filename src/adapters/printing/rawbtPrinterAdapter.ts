@@ -4,6 +4,7 @@ import {
   type PrintResult,
   resolvePaymentConditionLabel,
 } from '../../types/printing.ts'
+import { readableError } from '../../utils/readableError.ts'
 import { templateFieldValue, normalizeDocumentTemplate, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
 
 /**
@@ -306,7 +307,9 @@ export async function printViaRawBt(
       setTimeout(() => {
         try {
           if (link.parentNode) document.body.removeChild(link)
-        } catch {}
+        } catch {
+          // La navegación a RawBT ya se solicitó; un fallo al retirar el enlace no cambia el trabajo.
+        }
       }, 2000)
     } catch {
       window.location.href = intentUrl
@@ -321,14 +324,14 @@ export async function printViaRawBt(
       bytesSent: builder.toBytes().length,
       dispatchedAtIso: nowIso,
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       jobId,
       connectionType: 'rawbt_intent',
       status: 'failed',
       message: 'Fallo al comunicarse con la aplicación RawBT.',
-      errorMessage: err?.message || 'Error al comunicarse con la aplicación RawBT.',
+      errorMessage: readableError(err, 'Error al comunicarse con la aplicación RawBT.'),
       errorClassification: 'safeToRetry',
       dispatchedAtIso: nowIso,
     }

@@ -7,7 +7,8 @@ import { getFirestore } from 'firebase-admin/firestore'
 
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):8080$/)
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):9099$/)
-const project = 'demo-expreso-punata-users'
+const project = process.env.GCLOUD_PROJECT || 'demo-expreso-punata-users'
+assert.ok(project.startsWith('demo-'), 'Solo se permiten proyectos demo de Emulator')
 const app = initializeApp({ projectId: project })
 const db = getFirestore(app)
 const auth = getAuth(app)
@@ -32,7 +33,7 @@ const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host',
 let browser
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 async function login(email) {
-  browser = await chromium.launch({ channel: 'chrome' })
+  browser = await chromium.launch({ channel: 'chrome', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
   const page = await browser.newPage({ serviceWorkers: 'block' })
   page.setDefaultTimeout(15000)
   page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? 'Operación sintética autorizada' : undefined))

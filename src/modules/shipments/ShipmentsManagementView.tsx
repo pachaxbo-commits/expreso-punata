@@ -1,6 +1,7 @@
 import { hasOperationalRole } from '../auth/operationalRoles'
 import { ShipmentTransfer } from './ShipmentTransfer'
-import React, { useState, useMemo, useEffect, useRef } from 'react'
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import type { QueryDocumentSnapshot } from 'firebase/firestore'
 import {
   Package,
   Plus,
@@ -38,14 +39,17 @@ interface ShipmentsManagementViewProps {
 
 const ShipmentNotifications: React.FC<{ branchId: string }> = ({ branchId }) => {
   const [notifications, setNotifications] = useState<import('../../types').ShipmentNotification[]>([])
-  const [preferences, setPreferences] = useState<any>({ shipmentRegisteredVisible: true, unreadShipmentAlertsVisible: true })
+  const [preferences, setPreferences] = useState({ shipmentRegisteredVisible: true, unreadShipmentAlertsVisible: true })
   const [message, setMessage] = useState('')
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const [entries, setting] = await Promise.all([fetchShipmentNotifications(branchId), getB4Setting('notifications')])
     setNotifications(entries)
-    setPreferences(setting?.value || { shipmentRegisteredVisible: true, unreadShipmentAlertsVisible: true })
-  }
-  useEffect(() => { void refresh().catch(() => setMessage('No se pudieron consultar los avisos de encomiendas.')) }, [branchId])
+    setPreferences({
+      shipmentRegisteredVisible: setting?.value?.shipmentRegisteredVisible !== false,
+      unreadShipmentAlertsVisible: setting?.value?.unreadShipmentAlertsVisible !== false,
+    })
+  }, [branchId])
+  useEffect(() => { void refresh().catch(() => setMessage('No se pudieron consultar los avisos de encomiendas.')) }, [refresh])
   const visible = notifications.filter(entry => preferences.shipmentRegisteredVisible && (!preferences.unreadShipmentAlertsVisible || !entry.isReadByCurrentUser))
   if (!preferences.shipmentRegisteredVisible || !visible.length) return message ? <p role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{message}</p> : null
   return <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4" aria-label="Avisos de encomiendas">
@@ -93,7 +97,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
 
   // Paginación continua del servidor para registros históricos antiguos
   const [historicalShipments, setHistoricalShipments] = useState<Shipment[]>([])
-  const [lastVisibleDoc, setLastVisibleDoc] = useState<any | null>(null)
+  const [lastVisibleDoc, setLastVisibleDoc] = useState<QueryDocumentSnapshot | null>(null)
   const [hasMoreHistory, setHasMoreHistory] = useState(true)
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
 
@@ -106,7 +110,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
       const res = await fetchShipmentsPage({
         branchId: currentBranch.id,
         pageSize: 30,
-        lastVisibleDoc,
+        lastVisibleDoc: lastVisibleDoc ?? undefined,
         createdFrom,
         createdUntil,
       })
@@ -207,7 +211,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
 
   const followUpRows = useMemo(() => uncollectedShipments.map((shipment) => {
     const contacts = contactSummary[shipment.id] || []
-    const received = receptionDate(shipment as any)
+    const received = receptionDate(shipment)
     return { shipment, days: elapsedFullDays(received), lastContact: contacts[0] || null, contactCount: contacts.length }
   }).sort((a, b) => (b.days ?? -1) - (a.days ?? -1)), [uncollectedShipments, contactSummary])
 
@@ -605,7 +609,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
                           <td className="py-2.5 px-2 text-slate-500 font-mono text-[11px] whitespace-nowrap">
                             <div>{dateShort}</div>
                             {(() => {
-                              const days = elapsedFullDays(receptionDate(s as any))
+                              const days = elapsedFullDays(receptionDate(s))
                               return days === null ? null : <div className="text-[10px] text-amber-700">{days} d desde recepción</div>
                             })()}
                           </td>

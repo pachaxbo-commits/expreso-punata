@@ -1,5 +1,6 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
   Coins,
   Receipt,
@@ -60,24 +61,23 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
   const selectedManifest = manifests.find((manifest) => manifest.id === selectedManifestId) || null
   const canAccrueCommission = isOperationalAdmin(currentUser)
 
-  const loadAccounts = async (focusDriverUid?: string) => {
+  const loadAccounts = useCallback(async (focusDriverUid?: string) => {
     try {
       setLoading(true)
       const data = await fetchAllDriverCommissionAccounts()
       setAccounts(data)
-      const driverToSelect = focusDriverUid || selectedDriverUid || data[0]?.driverUid
-      setSelectedDriverUid(driverToSelect || null)
-    } catch (err: any) {
+      setSelectedDriverUid(current => focusDriverUid || current || data[0]?.driverUid || null)
+    } catch (err: unknown) {
       console.error('Error cargando cuentas de choferes:', err)
-      setFeedback({ type: 'error', message: err.message || 'Error al cargar comisiones de choferes.' })
+      setFeedback({ type: 'error', message: readableError(err, 'Error al cargar comisiones de choferes.') })
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    loadAccounts()
-  }, [])
+    void loadAccounts()
+  }, [loadAccounts])
 
   useEffect(() => subscribeManifestsByBranch(currentBranch.id, setManifests, (error) => {
     setFeedback({ type: 'error', message: error.message || 'No se pudieron cargar los manifiestos disponibles.' })
@@ -97,7 +97,7 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
       const data = await fetchDriverCommissionRecords(driverUid)
       setRecords(data)
       setFeedback(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cargando asientos de comisión:', err)
     } finally {
       setLoadingRecords(false)
@@ -144,9 +144,9 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
       setFeedback({ type: 'success', message: result.message })
       await loadAccounts()
       await loadRecords(selectedAccount.driverUid)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error liquidando comisiones:', err)
-      alert(err.message || 'Error al liquidar comisiones.')
+      alert(readableError(err, 'Error al liquidar comisiones.'))
     } finally {
       setIsSettling(false)
     }
@@ -156,8 +156,8 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
     try {
       const docPayload = printEngine.buildFromCommissionVoucher(voucher, currentUser.fullName)
       printEngine.printDocument(docPayload)
-    } catch (err: any) {
-      alert('Error enviando a imprimir: ' + err.message)
+    } catch (err: unknown) {
+      alert('Error enviando a imprimir: ' + readableError(err, 'Fallo de impresión.'))
     }
   }
 
@@ -184,8 +184,8 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
       setSelectedManifestId('')
       await loadAccounts(res.driverUid)
       if (selectedDriverUid === res.driverUid) await loadRecords(res.driverUid)
-    } catch (err: any) {
-      alert(err.message || 'Error al devengar comisión.')
+    } catch (err: unknown) {
+      alert(readableError(err, 'Error al devengar comisión.'))
     } finally {
       setIsAccruing(false)
     }

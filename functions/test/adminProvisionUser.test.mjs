@@ -60,15 +60,14 @@ test('1. SEGURIDAD: Bootstrap público eliminado (rechaza intento de apropiació
 })
 
 test('2. Administrador activo puede aprovisionar secretarias y sincronizar Custom Claims', async () => {
-  let testTargetUser
   try {
-    testTargetUser = await auth.createUser({
+    await auth.createUser({
       uid: 'sec-punata-uid',
       email: 'sec.punata@expreso-punata.bo',
       displayName: 'María Secretaria Punata',
     })
-  } catch (err) {
-    testTargetUser = await auth.getUser('sec-punata-uid')
+  } catch {
+    await auth.getUser('sec-punata-uid')
   }
 
   await db.collection('users').doc('admin-user').set({
@@ -183,7 +182,9 @@ test('5. Desactivación de usuario: sincroniza isActive=false en claims y revoca
       uid: 'usuario-a-desactivar',
       email: 'desactivar@expreso-punata.bo'
     })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   await db.collection('users').doc('admin-user').set({
     uid: 'admin-user',
@@ -247,15 +248,14 @@ test('6. MANEJO DE ESTADOS PARCIALES: Usuario no existente en Auth lanza error v
 })
 
 test('7. CI ES OPCIONAL: Guarda null cuando no se proporciona y no inventa datos dummy', async () => {
-  let targetAuth
   try {
-    targetAuth = await auth.createUser({
+    await auth.createUser({
       uid: 'operador-sin-ci',
       email: 'sin-ci@expresopunata.com',
       displayName: 'Nelson Sin CI',
     })
   } catch {
-    targetAuth = await auth.getUser('operador-sin-ci')
+    await auth.getUser('operador-sin-ci')
   }
 
   await db.collection('users').doc('admin-user').set({
@@ -363,7 +363,9 @@ test('9. adminSendPasswordReset: Registra auditoría sin exponer enlaces sensibl
       email: 'test.reset@expresopunata.com',
       displayName: 'Usuario Reset',
     })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   const res = await adminSendPasswordReset.run(req)
   assert.equal(res.success, true)
@@ -394,7 +396,9 @@ test('10. PROTECCIÓN DEL ÚLTIMO ADMINISTRADOR: No permite suspender ni degrada
       email: 'unico.admin@expresopunata.com',
       displayName: 'Único Administrador',
     })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   // Intento 1: Desactivar al único admin
   const deactivateReq = {
@@ -462,15 +466,14 @@ test('11. CAMBIO SEGURO DE CORREO: Sincroniza nuevo email en Auth y Firestore co
   const initialEmail = `operador.old.${Date.now()}@expresopunata.com`
   const newEmail = `operador.new.${Date.now()}@expresopunata.com`
 
-  let targetAuth
   try {
-    targetAuth = await auth.createUser({
+    await auth.createUser({
       uid: 'user-change-email',
       email: initialEmail,
       displayName: 'Operador Email Test',
     })
   } catch {
-    targetAuth = await auth.getUser('user-change-email')
+    await auth.getUser('user-change-email')
   }
 
   await db.collection('users').doc('user-change-email').set({
@@ -528,14 +531,18 @@ test('12. FAIL-CLOSED: Errores en authAdmin.updateUser lanzan HttpsError y no se
       uid: 'user-existing-email',
       email: conflictEmail,
     })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   try {
     await auth.createUser({
       uid: 'user-target-conflict',
       email: `target.${Date.now()}@expresopunata.com`,
     })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   const req = {
     auth: {
@@ -575,10 +582,14 @@ test('13. CONCURRENCIA: Protección del último administrador bajo dos peticione
   // Crear Admin 1 y Admin 2 en Auth y Firestore
   try {
     await auth.createUser({ uid: 'admin-1', email: 'admin1@expresopunata.com' })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
   try {
     await auth.createUser({ uid: 'admin-2', email: 'admin2@expresopunata.com' })
-  } catch {}
+  } catch {
+    // La identidad sintética puede existir de un intento anterior.
+  }
 
   await db.collection('users').doc('admin-1').set({
     uid: 'admin-1',

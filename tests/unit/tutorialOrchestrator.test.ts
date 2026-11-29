@@ -178,7 +178,7 @@ describe('SISTEMA INTEGRAL DE TUTORIALES — EXPRESO PUNATA', () => {
 
   it('6. Principio de Seguridad: Modo Educativo con Cero Mutaciones Financieras', () => {
     // Simulamos la ejecución del orquestador durante un tutorial
-    const mockDbWrites: any[] = []
+    const mockDbWrites: unknown[] = []
     const shipmentsSec = TUTORIAL_SECTIONS.find(s => s.id === 'shipments_window')!
     const activeStep = shipmentsSec.steps[0] // Nueva Encomienda
     assert.equal(activeStep.id, 'shipments_btn_new')

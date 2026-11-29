@@ -92,7 +92,7 @@ export interface DocumentFinancials {
   amountCents: number
   paymentTiming?: 'origin_paid' | 'origin_pending' | 'destination_cod'
   paymentStatus?: 'paid' | 'pending'
-  paymentMethod?: 'cash' | 'qr' | 'transfer'
+  paymentMethod?: 'cash' | 'qr' | 'transfer' | 'check'
   paymentConditionLabel?: string
   collectedByDriverUid?: string | null
   initialCashBob?: number
@@ -171,7 +171,18 @@ export interface UnifiedDocumentPayload {
   operatorRole?: string
 
   // Metadatos específicos según tipo de documento
-  metadata?: Record<string, any>
+  metadata?: {
+    packageCount?: number
+    totalWeightKg?: number
+    originCity?: string
+    origin?: string
+    destinationCity?: string
+    destination?: string
+    driverName?: string
+    deliveryType?: string
+    shipmentStatus?: string
+    [key: string]: string | number | boolean | null | undefined
+  }
 
   // Datos de clientes / remitente / consignatario
   sender?: {

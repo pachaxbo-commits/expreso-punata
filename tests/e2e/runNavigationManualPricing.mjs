@@ -49,7 +49,7 @@ async function run() {
   const evidenceDir = process.env.E2E_EVIDENCE_DIR || path.resolve('tmp/navigation-manual-pricing')
   fs.mkdirSync(evidenceDir, { recursive: true })
   const server = await startStaticServer()
-  const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: true })
+  const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: true, env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const browserErrors = []

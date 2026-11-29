@@ -364,7 +364,7 @@ test('10. MOTOR DE IMPRESIÓN: Generación de Etiqueta Térmica de Activo Fijo (
     physicalLocation: 'Ventanilla 1 - Recepción',
     responsiblePersonName: 'María Rodríguez',
     status: 'in_use',
-  }
+  } as const
 
   const doc = printEngine.buildFromFixedAssetLabel(sampleAsset, 'punata')
   assert.equal(doc.documentType, 'fixed_asset_label')
@@ -384,7 +384,7 @@ test('11. MOTOR DE IMPRESIÓN: buildFromCashMovement genera títulos y condicion
     amountBob: 50,
     paymentMethod: 'cash',
     concept: 'Aporte mensual noviembre',
-  } as any
+  } as const
 
   const docContrib = printEngine.buildFromCashMovement(mContribution, 'Doña Nelson')
   assert.equal(docContrib.title, 'RECIBO DE APORTE / CUOTA SOCIAL')
@@ -400,7 +400,7 @@ test('11. MOTOR DE IMPRESIÓN: buildFromCashMovement genera títulos y condicion
     amountBob: 150,
     paymentMethod: 'cash',
     concept: 'Pago de alquiler',
-  } as any
+  } as const
 
   const docExpense = printEngine.buildFromCashMovement(mExpense, 'Doña Nelson')
   assert.equal(docExpense.title, 'COMPROBANTE DE EGRESO OPERATIVO')
@@ -415,7 +415,7 @@ test('11. MOTOR DE IMPRESIÓN: buildFromCashMovement genera títulos y condicion
     amountBob: 2000,
     paymentMethod: 'cash',
     concept: 'Salario estibador',
-  } as any
+  } as const
 
   const docPayroll = printEngine.buildFromCashMovement(mPayroll, 'Doña Nelson')
   assert.equal(docPayroll.title, 'RECIBO DE PAGO DE PERSONAL')
@@ -442,7 +442,7 @@ test('12. MOTOR DE IMPRESIÓN: buildFromCashShift incluye aportes de socios y re
       loanRepaymentsCents: 3000,
       expensesCents: 5000,
     },
-  } as any
+  } as const
 
   const doc = printEngine.buildFromCashShift(sampleShift, 'Nelson Secretaria')
   assert.equal(doc.documentType, 'cash_shift_close')
@@ -481,4 +481,40 @@ test('13. MOTOR DE IMPRESIÓN: buildFromDriverSettlement no duplica monto de ren
     assert.equal(it.totalBob, undefined)
     assert.ok(it.description.startsWith('Guía conciliada: PUN-2026-'))
   }
+})
+
+test('recibos de préstamo y multa usan los centavos del pago confirmado por backend', () => {
+  const loanResult = {
+    balanceCents: 7000,
+    payment: {
+      id: 'loan-payment-1', receiptNumber: 'PRE-001', amountCents: 3000, amountBob: 30,
+      paymentMethod: 'cash' as const, paidAtIso: '2026-11-28T12:00:00.000Z',
+      collectedByName: 'Tesorería', allocations: [],
+    },
+  }
+  const loanReceipt = printEngine.buildFromUnionLoanPayment(
+    loanResult,
+    { loanNumber: 'PRE-2026-01', memberNumber: 'S-1', memberName: 'Socia Prueba' },
+    { fullName: 'Socia Prueba', memberNumber: 'S-1' }, 'punata', 'Tesorería',
+  )
+  assert.equal(loanReceipt.financials?.amountCents, 3000)
+  assert.equal(loanReceipt.financials?.totalBob, 30)
+
+  const fineResult = {
+    balanceCents: 500,
+    payment: {
+      id: 'fine-payment-1', fineId: 'fine-1', receiptNumber: 'MUL-001',
+      amountCents: 1500, amountBob: 15, paymentMethod: 'qr' as const,
+      shiftId: 'shift-1', branchId: 'punata', paidAtIso: '2026-11-28T12:00:00.000Z',
+      collectedByUid: 'cashier-1', collectedByName: 'Tesorería',
+    },
+  }
+  const fineReceipt = printEngine.buildFromUnionFinePayment(
+    fineResult,
+    { category: 'transporte', reason: 'Prueba', memberNumber: 'S-1', memberName: 'Socia Prueba' },
+    'punata', 'Tesorería',
+  )
+  assert.equal(fineReceipt.financials?.amountCents, 1500)
+  assert.equal(fineReceipt.financials?.totalBob, 15)
+  assert.equal(fineReceipt.financials?.paymentMethod, 'qr')
 })

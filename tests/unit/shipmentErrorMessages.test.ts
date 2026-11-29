@@ -13,6 +13,28 @@ test('createShipment: explica cómo resolver caja cerrada sin convertir el cobro
   assert.match(message, /failed-precondition/)
 })
 
+test('createShipment: caja obligatoria para Secretaría no recomienda cambiar la modalidad de pago', () => {
+  const message = formatShipmentCreationError({
+    code: 'functions/failed-precondition',
+    message: "No tiene un turno de caja abierto en la sucursal de origen 'punata'. Abra Caja del Turno antes de registrar una nueva encomienda.",
+  })
+
+  assert.match(message, /No se registró la encomienda/)
+  assert.match(message, /Abre Caja del Turno/)
+  assert.doesNotMatch(message, /Por pagar/)
+})
+
+test('createShipment: un turno cerrado durante el formulario pide reabrir Caja y no cambiar la modalidad', () => {
+  const message = formatShipmentCreationError({
+    code: 'functions/failed-precondition',
+    message: "El turno de caja 'cash-punata-1' no está abierto (estado actual: closed).",
+  })
+
+  assert.match(message, /No se registró la encomienda/)
+  assert.match(message, /Abre Caja del Turno/)
+  assert.doesNotMatch(message, /Por pagar/)
+})
+
 test('createShipment: distingue sesión expirada y usuario o sucursal sin permiso', () => {
   assert.match(
     formatShipmentCreationError({ code: 'functions/unauthenticated', message: 'expired' }),
