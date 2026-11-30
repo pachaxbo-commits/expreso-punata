@@ -1,7 +1,6 @@
 import { AffiliateOperationsView } from '../modules/union/AffiliateOperationsView'
 import { isOperationalAdmin } from '../modules/auth/operationalRoles'
 import { SupportCenter } from '../modules/support/SupportCenter'
-import { SupportMfaGate } from '../modules/support/SupportMfaGate'
 import { BranchCommissionView } from '../modules/dispatch/BranchCommissionView'
 import { DailyOperationsView } from '../modules/reports/DailyOperationsView'
 import { isPublicDemo } from '../firebase/config'
@@ -961,7 +960,7 @@ const AuthenticatedAppContent: React.FC = () => {
   }
 
   if (userProfile.role === 'soporte_pachax') {
-    return <SupportMfaGate><SupportCenter /></SupportMfaGate>
+    return <SupportCenter />
   }
 
   return <MainDashboard userProfile={userProfile} />

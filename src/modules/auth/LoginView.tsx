@@ -19,7 +19,6 @@ import { useAuth } from './authContextValue.ts'
 import { isEmulatedEnvironment } from '../../firebase/config'
 import { EXPRESO_PUNATA_LOGO_PATH, EXPRESO_PUNATA_COMPANY } from '../../domain/expresoPunataConfig'
 import type { UserRole } from '../../types'
-import { isTotpChallengeRequired, supportMfaError } from './totpMfa.ts'
 
 export const LoginView: React.FC = () => {
   const isLocalhost = Boolean(
@@ -28,14 +27,12 @@ export const LoginView: React.FC = () => {
       window.location.hostname === '127.0.0.1' ||
       window.location.hostname.endsWith('.local'))
   )
-  const { currentUser, userProfile, authError, signIn, completeTotpSignIn, cancelTotpSignIn, signOut, resetPassword, devSwitchRole } = useAuth()
+  const { currentUser, userProfile, authError, signIn, signOut, resetPassword, devSwitchRole } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [totpRequired, setTotpRequired] = useState(false)
-  const [totpCode, setTotpCode] = useState('')
 
   // Estado para modal / flujo de restablecimiento de contraseña
   const [showResetModal, setShowResetModal] = useState(false)
@@ -88,28 +85,7 @@ export const LoginView: React.FC = () => {
     try {
       await signIn(email, password)
     } catch (err: unknown) {
-      if (isTotpChallengeRequired(err)) {
-        setPassword('')
-        setTotpRequired(true)
-        return
-      }
       setError(formatAuthError(err))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleTotpSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setError(null)
-    setLoading(true)
-    try {
-      await completeTotpSignIn(totpCode)
-      setTotpCode('')
-      setTotpRequired(false)
-    } catch (error) {
-      setError(supportMfaError(error))
-      setTotpCode('')
     } finally {
       setLoading(false)
     }
@@ -207,21 +183,6 @@ export const LoginView: React.FC = () => {
                 <span>Cerrar Sesión</span>
               </button>
             </div>
-          ) : totpRequired ? (
-            <form onSubmit={handleTotpSubmit} className="space-y-4" aria-label="Verificación en dos pasos">
-              <p className="text-sm text-slate-700">Abra su aplicación autenticadora e introduzca el código de seis dígitos.</p>
-              <label className="block text-xs font-semibold text-slate-700" htmlFor="login-totp-code">Código de verificación</label>
-              <input id="login-totp-code" type="text" inputMode="numeric" autoComplete="one-time-code"
-                pattern="[0-9]{6}" maxLength={6} required autoFocus disabled={loading} value={totpCode}
-                onChange={event => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="w-full rounded-lg border border-slate-300 p-3 text-center text-xl tracking-widest" />
-              <button type="submit" disabled={loading || totpCode.length !== 6}
-                className="w-full rounded-lg bg-[#064e3b] p-3 text-sm font-bold text-white disabled:opacity-50">
-                {loading ? 'Verificando...' : 'Verificar e ingresar'}
-              </button>
-              <button type="button" disabled={loading} onClick={() => { cancelTotpSignIn(); setTotpCode(''); setTotpRequired(false); setError(null) }}
-                className="w-full rounded-lg border p-3 text-sm font-semibold text-slate-700">Volver al inicio de sesión</button>
-            </form>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
