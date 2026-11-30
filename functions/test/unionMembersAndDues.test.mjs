@@ -608,6 +608,12 @@ test('15. Hijos: crear, consultar y editar conserva campos omitidos y rechaza ro
   const createdDoc = await childRef.get()
   assert.equal(createdDoc.exists, true)
   assert.equal(createdDoc.data().fullName, 'Camila Prueba')
+  await assert.rejects(() => manageUnionMember.run({
+    auth, data: { action: 'addChild', memberId, child: { fullName: 'Otra Camila', ci: ' 1234567 ' } },
+  }), (error) => error.code === 'already-exists')
+  await assert.rejects(() => manageUnionMember.run({
+    auth, data: { action: 'addChild', memberId, child: { fullName: 'camila prueba', birthDate: '2012-04-20' } },
+  }), (error) => error.code === 'already-exists')
 
   const statement = await getMemberAccountStatement.run({ auth, data: { memberId } })
   assert.equal(statement.children.length, 1)
@@ -624,6 +630,16 @@ test('15. Hijos: crear, consultar y editar conserva campos omitidos y rechaza ro
   assert.equal(updated.child.fullName, 'Camila Prueba')
   assert.equal(updated.child.ci, '1234567')
   assert.equal(updated.child.notes, 'Dato original')
+
+  const sibling = await manageUnionMember.run({
+    auth, data: { action: 'addChild', memberId, child: { fullName: 'Otro Hijo', ci: '7654321', birthDate: '2014-02-01' } },
+  })
+  await assert.rejects(() => manageUnionMember.run({
+    auth, data: { action: 'updateChild', memberId, childId: sibling.child.id, child: { ci: '1234567' } },
+  }), (error) => error.code === 'already-exists')
+  await assert.rejects(() => manageUnionMember.run({
+    auth, data: { action: 'updateChild', memberId, childId: sibling.child.id, child: { fullName: 'Camila Prueba', birthDate: '2012-04-20' } },
+  }), (error) => error.code === 'already-exists')
 
   await assert.rejects(async () => {
     await manageUnionMember.run({
@@ -673,8 +689,12 @@ test('16. Vínculos: afiliado e hijo usan conductores existentes sin alterar via
   assert.equal(statement.member.primaryDriverName, 'Usuario Test conductor')
   assert.equal(statement.children.find((child) => child.id === childId).driverName, 'Usuario Test conductor')
 
-  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid: drivers[1] } })
+  await assert.rejects(() => manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid: drivers[1] } }),
+    (error) => error.code === 'already-exists')
+  await assert.rejects(() => manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, childId, driverUid: drivers[0] } }),
+    (error) => error.code === 'already-exists')
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, childId, driverUid: null } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid: drivers[1] } })
   statement = await getMemberAccountStatement.run({ auth, data: { memberId } })
   assert.equal(statement.member.primaryDriverUid, drivers[1])
   assert.equal(statement.children.find((child) => child.id === childId).driverUid, null)
@@ -722,7 +742,10 @@ test('17. Padrón imprimible: devuelve afiliados, hijos y vínculos con los role
   } })
   const child = await manageUnionMember.run({ auth, data: { action: 'addChild', memberId, child: { fullName: 'Hijo Afiliada', birthDate: '2010-05-02' } } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid: null } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, childId: child.child.id, driverUid } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, childId: child.child.id, driverUid: null } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId, driverUid } })
   await db.collection('union_members').doc(legacyId).set({
     id: legacyId, memberNumber: `SOC-OLD-${runId}`, fullName: 'Afiliado Antiguo', ci: '', phone: '', joinedAt: '',
     status: 'retired', category: 'socio_general', monthlyFeeBob: 0,
@@ -735,7 +758,7 @@ test('17. Padrón imprimible: devuelve afiliados, hijos y vínculos con los role
   const currentEntry = fullRoster.members.find((member) => member.id === memberId)
   assert.equal(currentEntry.primaryDriverName, 'Conductor del Padrón')
   assert.equal(currentEntry.children.length, 1)
-  assert.equal(currentEntry.children[0].driverName, 'Conductor del Padrón')
+  assert.equal(currentEntry.children[0].driverName, null)
   const legacyEntry = fullRoster.members.find((member) => member.id === legacyId)
   assert.equal(legacyEntry.status, 'retired')
   assert.equal(legacyEntry.alternatePhone, '')
@@ -788,8 +811,10 @@ test('18. Simulación integral: afiliados, hijos, conductores y padrón conserva
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, driverUid: driverA } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, driverUid: driverB } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, childId: firstChild.child.id, driverUid: driverA } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, driverUid: null } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, childId: secondChild.child.id, driverUid: driverB } })
   await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, childId: secondChild.child.id, driverUid: null } })
+  await manageUnionMember.run({ auth, data: { action: 'setDriverLink', memberId: firstId, driverUid: driverB } })
 
   await assert.rejects(() => manageUnionMember.run({ auth: { uid: deniedUid }, data: { id: firstId, memberNumber: `INT-${runId}-A`, fullName: 'No autorizado', monthlyFeeBob: 50 } }), (error) => error.code === 'permission-denied')
   const fullRoster = await getUnionMembersRoster.run({ auth, data: {} })

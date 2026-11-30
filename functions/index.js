@@ -4917,13 +4917,15 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     if (!memberDoc.exists) {
       throw new HttpsError('not-found', 'No se encontró el afiliado responsable.')
     }
+    const normalizedCi = typeof child.ci === 'string' ? child.ci.trim().toUpperCase().replace(/\s+/g, '') : ''
+    const normalizedName = child.fullName.trim().toLocaleLowerCase('es')
     const nowIso = new Date().toISOString()
     const childRef = memberRef.collection('children').doc()
     const childData = {
       id: childRef.id,
       memberId: memberRef.id,
       fullName: child.fullName.trim(),
-      ci: typeof child.ci === 'string' ? child.ci.trim().toUpperCase().replace(/\s+/g, '') : '',
+      ci: normalizedCi,
       birthDate: childBirthDate || null,
       phone: typeof child.phone === 'string' ? child.phone.trim() : '',
       address: typeof child.address === 'string' ? child.address.trim() : '',
@@ -4932,7 +4934,20 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
       createdByUid: callerUid,
       createdByName: caller.fullName || 'Operador',
     }
-    await childRef.create(childData)
+    await db.runTransaction(async (transaction) => {
+      const currentMember = await transaction.get(memberRef)
+      if (!currentMember.exists) throw new HttpsError('not-found', 'No se encontró el afiliado responsable.')
+      const existingChildren = await transaction.get(memberRef.collection('children'))
+      if (existingChildren.docs.some((doc) => {
+        const existing = doc.data()
+        return (normalizedCi && existing.ci === normalizedCi) ||
+          (childBirthDate && existing.birthDate === childBirthDate &&
+            String(existing.fullName || '').trim().toLocaleLowerCase('es') === normalizedName)
+      })) {
+        throw new HttpsError('already-exists', 'Este hijo ya está registrado para el afiliado.')
+      }
+      transaction.create(childRef, childData)
+    })
     await db.collection('audit_logs').add({
       action: 'union_member_child_created', targetCollection: 'union_members', targetId: memberRef.id,
       childId: childRef.id, memberNumber: memberDoc.data().memberNumber, fullName: childData.fullName,
@@ -4982,7 +4997,27 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     updates.updatedAtIso = nowIso
     updates.updatedByUid = callerUid
     updates.updatedByName = caller.fullName || 'Operador'
-    await childRef.update(updates)
+    await db.runTransaction(async (transaction) => {
+      const currentChild = await transaction.get(childRef)
+      if (!currentChild.exists || currentChild.data().memberId !== memberRef.id) {
+        throw new HttpsError('not-found', 'No se encontró el hijo asociado a este afiliado.')
+      }
+      const current = currentChild.data()
+      const nextCi = Object.prototype.hasOwnProperty.call(updates, 'ci') ? updates.ci : current.ci
+      const nextName = String(updates.fullName ?? current.fullName ?? '').trim().toLocaleLowerCase('es')
+      const nextBirthDate = Object.prototype.hasOwnProperty.call(updates, 'birthDate') ? updates.birthDate : current.birthDate
+      const siblings = await transaction.get(memberRef.collection('children'))
+      if (siblings.docs.some((doc) => {
+        if (doc.id === childRef.id) return false
+        const sibling = doc.data()
+        return (nextCi && sibling.ci === nextCi) ||
+          (nextBirthDate && sibling.birthDate === nextBirthDate &&
+            String(sibling.fullName || '').trim().toLocaleLowerCase('es') === nextName)
+      })) {
+        throw new HttpsError('already-exists', 'Este hijo ya está registrado para el afiliado.')
+      }
+      transaction.update(childRef, updates)
+    })
     await db.collection('audit_logs').add({
       action: 'union_member_child_updated', targetCollection: 'union_members', targetId: memberRef.id,
       childId: childRef.id, memberNumber: memberDoc.data().memberNumber, fullName: updates.fullName || childDoc.data().fullName,
@@ -5010,14 +5045,12 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
       throw new HttpsError('not-found', 'No se encontró el afiliado indicado.')
     }
     let targetRef = memberRef
-    let targetData = memberDoc.data()
     if (childId) {
       targetRef = memberRef.collection('children').doc(childId.trim())
       const childDoc = await targetRef.get()
       if (!childDoc.exists || childDoc.data().memberId !== memberRef.id) {
         throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
       }
-      targetData = childDoc.data()
     }
     let selectedDriver = null
     if (driverUid) {
@@ -5035,12 +5068,28 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     const relationUpdate = childId
       ? { driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null, driverLinkedAtIso: nowIso }
       : { primaryDriverUid: selectedDriver?.uid || null, primaryDriverName: selectedDriver?.fullName || null, primaryDriverLinkedAtIso: nowIso }
-    await targetRef.update(relationUpdate)
+    const previousDriverUid = await db.runTransaction(async (transaction) => {
+      const currentMember = await transaction.get(memberRef)
+      if (!currentMember.exists) throw new HttpsError('not-found', 'No se encontró el afiliado indicado.')
+      const currentTarget = childId ? await transaction.get(targetRef) : currentMember
+      if (!currentTarget.exists || (childId && currentTarget.data().memberId !== memberRef.id)) {
+        throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
+      }
+      if (selectedDriver) {
+        const childrenSnapshot = await transaction.get(memberRef.collection('children'))
+        const linkedElsewhere = childId
+          ? currentMember.data().primaryDriverUid === selectedDriver.uid || childrenSnapshot.docs.some((doc) => doc.id !== childId && doc.data().driverUid === selectedDriver.uid)
+          : childrenSnapshot.docs.some((doc) => doc.data().driverUid === selectedDriver.uid)
+        if (linkedElsewhere) throw new HttpsError('already-exists', 'Este conductor ya está vinculado a otro integrante del afiliado.')
+      }
+      transaction.update(targetRef, relationUpdate)
+      return childId ? (currentTarget.data().driverUid || null) : (currentTarget.data().primaryDriverUid || null)
+    })
     await db.collection('audit_logs').add({
       action: childId ? 'union_member_child_driver_link_updated' : 'union_member_primary_driver_link_updated',
       targetCollection: childId ? 'union_members/children' : 'union_members',
       targetId: memberRef.id, childId: childId || null,
-      previousDriverUid: childId ? (targetData.driverUid || null) : (targetData.primaryDriverUid || null),
+      previousDriverUid,
       driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null,
       performedByUid: callerUid, performedByName: caller.fullName || 'Operador',
       performedByRole: caller.role, timestamp: FieldValue.serverTimestamp(), timestampIso: nowIso,
@@ -8806,22 +8855,57 @@ export const listBranchCommissionAccruals = onCall({ cors: true }, async (reques
 // únicamente registros cuya atribución financiera es visible para el usuario.
 export const getDriverCommissionOverview = onCall({ cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
-  if (!caller || !caller.isActive || !['directiva_admin', 'tesoreria'].includes(caller.role)) {
+  if (!caller || !caller.isActive || !hasOperationalRole(caller, ['directiva_admin', 'tesoreria'])) {
     throw new HttpsError('permission-denied', 'No tiene permiso para consultar comisiones de conductores.')
   }
   const allowedBranches = isOperationalAdmin(caller)
     ? ['punata', 'cochabamba']
     : (Array.isArray(caller.allowedBranchIds) ? caller.allowedBranchIds : [caller.primaryBranchId])
-  const recordsSnap = await db.collection('driver_commission_records').orderBy('createdAtIso', 'desc').limit(500).get()
-  const visibleRecords = recordsSnap.docs
-    .map(doc => ({ id: doc.id, ...doc.data() }))
-    .filter(record => isOperationalAdmin(caller) || allowedBranches.includes(record.financialBranchId || record.originBranchId))
-  const visibleDriverIds = new Set(visibleRecords.map(record => record.driverUid))
-  const accountsSnap = await db.collection('driver_commission_accounts').get()
-  const accounts = accountsSnap.docs
-    .map(doc => ({ id: doc.id, ...doc.data() }))
-    .filter(account => isOperationalAdmin(caller) || visibleDriverIds.has(account.driverUid || account.id))
-  return { accounts, records: visibleRecords }
+  const companyWide = ['punata', 'cochabamba'].every(branchId => allowedBranches.includes(branchId))
+  if (companyWide) {
+    const [recordsSnap, accountsSnap] = await Promise.all([
+      db.collection('driver_commission_records').orderBy('createdAtIso', 'desc').limit(500).get(),
+      db.collection('driver_commission_accounts').get(),
+    ])
+    return {
+      accounts: accountsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+      records: recordsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+    }
+  }
+  const scopedBranches = allowedBranches.filter(branchId => ['punata', 'cochabamba'].includes(branchId))
+  if (scopedBranches.length === 0) throw new HttpsError('permission-denied', 'No tiene una sucursal autorizada para consultar comisiones.')
+  const scopedQueries = scopedBranches.flatMap(branchId => [
+    db.collection('driver_commission_records').where('financialBranchId', '==', branchId).limit(5001).get(),
+    db.collection('driver_commission_records').where('originBranchId', '==', branchId).limit(5001).get(),
+  ])
+  const snapshots = await Promise.all(scopedQueries)
+  if (snapshots.some(snapshot => snapshot.size > 5000)) {
+    throw new HttpsError('resource-exhausted', 'La consulta de comisiones supera el límite seguro; solicite apoyo a administración.')
+  }
+  const recordsById = new Map()
+  for (const snapshot of snapshots) {
+    for (const doc of snapshot.docs) {
+      const record = { id: doc.id, ...doc.data() }
+      if (scopedBranches.includes(record.financialBranchId || record.originBranchId)) recordsById.set(doc.id, record)
+    }
+  }
+  const allVisibleRecords = [...recordsById.values()]
+  const accountsByDriver = new Map()
+  for (const record of allVisibleRecords) {
+    if (!record.driverUid) continue
+    const account = accountsByDriver.get(record.driverUid) || {
+      driverUid: record.driverUid, driverName: record.driverName || 'Conductor',
+      accruedCents: 0, paidCents: 0, pendingCents: 0,
+    }
+    const accrued = record.commissionAmountCents || 0
+    const paid = record.paidAmountCents || 0
+    account.accruedCents += accrued
+    account.paidCents += paid
+    account.pendingCents += accrued - paid
+    accountsByDriver.set(record.driverUid, account)
+  }
+  const records = allVisibleRecords.sort((a, b) => String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))).slice(0, 500)
+  return { accounts: [...accountsByDriver.values()], records }
 })
 
 export const settleDriverCommission = onCall({ cors: true }, async (request) => {

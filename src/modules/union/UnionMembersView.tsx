@@ -1734,8 +1734,8 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/70 p-4 backdrop-blur-sm">
+      <div className="my-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="bg-[#064e3b] px-6 py-4 flex items-center justify-between text-white">
           <div className="flex items-center gap-2.5">
             <FileText className="w-5 h-5 text-[#facc15]" />

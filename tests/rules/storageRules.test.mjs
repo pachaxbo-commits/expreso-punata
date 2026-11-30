@@ -61,3 +61,20 @@ test('Storage Rules: autenticaÃ§Ã£o, sucursal, inactividad y escritura', asy
   await assertFails(uploadBytes(ref(cbba, 'shipments/ship-punata-only/photo.png'), bytes, { contentType: 'image/png' }))
   await assertFails(deleteObject(ref(punata, 'shipments/ship-punata/photo.png')))
 })
+
+test('la bandera oficial habilita fotos legítimas y mantiene aisladas sucursales y perfiles', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'system_config', 'expreso_punata'), { storagePhotosEnabled: true })
+  })
+  const bytes = new Uint8Array([137, 80, 78, 71])
+  const punata = testEnv.authenticatedContext('punata-storage').storage()
+  const cbba = testEnv.authenticatedContext('cbba-storage').storage()
+  const inactive = testEnv.authenticatedContext('inactive-storage').storage()
+  await assertSucceeds(uploadBytes(ref(punata, 'shipments/ship-punata-only/allowed.png'), bytes, { contentType: 'image/png' }))
+  await assertFails(uploadBytes(ref(cbba, 'shipments/ship-punata-only/foreign.png'), bytes, { contentType: 'image/png' }))
+  await assertFails(uploadBytes(ref(inactive, 'shipments/ship-punata-only/inactive.png'), bytes, { contentType: 'image/png' }))
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'system_config', 'expreso_punata'), { storagePhotosEnabled: false })
+  })
+  await assertFails(uploadBytes(ref(punata, 'shipments/ship-punata-only/disabled.png'), bytes, { contentType: 'image/png' }))
+})

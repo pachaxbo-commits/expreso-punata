@@ -1,5 +1,5 @@
 import { isOperationalAdmin, hasOperationalRole } from './operationalRoles'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   onAuthStateChanged, signInWithEmailAndPassword, signOut as fbSignOut, sendPasswordResetEmail, User as FirebaseUser, } from 'firebase/auth'
 import { observedHttpsCallable as httpsCallable } from '../../firebase/observedCallable.ts'
@@ -11,6 +11,7 @@ import type { UserProfile, UserRole } from '../../types'
 import { parseUserProfile } from './profileValidation'
 import { verifiedSignOut } from './verifiedSignOut'
 import { AuthContext } from './authContextValue.ts'
+import { isFirebaseMfaRequired, TotpChallenge, TotpChallengeRequired } from './totpMfa.ts'
 
 export interface AuthContextType {
   currentUser: FirebaseUser | null
@@ -23,6 +24,8 @@ export interface AuthContextType {
   isLoggingIn: boolean
   isLoading: boolean // Aliased to isInitializing for backwards compatibility
   signIn: (email: string, pass: string) => Promise<UserProfile>
+  completeTotpSignIn: (code: string) => Promise<UserProfile>
+  cancelTotpSignIn: () => void
   signOut: () => Promise<void>
   resetPassword: (email: string) => Promise<void>
   devSwitchRole: (role: UserRole, branchId?: string) => Promise<void>
@@ -48,6 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentBranchId, _setCurrentBranchId] = useState<string>('punata')
   const [isInitializing, setIsInitializing] = useState(true)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
+  const pendingTotp = useRef<TotpChallenge | null>(null)
 
   const saveProfile = (p: UserProfile | null) => {
     setUserProfile(p)
@@ -152,14 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * 4. En caso de error, limpia la sesión en Auth y propaga la excepción exacta
    *    sin provocar el desmontaje del formulario de login.
    */
-  const signIn = async (email: string, pass: string): Promise<UserProfile> => {
-    setIsLoggingIn(true)
-    setAuthError(null)
-
-    try {
-      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), pass)
-      const user = userCredential.user
-
+  const finishAuthenticatedSignIn = async (user: FirebaseUser): Promise<UserProfile> => {
       const userDoc = await getDoc(doc(db, 'users', user.uid))
       if (!userDoc.exists()) {
         await fbSignOut(auth).catch(() => {})
@@ -194,8 +191,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       return profileData
+  }
+
+  const signIn = async (email: string, pass: string): Promise<UserProfile> => {
+    setIsLoggingIn(true)
+    setAuthError(null)
+    pendingTotp.current = null
+
+    try {
+      let user: FirebaseUser
+      try {
+        user = (await signInWithEmailAndPassword(auth, email.trim(), pass)).user
+      } catch (error) {
+        if (!isFirebaseMfaRequired(error)) throw error
+        pendingTotp.current = TotpChallenge.fromFirebaseError(auth, error)
+        throw new TotpChallengeRequired()
+      }
+      return await finishAuthenticatedSignIn(user)
     } catch (err: unknown) {
-      if (auth.currentUser) {
+      if (auth.currentUser && !(err instanceof TotpChallengeRequired)) {
         const incidentId = await reportObservedError(err, { module: 'auth', operation: 'signInOrProfileRead' })
         if (incidentId && err instanceof Error) {
           try { Object.defineProperty(err, 'message', { configurable: true, value: `${err.message} (Incidencia: ${incidentId})` }) } catch {
@@ -211,7 +225,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }
 
+  const completeTotpSignIn = async (code: string): Promise<UserProfile> => {
+    if (!pendingTotp.current) throw new Error('La verificación caducó. Vuelva a ingresar su correo y contraseña.')
+    setIsLoggingIn(true)
+    try {
+      const credential = await pendingTotp.current.complete(code)
+      pendingTotp.current = null
+      return await finishAuthenticatedSignIn(credential.user)
+    } finally {
+      setIsLoggingIn(false)
+    }
+  }
+
+  const cancelTotpSignIn = () => { pendingTotp.current = null }
+
   const signOut = async () => {
+    pendingTotp.current = null
     await verifiedSignOut(
       () => fbSignOut(auth),
       () => {
@@ -344,6 +373,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoggingIn,
         isLoading: isInitializing, // Compatibilidad garantizada
         signIn,
+        completeTotpSignIn,
+        cancelTotpSignIn,
         signOut,
         resetPassword,
         devSwitchRole,
