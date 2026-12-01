@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import type {
   Shipment,
   CashShift,
@@ -77,7 +77,8 @@ export function useDemoState() {
 
   // Perfil sintetizado de usuario según el rol seleccionado
   const roleConfig = DEMO_PROFILES[currentRoleId]
-  const demoUserProfile: UserProfile = {
+  const demoUserProfile: UserProfile = useMemo(() => {
+    return {
     uid: `demo-user-${currentRoleId}`,
     email: `${currentRoleId}@demo.expresopunata.com`,
     phone: '70000000',
@@ -86,7 +87,8 @@ export function useDemoState() {
     primaryBranchId: roleConfig.branchId,
     allowedBranchIds: roleConfig.allowedBranches,
     isActive: true,
-  }
+    }
+  }, [currentRoleId, roleConfig])
 
   // Cambio de rol seguro
   const switchRole = useCallback((roleId: DemoRoleId) => {

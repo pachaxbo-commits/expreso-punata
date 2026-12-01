@@ -1,5 +1,5 @@
 import { initializeApp as initializeAdminApp, getApps as getAdminApps } from 'firebase-admin/app'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFirestore } from 'firebase-admin/firestore'
 import { manageShelf, assignShipmentStorage } from '../functions/index.js'
 
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'

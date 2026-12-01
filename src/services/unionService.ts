@@ -534,7 +534,7 @@ export async function generateMonthlyDuesThroughBackend(input: {
   totalAmountCents: number
   totalAmountBob: number
 }> {
-  const callFn = httpsCallable<any, any>(functions, 'generateMonthlyDues')
+  const callFn = httpsCallable<typeof input, { success: boolean; period: string; periodLabel: string; generatedCount: number; skippedCount: number; totalAmountCents: number; totalAmountBob: number }>(functions, 'generateMonthlyDues')
   const res = await callFn(input)
   return res.data
 }
@@ -591,17 +591,25 @@ export function subscribeUnionMembers(
   onError?: (err: Error) => void
 ): () => void {
   let unsubscribe = () => {}
+  let cancelled = false
   void (async () => {
     const profile = auth.currentUser ? (await getDoc(doc(db, 'users', auth.currentUser.uid))).data() : null
+    if (profile?.role === 'secretaria') {
+      const callFn = httpsCallable<{ resource: 'members' }, { success: boolean; members: UnionMember[] }>(functions, 'listSecretaryUnionOfficeData')
+      const response = await callWithTimeout(callFn({ resource: 'members' }), 'La consulta de afiliados')
+      if (!cancelled) onData(response.data.members)
+      return
+    }
     const base = collection(db, 'union_members')
     const q = profile?.role === 'afiliado_admin' && !isOperationalAdmin({ role: profile.role, primaryBranchId: profile.primaryBranchId, allowedBranchIds: profile.allowedBranchIds })
       ? query(base, where('branchId', 'in', profile.allowedBranchIds || [profile.primaryBranchId]), orderBy('memberNumber', 'asc'))
       : query(base, orderBy('memberNumber', 'asc'))
     unsubscribe = onSnapshot(q, (snapshot) => {
-      onData(snapshot.docs.map((memberDoc) => ({ id: memberDoc.id, ...memberDoc.data() })) as UnionMember[])
+      if (!cancelled) onData(snapshot.docs.map((memberDoc) => ({ id: memberDoc.id, ...memberDoc.data() })) as UnionMember[])
     }, (err) => { console.warn('[unionService] Error al suscribir a socios:', err); onError?.(err) })
+    if (cancelled) unsubscribe()
   })().catch((err) => onError?.(err as Error))
-  return () => unsubscribe()
+  return () => { cancelled = true; unsubscribe() }
 }
 
 /**
@@ -613,15 +621,23 @@ export function subscribeUnionDues(
   onError?: (err: Error) => void
 ): () => void {
   let unsubscribe = () => {}
+  let cancelled = false
   void (async () => {
     const profile = auth.currentUser ? (await getDoc(doc(db, 'users', auth.currentUser.uid))).data() : null
+    if (profile?.role === 'secretaria') {
+      const callFn = httpsCallable<{ resource: 'dues'; period: string }, { success: boolean; dues: UnionMonthlyDue[] }>(functions, 'listSecretaryUnionOfficeData')
+      const response = await callWithTimeout(callFn({ resource: 'dues', period }), 'La consulta de cuotas')
+      if (!cancelled) onData(response.data.dues)
+      return
+    }
     const base = collection(db, 'union_dues')
     const q = profile?.role === 'afiliado_admin' && !isOperationalAdmin({ role: profile.role, primaryBranchId: profile.primaryBranchId, allowedBranchIds: profile.allowedBranchIds })
       ? query(base, where('period', '==', period), where('branchId', 'in', profile.allowedBranchIds || [profile.primaryBranchId]), orderBy('memberNumber', 'asc'))
       : query(base, where('period', '==', period), orderBy('memberNumber', 'asc'))
     unsubscribe = onSnapshot(q, (snapshot) => {
-      onData(snapshot.docs.map((dueDoc) => ({ id: dueDoc.id, ...dueDoc.data() })) as UnionMonthlyDue[])
+      if (!cancelled) onData(snapshot.docs.map((dueDoc) => ({ id: dueDoc.id, ...dueDoc.data() })) as UnionMonthlyDue[])
     }, (err) => { console.warn('[unionService] Error al suscribir a cuotas:', err); onError?.(err) })
+    if (cancelled) unsubscribe()
   })().catch((err) => onError?.(err as Error))
-  return () => unsubscribe()
+  return () => { cancelled = true; unsubscribe() }
 }

@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, RefreshCw, Search } from 'lucide-react'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { listUnionDebtAlertsThroughBackend, type UnionDebtAlert, type UnionDebtAlertsResult } from '../../services/unionService.ts'
+import { readableError } from '../../utils/readableError.ts'
 
 type Filter = 'all' | 'overdue' | 'due' | 'loan' | 'fine'
 
@@ -11,13 +12,13 @@ export const UnionDebtAlertsView: React.FC<{ memberId?: string; compact?: boolea
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true); setError('')
     try { setResult(await listUnionDebtAlertsThroughBackend(memberId)) }
-    catch (err: any) { setError(err?.message || 'No se pudieron cargar las deudas.') }
+    catch (err: unknown) { setError(readableError(err, 'No se pudieron cargar las deudas.')) }
     finally { setLoading(false) }
-  }
-  useEffect(() => { void refresh() }, [memberId])
+  }, [memberId])
+  useEffect(() => { void refresh() }, [refresh])
   const alerts = useMemo(() => (result?.alerts || []).filter((item) =>
     (filter === 'all' || (filter === 'overdue' ? item.status === 'overdue' : item.type === filter)) &&
     (!search || `${item.memberName} ${item.memberNumber} ${item.label}`.toLowerCase().includes(search.toLowerCase()))

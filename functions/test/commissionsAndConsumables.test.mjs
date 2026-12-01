@@ -130,6 +130,38 @@ test('caso 99: la atribución financiera usa el origen validado y no un parámet
   assert.equal(record.financialAttributionPolicyVersion, 'origin-branch-v1')
   const overview = await getDriverCommissionOverview.run({ auth: { uid: 'directiva-99' }, data: {} })
   assert.equal(overview.records[0].originBranchId, 'punata')
+  await createTestUser('operational-admin-99', 'afiliado_admin')
+  const operationalOverview = await getDriverCommissionOverview.run({ auth: { uid: 'operational-admin-99' }, data: {} })
+  assert.equal(operationalOverview.records[0].id, overview.records[0].id)
+  await createTestUser('limited-affiliate-admin-99', 'afiliado_admin')
+  await db.collection('users').doc('limited-affiliate-admin-99').update({ allowedBranchIds: ['punata'] })
+  await assert.rejects(
+    getDriverCommissionOverview.run({ auth: { uid: 'limited-affiliate-admin-99' }, data: {} }),
+    (error) => error.code === 'permission-denied',
+  )
+})
+
+test('consulta de Tesorería limitada proyecta únicamente comisiones de su sucursal', async () => {
+  await createTestUser('treasury-scoped-overview', 'tesoreria')
+  await db.collection('users').doc('treasury-scoped-overview').update({ allowedBranchIds: ['punata'] })
+  await db.collection('driver_commission_accounts').doc('driver-scoped').set({
+    driverUid: 'driver-scoped', driverName: 'Chofer de prueba',
+    accruedCents: 3000, paidCents: 1000, pendingCents: 2000,
+  })
+  await db.collection('driver_commission_records').doc('commission-punata').set({
+    driverUid: 'driver-scoped', driverName: 'Chofer de prueba', financialBranchId: 'punata',
+    originBranchId: 'punata', commissionAmountCents: 1000, paidAmountCents: 400, createdAtIso: '2026-11-01T00:00:00Z',
+  })
+  await db.collection('driver_commission_records').doc('commission-cochabamba').set({
+    driverUid: 'driver-scoped', driverName: 'Chofer de prueba', financialBranchId: 'cochabamba',
+    originBranchId: 'cochabamba', commissionAmountCents: 2000, paidAmountCents: 600, createdAtIso: '2026-11-02T00:00:00Z',
+  })
+  const overview = await getDriverCommissionOverview.run({ auth: { uid: 'treasury-scoped-overview' }, data: {} })
+  assert.deepEqual(overview.records.map(record => record.id), ['commission-punata'])
+  assert.equal(overview.accounts.length, 1)
+  assert.equal(overview.accounts[0].accruedCents, 1000)
+  assert.equal(overview.accounts[0].paidCents, 400)
+  assert.equal(overview.accounts[0].pendingCents, 600)
 })
 
 test('2. FASE 5A: settleDriverCommission liquida comisiones con egreso de caja y vale oficial', async () => {

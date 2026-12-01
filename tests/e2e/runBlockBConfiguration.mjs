@@ -55,8 +55,9 @@ async function signIn(email, width) {
 async function call(page, name, action) {
   const response = page.waitForResponse(result => result.url().endsWith('/' + name) && result.request().method() === 'POST')
   await action()
-  const { result, error } = await (await response).json()
-  assert.ok(result, JSON.stringify(error))
+  const received = await response
+  const { result, error } = await received.json()
+  assert.ok(result, `${JSON.stringify(error)}; solicitud=${received.request().postData()}`)
   if (name === 'updateB4Settings') {
     await page.getByText('Configuración guardada con versión e historial.', { exact: true }).waitFor()
   }
@@ -64,7 +65,7 @@ async function call(page, name, action) {
 }
 
 try {
-  browser = await chromium.launch({ channel: 'chrome' })
+  browser = await chromium.launch({ channel: 'chrome', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
   const page = await signIn(support, 390)
   await page.getByRole('heading', { name: 'Centro de Soporte PACHAX' }).waitFor()
   await page.getByRole('heading', { name: 'Configuración comercial', exact: true }).waitFor()
@@ -92,15 +93,14 @@ try {
   await b4.getByLabel('Motivo del cambio').fill('Etiqueta sintética de catálogo')
   await call(page, 'updateB4Settings', () => button(b4, 'Guardar configuración').click())
   assert.equal((await db.collection('b4_settings').doc('catalogs').get()).data().value.fixedAssetCategories.find(option => option.id === 'oficina').label, 'Oficina verificada por navegador')
-  const institutional = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Configuración institucional', exact: true }) })
-  await button(institutional, 'Punata').click()
-  await institutional.getByLabel('Nuevo valor').fill('Agencia actualizada en Chrome')
-  await institutional.getByLabel('Motivo', { exact: true }).fill('Cambio sintético de comprobantes')
-  await call(page, 'updateSupportConfiguration', () => button(institutional, 'Guardar cambio').click())
-  await institutional.getByText('Agencia actualizada en Chrome', { exact: true }).waitFor()
-  assert.equal((await config.get()).data().branches.punata.name, 'Agencia actualizada en Chrome')
   const client = await signIn(admin, 1280)
   await client.getByRole('navigation', { name: 'Secciones del sistema' }).waitFor()
+  await client.getByRole('navigation', { name: 'Secciones del sistema' }).getByRole('button', { name: 'Configuración', exact: true }).click()
+  await button(client, 'Empresa y agencias').click()
+  const agency = client.locator('form').filter({ has: client.getByRole('heading', { name: 'Agencia Punata', exact: true }) })
+  await agency.getByLabel('Nombre de la agencia').fill('Agencia actualizada en Chrome')
+  await call(client, 'updateSupportConfiguration', () => button(agency, 'Guardar agencia punata').click())
+  assert.equal((await config.get()).data().branches.punata.name, 'Agencia actualizada en Chrome')
   const documentPreview = () => client.evaluate(async () => {
     const { printEngine } = await import('/src/services/printing/printEngineService.ts')
     return printEngine.generatePreviewHtml({
@@ -110,18 +110,18 @@ try {
     })
   })
   assert.match(await documentPreview(), /Agencia actualizada en Chrome/)
-  await institutional.getByLabel('Motivo', { exact: true }).fill('Restauración sintética en Chrome')
-  await call(page, 'updateSupportConfiguration', () => button(institutional, 'Restaurar valor anterior').click())
-  await institutional.getByText('Agencia inicial', { exact: true }).waitFor()
+  await agency.getByLabel('Nombre de la agencia').fill('Agencia inicial')
+  await call(client, 'updateSupportConfiguration', () => button(agency, 'Guardar agencia punata').click())
+  assert.equal((await config.get()).data().branches.punata.name, 'Agencia inicial')
   assert.equal((await config.get()).data().branches.punata.code, 'PUN')
+  const institutional = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Opciones institucionales avanzadas', exact: true }) })
   await button(institutional, 'Reportes').click()
   await institutional.getByLabel('Nuevo valor').selectOption('last_month')
   await institutional.getByLabel('Motivo', { exact: true }).fill('Preferencia sintética de reporte')
   await call(page, 'updateSupportConfiguration', () => button(institutional, 'Guardar cambio').click())
   await institutional.locator('strong').filter({ hasText: 'Mes anterior' }).waitFor()
   assert.match(await documentPreview(), /Agencia inicial/)
-  await client.getByRole('navigation', { name: 'Secciones del sistema' }).getByRole('button', { name: 'Configuración', exact: true }).click()
-  await button(client, 'General').click()
+  await button(client, 'Tarifas y comisiones').click()
   const commercial = client.locator('section').filter({ has: client.getByRole('heading', { name: 'Configuración comercial', exact: true }) })
   await commercial.getByLabel('Valor', { exact: true }).fill('3.25')
   await commercial.getByLabel('Motivo comercial').fill('Autorización sintética en Chrome')

@@ -2,7 +2,6 @@ import { test, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { getAuth } from 'firebase-admin/auth'
 import {
   openCashShift,
   closeCashShift,
@@ -19,7 +18,6 @@ if (getApps().length === 0) {
 }
 
 const db = getFirestore()
-const auth = getAuth()
 
 async function clearCollections() {
   const collections = [
@@ -358,6 +356,57 @@ test('7. RECHAZO SIN CAJA ABIERTA: origin_paid sin turno abierto y sin fallback 
   )
 })
 
+test('Secretaria necesita Caja activa para todas las modalidades de alta y se bloquea si el turno se cierra antes de guardar', async () => {
+  const uid = 'sec-caja-obligatoria'
+  await createTestUser(uid, 'secretaria', 'punata')
+  const authRequest = { uid, token: { email: `${uid}@expresopunata.com` } }
+  const makePayload = (idempotencyKey, paymentTiming = 'destination_cod') => ({
+    originBranchId: 'punata',
+    destinationBranchId: 'cochabamba',
+    sender: { name: 'Remitente de prueba', phone: '71711111' },
+    recipient: { name: 'Destinatario de prueba', phone: '72222222' },
+    items: [{ description: 'Paquete ficticio', quantity: 1, weightKg: 1 }],
+    agreedAmountCents: 1500,
+    paymentTiming,
+    paymentMethod: paymentTiming === 'origin_paid' ? 'cash' : undefined,
+    prohibitedGoodsNoticeAccepted: true,
+    allowPendingFallback: true,
+    idempotencyKey,
+  })
+
+  const initialShipmentCount = (await db.collection('shipments').get()).size
+  await assert.rejects(
+    () => createShipment.run({ auth: authRequest, data: makePayload('secretary-no-cash-cod') }),
+    error => error.code === 'failed-precondition' && /antes de registrar una nueva encomienda/i.test(error.message),
+  )
+  assert.equal((await db.collection('shipments').get()).size, initialShipmentCount)
+  assert.equal((await db.collection('counters').get()).size, 0)
+
+  const opened = await openCashShift.run({
+    auth: authRequest,
+    data: { branchId: 'punata', initialCashCents: 0 },
+  })
+  const valid = await createShipment.run({
+    auth: authRequest,
+    data: makePayload('secretary-cash-active-cod'),
+  })
+  assert.equal(valid.shipment.paymentTiming, 'destination_cod')
+  assert.equal(valid.shipment.paymentStatus, 'pending')
+  assert.equal(valid.shipment.financialMovementId, null)
+  assert.equal((await db.collection('financial_movements').get()).size, 0)
+
+  await closeCashShift.run({
+    auth: authRequest,
+    data: { shiftId: opened.shift.id, actualCashCents: 0 },
+  })
+  const beforeClosedAttempt = (await db.collection('shipments').get()).size
+  await assert.rejects(
+    () => createShipment.run({ auth: authRequest, data: makePayload('secretary-cash-closed-cod') }),
+    error => error.code === 'failed-precondition' && /turno de caja/i.test(error.message),
+  )
+  assert.equal((await db.collection('shipments').get()).size, beforeClosedAttempt)
+})
+
 test('8. CIERRE DE CAJA CON ARQUEO CONFORME: Arqueo exacto con diferencia cero', async () => {
   await createTestUser('sec-cierre-ok', 'secretaria', 'punata')
 
@@ -535,6 +584,13 @@ test('11. REGISTRO DE EGRESO AUTORIZADO: Descuenta efectivo disponible y registr
 test('12. COBRO EN VENTANILLA DE ENCOMIENDA PENDIENTE: collectShipmentPayment confirma cobro y suma a caja activa', async () => {
   await createTestUser('sec-pendiente', 'secretaria', 'punata')
 
+  // La secretaria abre su turno primero; el registro pendiente no genera movimientos.
+  const openRes = await openCashShift.run({
+    auth: { uid: 'sec-pendiente', token: { email: 'sec-pendiente@expresopunata.com' } },
+    data: { branchId: 'punata', initialCashCents: 10000 },
+  })
+  const shiftId = openRes.shift.id
+
   // 1. Crear encomienda como origin_pending (cliente deja paquete y pagará después)
   const shipRes = await createShipment.run({
     auth: { uid: 'sec-pendiente', token: { email: 'sec-pendiente@expresopunata.com' } },
@@ -554,13 +610,6 @@ test('12. COBRO EN VENTANILLA DE ENCOMIENDA PENDIENTE: collectShipmentPayment co
 
   assert.equal(shipRes.shipment.paymentStatus, 'pending')
   assert.equal(shipRes.shipment.financialMovementId, null)
-
-  // 2. Abrir caja con Bs 100
-  const openRes = await openCashShift.run({
-    auth: { uid: 'sec-pendiente', token: { email: 'sec-pendiente@expresopunata.com' } },
-    data: { branchId: 'punata', initialCashCents: 10000 },
-  })
-  const shiftId = openRes.shift.id
 
   // 3. El cliente viene a ventanilla y paga en efectivo los Bs 15 (1500 cts)
   const collectRes = await collectShipmentPayment.run({

@@ -1,4 +1,4 @@
-import { test, before, beforeEach } from 'node:test'
+import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore, FieldValue } from 'firebase-admin/firestore'
@@ -7,7 +7,6 @@ import {
   createDispatchManifest,
   driverConfirmCustody,
   receiveDispatchManifest,
-  assignShipmentStorage,
   manageVehicle,
   listActiveDrivers,
   manageShelf,

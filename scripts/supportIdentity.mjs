@@ -74,7 +74,8 @@ if (action === 'provision') {
 } else {
   await auth.updateUser(uid, { disabled: true })
   await auth.revokeRefreshTokens(uid)
-  const { role: _role, ...claims } = oldClaims
+  const claims = { ...oldClaims }
+  delete claims.role
   await auth.setCustomUserClaims(uid, claims)
   await db.runTransaction(async tx => {
     tx.update(profileRef, { isActive: false, updatedAtIso: new Date().toISOString() })

@@ -31,7 +31,16 @@ import {
   type UnionDuesReportResult,
   type PayrollExpensesReportResult,
   type FixedAssetsReportResult,
+  type GetSystemReportInput,
+  type ShipmentReportItem,
+  type FinancialMovementRecord,
+  type DriverSummaryItem,
+  type DebtorItem,
+  type FixedAssetRecord,
+  type ReportViewData,
 } from '../../services/reportService.ts'
+import type { B4Value } from '../../types/b4Settings.ts'
+import { readableError } from '../../utils/readableError.ts'
 import type { UserProfile, Branch } from '../../types/index.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { isEmulatedEnvironment } from '../../firebase/config.ts'
@@ -60,24 +69,32 @@ const REPORT_OPTIONAL_ALLOWED: Record<string, string[]> = {
   consumables: ['code', 'name', 'category', 'unit', 'branchId'],
   incidents: ['trackingCode', 'status', 'originBranchId', 'destinationBranchId', 'createdAtIso'],
 }
-const genericReportRecords = (data: any) => [
-  ...(Array.isArray(data?.records) ? data.records.map((record: any) => ({ ...record, tipoRegistro: data.reportType })) : []),
-  ...(Array.isArray(data?.documents) ? data.documents.map((record: any) => ({ ...record, tipoRegistro: 'documento_fisico' })) : []),
-  ...(Array.isArray(data?.fines) ? data.fines.map((record: any) => ({ ...record, tipoRegistro: 'multa' })) : []),
-  ...(Array.isArray(data?.attendanceRecords) ? data.attendanceRecords.map((record: any) => ({ ...record, tipoRegistro: 'asistencia_deportiva' })) : []),
-  ...(Array.isArray(data?.movements) ? data.movements.map((record: any) => ({ ...record, tipoRegistro: 'movimiento_insumo' })) : []),
-]
-const reportDetailCount = (data: any) => Array.isArray(data?.records) ? genericReportRecords(data).length :
-  (Array.isArray(data?.payrollPayments) ? data.payrollPayments.length : 0) + (Array.isArray(data?.expenses) ? data.expenses.length : 0)
-const dashboardExportRows = (dashboard: any) => Object.entries(dashboard || {}).flatMap(([section, values]) =>
-  Object.entries((values || {}) as Record<string, unknown>)
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const reportRows = (data: unknown, key: string): Record<string, unknown>[] => {
+  const value = isRecord(data) ? data[key] : undefined
+  return Array.isArray(value) ? value.filter(isRecord) : []
+}
+const genericReportRecords = (data: unknown): Array<Record<string, unknown> & { tipoRegistro: string }> => {
+  const reportType = isRecord(data) && typeof data.reportType === 'string' ? data.reportType : ''
+  return [
+    ...reportRows(data, 'records').map(record => ({ ...record, tipoRegistro: reportType })),
+    ...reportRows(data, 'documents').map(record => ({ ...record, tipoRegistro: 'documento_fisico' })),
+    ...reportRows(data, 'fines').map(record => ({ ...record, tipoRegistro: 'multa' })),
+    ...reportRows(data, 'attendanceRecords').map(record => ({ ...record, tipoRegistro: 'asistencia_deportiva' })),
+    ...reportRows(data, 'movements').map(record => ({ ...record, tipoRegistro: 'movimiento_insumo' })),
+  ]
+}
+const reportDetailCount = (data: unknown) => isRecord(data) && Array.isArray(data.records) ? genericReportRecords(data).length :
+  (isRecord(data) && Array.isArray(data.payrollPayments) ? data.payrollPayments.length : 0) + (isRecord(data) && Array.isArray(data.expenses) ? data.expenses.length : 0)
+const dashboardExportRows = (dashboard: unknown) => Object.entries(isRecord(dashboard) ? dashboard : {}).flatMap(([section, values]) =>
+  Object.entries(isRecord(values) ? values : {})
     .filter(([, value]) => typeof value === 'number' || typeof value === 'string')
     .map(([key, value]) => [section, key, typeof value === 'number' && key.endsWith('Cents') ? formatCurrencyBob(value, true) : String(value)])
 )
-const genericReportColumns = (records: any[]) => Array.from(new Set(records.flatMap((record) => Object.entries(record)
+const genericReportColumns = (records: readonly unknown[]) => Array.from(new Set(records.filter(isRecord).flatMap((record) => Object.entries(record)
   .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))
   .map(([key]) => key))))
-const configuredReportColumns = (records: any[], report: string, preferences: any) => {
+const configuredReportColumns = (records: readonly unknown[], report: string, preferences?: B4Value) => {
   const available = genericReportColumns(records)
   if (!preferences) return available
   const optional = new Set(preferences?.optionalColumns?.[report] || [])
@@ -86,7 +103,7 @@ const configuredReportColumns = (records: any[], report: string, preferences: an
   const columns = available.filter(key => !allowedOptional.has(key) || selectedOptional.has(key))
   return preferences?.order === 'alphabetical' ? columns.sort((a, b) => a.localeCompare(b)) : columns
 }
-const genericReportCell = (value: any) => value === null || value === undefined ? '' : typeof value === 'number' ? value : String(value)
+const genericReportCell = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'number' ? value : String(value)
 const laPazDateParts = () => Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/La_Paz', year: 'numeric', month: '2-digit', day: '2-digit',
 }).formatToParts(new Date()).map(({ type, value }) => [type, value])) as { year: string; month: string; day: string }
@@ -107,7 +124,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     : ['punata', 'cochabamba']
 
   const [companyName, setCompanyName] = useState<string>()
-  const [reportPreferences, setReportPreferences] = useState<any>()
+  const [reportPreferences, setReportPreferences] = useState<B4Value>()
   const [activeTab, setActiveTab] = useState<ReportType>(
     isConductor ? 'drivers' : canViewAll ? 'consolidated_dashboard' : 'shipments'
   )
@@ -131,7 +148,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   // Estados de datos y carga
   const [loading, setLoading] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [reportData, setReportData] = useState<any>(null)
+  const [reportData, setReportData] = useState<ReportViewData | null>(null)
 
   // Inicializar fechas según preset
   const applyDatePreset = useCallback((preset: DatePreset) => {
@@ -199,7 +216,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     setLoading(true)
     setErrorMsg(null)
     try {
-      const params: any = {
+      const params: GetSystemReportInput = {
         reportType: activeTab,
         branchId: isSecretaria ? currentBranch.id : selectedBranch,
         startDate: startDate || undefined,
@@ -220,9 +237,9 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
 
       const res = await fetchSystemReport(params)
       setReportData(res)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cargando reporte:', err)
-      setErrorMsg(err.message || 'Error al obtener datos del reporte.')
+      setErrorMsg(readableError(err, 'Error al obtener datos del reporte.'))
     } finally {
       setLoading(false)
     }
@@ -568,8 +585,8 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const rows = records.map((record) => headers.map((key) => genericReportCell(record[key])))
       const filename = `Expreso_Punata_${activeTab}_${startDate || 'periodo'}`
       const additionalSheets = activeTab === 'physical_inventory' ? [
-        { name: 'Bienes patrimoniales', headers: genericReportColumns(reportData.records || []), rows: (reportData.records || []).map((record: any) => genericReportColumns(reportData.records || []).map((key) => genericReportCell(record[key]))) },
-        { name: 'Documentos físicos', headers: genericReportColumns(reportData.documents || []), rows: (reportData.documents || []).map((record: any) => genericReportColumns(reportData.documents || []).map((key) => genericReportCell(record[key]))) },
+        { name: 'Bienes patrimoniales', headers: genericReportColumns(reportRows(reportData, 'records')), rows: reportRows(reportData, 'records').map((record) => genericReportColumns(reportRows(reportData, 'records')).map((key) => genericReportCell(record[key]))) },
+        { name: 'Documentos físicos', headers: genericReportColumns(reportRows(reportData, 'documents')), rows: reportRows(reportData, 'documents').map((record) => genericReportColumns(reportRows(reportData, 'documents')).map((key) => genericReportCell(record[key]))) },
       ] : []
       saveExport(filename, headers, rows, additionalSheets)
       return
@@ -1017,7 +1034,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                   <div className="text-xl font-black text-amber-700 font-mono">
                     {reportData.dashboard?.custodyDataAvailable === false
                       ? <span className="text-sm font-semibold text-slate-500">No disponible por alcance de sucursal</span>
-                      : formatCurrencyBob(reportData.dashboard?.drivers?.totalPendingCustodyCents, true)}
+                      : formatCurrencyBob(reportData.dashboard?.drivers?.totalPendingCustodyCents ?? 0, true)}
                   </div>
                   <div className="mt-2 text-[11px] text-slate-500 flex justify-between">
                     <span>Remitido a Caja:</span>
@@ -1074,7 +1091,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                 <article className="bg-white p-4 rounded-xl border border-slate-200"><p className="text-xs text-slate-500">Capital de préstamo recuperado en el período</p><p className="mt-1 font-black text-lg text-blue-700">{formatCurrencyBob(reportData.dashboard?.finances?.loanRepaymentsCents || 0, true)}</p><p className="text-[11px] text-slate-500">Entrada de caja separada del ingreso operativo.</p></article>
                 <article className="bg-white p-4 rounded-xl border border-slate-200"><p className="text-xs text-slate-500">Deportes y documentos físicos</p><p className="mt-1 font-black text-lg">{reportData.dashboard?.sports?.eventCount || 0} jornadas · {reportData.dashboard?.physicalInventory?.documentCount || 0} documentos</p><p className="text-[11px] text-slate-500">Presentes {reportData.dashboard?.sports?.present || 0} · tardanzas {reportData.dashboard?.sports?.late || 0} · ausencias {reportData.dashboard?.sports?.absent || 0} · exenciones autorizadas {reportData.dashboard?.sports?.authorizedExemptions || 0} · solicitudes {reportData.dashboard?.sports?.exemptionRequests || 0} · sanciones {reportData.dashboard?.sports?.sanctioned || 0} · hojas {reportData.dashboard?.physicalInventory?.documentSheets || 0}</p></article>
               </div>
-              <article className="bg-white p-4 rounded-xl border border-slate-200"><h3 className="text-xs font-bold text-slate-700 mb-3">Encomiendas por agencia de origen</h3><div className="space-y-2">{Object.entries(reportData.dashboard?.shipments?.byOriginAgency || {}).map(([agency, count]: any) => { const total = Math.max(1, reportData.dashboard?.shipments?.totalCount || 0); return <div key={agency} className="grid grid-cols-[120px_1fr_40px] items-center gap-2 text-xs"><span className="capitalize text-slate-600">{agency.replace(/_/g, ' ')}</span><div className="h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-emerald-700" style={{ width: `${Math.max(4, (Number(count) / total) * 100)}%` }} /></div><strong className="text-right">{count}</strong></div> })}</div></article>
+              <article className="bg-white p-4 rounded-xl border border-slate-200"><h3 className="text-xs font-bold text-slate-700 mb-3">Encomiendas por agencia de origen</h3><div className="space-y-2">{Object.entries(reportData.dashboard?.shipments?.byOriginAgency || {}).map(([agency, count]) => { const total = Math.max(1, reportData.dashboard?.shipments?.totalCount || 0); return <div key={agency} className="grid grid-cols-[120px_1fr_40px] items-center gap-2 text-xs"><span className="capitalize text-slate-600">{agency.replace(/_/g, ' ')}</span><div className="h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-emerald-700" style={{ width: `${Math.max(4, (Number(count) / total) * 100)}%` }} /></div><strong className="text-right">{count}</strong></div> })}</div></article>
             </div>
           )}
 
@@ -1084,7 +1101,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
             const metrics = Object.entries(reportData.summary || {}).filter(([key, value]) => typeof value === 'number' && !key.endsWith('Bob'))
             return <section className="space-y-4">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{metrics.map(([key, value]) => <article key={key} className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm"><div className="text-[11px] text-slate-500 capitalize">{key.replace(/([A-Z])/g, ' $1').replace(/Cents$/, ' (centavos)')}</div><div className="text-lg font-black text-slate-900 mt-1">{key.endsWith('Cents') ? formatCurrencyBob(Number(value), true) : Number(value).toLocaleString('es-BO')}</div></article>)}</div>
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div className="px-4 py-3 bg-slate-50 border-b text-xs font-bold text-slate-700">{GENERIC_REPORT_LABELS[activeTab] || activeTab} · {records.length} registros</div><div className="overflow-auto max-h-[70vh]"><table className="min-w-full text-left text-xs"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr>{columns.map((key) => <th key={key} className="px-3 py-2 whitespace-nowrap">{key.replace(/([A-Z])/g, ' $1')}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{records.map((record, index) => <tr key={record.id || `${record.tipoRegistro}-${index}`} className="hover:bg-slate-50">{columns.map((key) => <td key={key} className="px-3 py-2 max-w-xs truncate" title={String(record[key] ?? '')}>{typeof record[key] === 'number' && key.endsWith('Cents') ? formatCurrencyBob(record[key], true) : genericReportCell(record[key])}</td>)}</tr>)}{records.length === 0 && <tr><td colSpan={Math.max(columns.length, 1)} className="px-4 py-8 text-center text-slate-500">No hay registros para los filtros seleccionados.</td></tr>}</tbody></table></div></div>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div className="px-4 py-3 bg-slate-50 border-b text-xs font-bold text-slate-700">{GENERIC_REPORT_LABELS[activeTab] || activeTab} · {records.length} registros</div><div className="overflow-auto max-h-[70vh]"><table className="min-w-full text-left text-xs"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr>{columns.map((key) => <th key={key} className="px-3 py-2 whitespace-nowrap">{key.replace(/([A-Z])/g, ' $1')}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{records.map((record, index) => <tr key={String(record.id ?? `${record.tipoRegistro}-${index}`)} className="hover:bg-slate-50">{columns.map((key) => <td key={key} className="px-3 py-2 max-w-xs truncate" title={String(record[key] ?? '')}>{typeof record[key] === 'number' && key.endsWith('Cents') ? formatCurrencyBob(record[key], true) : genericReportCell(record[key])}</td>)}</tr>)}{records.length === 0 && <tr><td colSpan={Math.max(columns.length, 1)} className="px-4 py-8 text-center text-slate-500">No hay registros para los filtros seleccionados.</td></tr>}</tbody></table></div></div>
             </section>
           })()}
 
@@ -1178,7 +1195,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(reportData.records || []).map((s: any) => (
+                      {(reportData.records as ShipmentReportItem[] || []).map((s) => (
                         <tr key={s.id} className="hover:bg-slate-50 transition">
                           <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{s.trackingCode}</td>
                           <td className="px-4 py-2.5 capitalize text-slate-600">
@@ -1342,7 +1359,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(reportData.records || []).map((m: any) => (
+                      {(reportData.records as FinancialMovementRecord[] || []).map((m) => (
                         <tr key={m.id} className="hover:bg-slate-50 transition">
                           <td className="px-4 py-2.5 font-mono text-slate-600">
                             {m.timestamp ? new Date(m.timestamp).toLocaleString('es-BO') : '-'}
@@ -1425,7 +1442,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(reportData.driverSummaries || []).map((d: any) => (
+                      {(reportData.driverSummaries || []).map((d: DriverSummaryItem) => (
                         <tr key={d.driverUid} className="hover:bg-slate-50 transition">
                           <td className="px-4 py-2.5 font-bold text-slate-900">{d.driverName}</td>
                           <td className="px-4 py-2.5 font-mono text-slate-600">
@@ -1448,10 +1465,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                           </td>
                           {reportData.custodyDataScope !== 'unavailable' && <>
                             <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-bold">
-                              {formatCurrencyBob(d.totalRemittedCents, true)}
+                              {formatCurrencyBob(d.totalRemittedCents ?? 0, true)}
                             </td>
                             <td className="px-4 py-2.5 text-right font-mono text-amber-700 font-black">
-                              {formatCurrencyBob(d.pendingCustodyCents, true)}
+                              {formatCurrencyBob(d.pendingCustodyCents ?? 0, true)}
                             </td>
                           </>}
                         </tr>
@@ -1528,7 +1545,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(reportData.debtors || []).map((d: any) => (
+                      {(reportData.debtors || []).map((d: DebtorItem) => (
                         <tr key={d.memberId} className="hover:bg-slate-50 transition">
                           <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{d.memberNumber}</td>
                           <td className="px-4 py-2.5 text-slate-800 font-semibold">{d.memberName}</td>
@@ -1598,7 +1615,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                   Distribución de Gastos Operativos por Categoría
                 </h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  {Object.entries(reportData.summary?.byExpenseCategory || {}).map(([cat, cents]: any) => (
+                  {Object.entries(reportData.summary?.byExpenseCategory || {}).map(([cat, cents]) => (
                     <div key={cat} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                       <span className="text-slate-500 capitalize">{cat.replace(/_/g, ' ')}:</span>
                       <div className="text-sm font-bold font-mono text-slate-900 mt-0.5">
@@ -1667,7 +1684,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(reportData.records || []).map((a: any) => (
+                      {(reportData.records as FixedAssetRecord[] || []).map((a) => (
                         <tr key={a.id} className="hover:bg-slate-50 transition">
                           <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{a.assetCode}</td>
                           <td className="px-4 py-2.5 font-semibold text-slate-800">{a.name}</td>

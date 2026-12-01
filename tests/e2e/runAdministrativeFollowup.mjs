@@ -7,7 +7,9 @@ import { getFirestore } from 'firebase-admin/firestore'
 
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):8080$/)
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):9099$/)
-const app = initializeApp({ projectId: 'demo-expreso-punata-transfer' })
+const project = process.env.E2E_FIREBASE_PROJECT_ID
+assert.match(project || '', /^demo-/)
+const app = initializeApp({ projectId: project })
 const db = getFirestore(app)
 const auth = getAuth(app)
 const nonce = Date.now()
@@ -29,7 +31,7 @@ await db.collection('system_config').doc('expreso_punata').set({
 }, { merge: true })
 
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4188', '--strictPort'], { stdio: 'inherit' })
-const browser = await chromium.launch({ channel: 'chrome' })
+const browser = await chromium.launch({ channel: 'chrome', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
 try {
   const context = await browser.newContext({ serviceWorkers: 'block' })
   await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
@@ -75,9 +77,14 @@ try {
 
   await verify('guardado de configuración institucional', async () => {
     await visit('Configuración')
-    const config = await call('getSystemConfig', () => button('General').click())
-    assert(config.isOfficial)
-    await call('updateSystemConfig', () => button('Guardar Cambios').click())
+    const response = page.waitForResponse(res => res.url().endsWith('/getSupportConfiguration') && res.request().method() === 'POST')
+    await button('Empresa y agencias').click()
+    const config = (await (await response).json()).result
+    assert.equal(config.values.tradeName, '')
+    const company = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Datos de la empresa' }) })
+    await company.getByLabel('Nombre comercial').fill('Empresa sintética verificada')
+    await call('updateSupportConfiguration', () => company.getByRole('button', { name: 'Guardar datos de la empresa' }).click())
+    assert.equal((await db.collection('system_config').doc('expreso_punata').get()).data().company.tradeName, 'Empresa sintética verificada')
   })
 
   await verify('registro de gasto operativo', async () => {

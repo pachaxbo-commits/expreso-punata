@@ -27,6 +27,7 @@ import {
 } from '../../../services/printing/printerProfiles.ts'
 import { printEngine } from '../../../services/printing/printEngineService.ts'
 import { INITIAL_BRANCHES } from '../../../domain/expresoPunataConfig.ts'
+import { readableError } from '../../../utils/readableError.ts'
 
 export interface PrinterSettingsViewProps {
   currentBranchId?: string
@@ -46,7 +47,7 @@ export const PrinterSettingsView: React.FC<PrinterSettingsViewProps> = ({
   const [previewDocType, setPreviewDocType] = useState<DocumentPrintType>('shipment_guide')
   const [activePreviewProfile, setActivePreviewProfile] = useState<PrinterProfile | null>(null)
   const [isPreviewOpen, setIsPreviewOpen] = useState(false)
-  const [diagnostics, setDiagnostics] = useState<any>(null)
+  const [diagnostics, setDiagnostics] = useState<ReturnType<typeof printEngine.runDiagnostics> | null>(null)
   const [isDiagOpen, setIsDiagOpen] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
   const [showRawBtHelp, setShowRawBtHelp] = useState(false)
@@ -158,8 +159,8 @@ export const PrinterSettingsView: React.FC<PrinterSettingsViewProps> = ({
           text: `Error al emitir ticket de prueba: ${result.errorMessage || 'Verifique el hardware.'}`,
         })
       }
-    } catch (err: any) {
-      setStatusMessage({ type: 'error', text: err?.message || 'Error inesperado durante la prueba.' })
+    } catch (err: unknown) {
+      setStatusMessage({ type: 'error', text: readableError(err, 'Error inesperado durante la prueba.') })
     } finally {
       setIsTesting(false)
       setTimeout(() => setStatusMessage(null), 4500)

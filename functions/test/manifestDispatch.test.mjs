@@ -1,7 +1,7 @@
 import { test, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFirestore } from 'firebase-admin/firestore'
 import {
   createDispatchManifest,
   confirmShipmentDeparture,

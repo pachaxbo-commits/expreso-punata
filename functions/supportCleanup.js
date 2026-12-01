@@ -384,7 +384,9 @@ export function createSupportCleanupFunctions(db, authorize) {
     const recordSnapshots = inspection.records.map(node => ({ path: node.path, collection: node.descriptor.collection, id: node.id, data: node.data, contentHash: node.contentHash, updateTime: node.updateTime, provenance: node.provenance, componentId: node.componentId, autoIncluded: node.autoIncluded || false, inclusionReason: node.inclusionReason || null })).sort((a, b) => (a.componentId || '').localeCompare(b.componentId || '') || a.path.localeCompare(b.path))
     const plan = { ...inspection, planId, operatorUid: request.auth.uid, createdAtIso, expiresAtIso, state: 'preparando', ready: false }
     const planRef = db.collection(PLANS).doc(planId)
-    const { records: _records, candidates: _candidates, ...planDocument } = plan
+    const planDocument = { ...plan }
+    delete planDocument.records
+    delete planDocument.candidates
     await planRef.create(planDocument)
     for (let offset = 0; offset < recordSnapshots.length; offset += WRITE_BATCH_SIZE) {
       const batch = db.batch()

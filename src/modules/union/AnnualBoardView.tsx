@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { CalendarDays, Edit2, Plus, RefreshCw, Save, Users, X } from 'lucide-react'
 import type { AnnualBoard, AnnualBoardStatus, UnionMember } from '../../types/index.ts'
 import { listAnnualBoardsThroughBackend, saveAnnualBoardThroughBackend } from '../../services/unionService.ts'
+import { readableError } from '../../utils/readableError.ts'
 
 interface Props { members: UnionMember[] }
 interface Entry { memberId: string; position: string }
@@ -21,7 +22,7 @@ export const AnnualBoardView: React.FC<Props> = ({ members }) => {
   const refresh = useCallback(async () => {
     setLoading(true); setError('')
     try { const result = await listAnnualBoardsThroughBackend(); setBoards(result.boards); setTruncated(result.truncated) }
-    catch (err: any) { setError(err?.message || 'No se pudo consultar el historial de directivas.') }
+    catch (err: unknown) { setError(readableError(err, 'No se pudo consultar el historial de directivas.')) }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
@@ -36,7 +37,7 @@ export const AnnualBoardView: React.FC<Props> = ({ members }) => {
     try {
       await saveAnnualBoardThroughBackend(form)
       setForm(null); setMessage('La gestión se guardó correctamente.'); await refresh()
-    } catch (err: any) { setError(err?.message || 'No se pudo guardar la gestión.') }
+    } catch (err: unknown) { setError(readableError(err, 'No se pudo guardar la gestión.')) }
     finally { setSaving(false) }
   }
 

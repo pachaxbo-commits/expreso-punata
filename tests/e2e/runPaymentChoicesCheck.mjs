@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright-core'
+import { openLegacyLocalBrowser } from './legacyLocalHarness.mjs'
+import { openCashShift } from '../../functions/index.js'
 
-const base = new URL(process.argv[2] || 'http://127.0.0.1:4173')
-const browser = await chromium.launch({ channel: 'chrome' })
+const harness = await openLegacyLocalBrowser({ port: 4183 })
+const { page, uid } = harness
 try {
-  const context = await browser.newContext({ serviceWorkers: 'block' })
-  await context.route('**/*', route => new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
-  const page = await context.newPage()
-  await page.goto(new URL('/demo', base).href)
-  await page.getByRole('button', { name: /nueva encomienda/i }).click()
+  await openCashShift.run({ auth: { uid }, data: { branchId: 'punata', initialCashCents: 5000 } })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByRole('complementary', { name: 'Navegación principal' }).waitFor()
+  await page.locator('[data-tutorial-target="btn-new-shipment"]').click()
   const next = page.getByRole('button', { name: 'Siguiente', exact: true })
   await next.click()
   for (const [placeholder, value] of [['Ej. Juan Pérez', 'Remitente Demo'], ['Ej. 71712345', '70000001'], ['Ej. María López', 'Destinataria Demo'], ['Ej. 72234567', '70000002']]) {
@@ -16,6 +16,7 @@ try {
   }
   await next.click()
   await page.getByPlaceholder(/Ropa, repuestos/).first().fill('Paquete simulado')
+  await page.getByLabel(/Precio del Envío/).fill('25')
   await next.click()
   const choices = page.locator('[data-tutorial-target="shipment-payment-mode"]')
   await choices.waitFor()
@@ -34,8 +35,8 @@ try {
       assert(box && box.x >= 0 && box.x + box.width <= width + 1)
     }
     await page.getByRole('button', { name: /confirmar y emitir guía/i }).scrollIntoViewIfNeeded()
-    console.log(`Paso 4 aprobado a ${width}×${height}`)
+    console.log(`Paso de pago aprobado a ${width}×${height}`)
   }
 } finally {
-  await browser.close()
+  await harness.close()
 }

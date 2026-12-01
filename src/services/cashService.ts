@@ -62,7 +62,7 @@ export async function openCashShiftThroughBackend(input: OpenCashShiftInput): Pr
     console.error('[cashService] Error al abrir turno de caja:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al comunicarse con el servidor de turnos de caja.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -86,7 +86,7 @@ export async function closeCashShiftThroughBackend(input: CloseCashShiftInput): 
     console.error('[cashService] Error al cerrar turno de caja:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al cerrar el turno de caja.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -96,13 +96,13 @@ export async function closeCashShiftThroughBackend(input: CloseCashShiftInput): 
 export async function createExpenseAuthorizationThroughBackend(input: CreateExpenseAuthorizationInput): Promise<{
   success: boolean
   authCode: string
-  authorization: any
+  authorization: Record<string, unknown>
 }> {
   if (!auth.currentUser) {
     throw new Error('Debe iniciar sesión para emitir una autorización de egreso.')
   }
 
-  const callable = httpsCallable<CreateExpenseAuthorizationInput, any>(functions, 'createExpenseAuthorization')
+  const callable = httpsCallable<CreateExpenseAuthorizationInput, { success: boolean; authCode: string; authorization: Record<string, unknown> }>(functions, 'createExpenseAuthorization')
 
   try {
     const res = await callable(input)
@@ -111,7 +111,7 @@ export async function createExpenseAuthorizationThroughBackend(input: CreateExpe
     console.error('[cashService] Error al emitir autorización de egreso:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al emitir autorización de egreso.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -135,7 +135,7 @@ export async function registerCashExpenseThroughBackend(input: RegisterExpenseIn
     console.error('[cashService] Error al registrar egreso:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al registrar el egreso de caja.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -159,7 +159,7 @@ export async function collectShipmentPaymentThroughBackend(input: CollectShipmen
     console.error('[cashService] Error al cobrar encomienda:', err)
     const errorObj = err as { code?: string; message?: string }
     const msg = errorObj.message || 'Error al procesar el cobro de la encomienda.'
-    throw new Error(msg)
+    throw new Error(msg, { cause: err })
   }
 }
 
@@ -193,7 +193,12 @@ export function subscribeActiveCashShift(
       }
 
       const lockData = lockSnap.data()
-      if (lockData.status !== 'open' || !lockData.shiftId) {
+      if (
+        lockData.status !== 'open' ||
+        !lockData.shiftId ||
+        lockData.operatorUid !== userUid ||
+        lockData.branchId !== branchId
+      ) {
         if (unsubscribeShift) {
           unsubscribeShift()
           unsubscribeShift = null
@@ -217,7 +222,7 @@ export function subscribeActiveCashShift(
             return
           }
           const data = shiftSnap.data() as CashShift
-          if (data.status !== 'open') {
+          if (data.status !== 'open' || data.operatorUid !== userUid || data.branchId !== branchId) {
             onUpdate(null)
             return
           }

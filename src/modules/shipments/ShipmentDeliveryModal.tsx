@@ -127,7 +127,7 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
     setRecoveredDelivery(false)
     setErrorMessage(null)
     clearSignature()
-  }, [isOpen, initialShipment])
+  }, [isOpen, initialShipment, clearSignature])
 
   // Inicializar canvas cuando se muestra
   useEffect(() => {
@@ -536,7 +536,10 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
                     </label>
                     <select
                       value={recipientRelationship}
-                      onChange={(e) => setRecipientRelationship(e.target.value as any)}
+                      onChange={(e) => {
+                        const relationship = e.target.value
+                        if (['titular', 'familiar', 'apoderado', 'empleado', 'otro'].includes(relationship)) setRecipientRelationship(relationship as typeof recipientRelationship)
+                      }}
                       className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#064e3b]"
                     >
                       <option value="titular">Titular Destinatario</option>
@@ -554,7 +557,10 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
                       </label>
                       <select
                         value={paymentMethod}
-                        onChange={(e) => setPaymentMethod(e.target.value as any)}
+                        onChange={(e) => {
+                          const method = e.target.value
+                          if (method === 'cash' || method === 'qr' || method === 'transfer') setPaymentMethod(method)
+                        }}
                         className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#064e3b] font-semibold text-[#064e3b]"
                       >
                         <option value="cash">Efectivo en Ventanilla</option>

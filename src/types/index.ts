@@ -44,8 +44,8 @@ export interface UserAuditLog {
   performedBy?: string
   performedByUid?: string
   performedByEmail?: string
-  details?: Record<string, any>
-  timestamp?: any
+  details?: Record<string, unknown>
+  timestamp?: unknown
   timestampIso?: string
 }
 
@@ -67,6 +67,7 @@ export interface StorageShelf {
   code: string
   description?: string
   floorCount?: number
+  rowCountPerFloor?: number
   spaceCountPerFloor?: number
   capacityPerSpace?: number
   physicalWarehouseId?: string
@@ -95,6 +96,7 @@ export type ParcelShipmentStatus =
   | 'ready_for_pickup'
   | 'in_delivery'
   | 'delivered'
+  | 'damaged'
   | 'uncollected'
   | 'returned'
   | 'lost'
@@ -250,6 +252,8 @@ export interface ParcelDeliveryRecord {
 }
 
 export interface Shipment {
+  receivedAtIso?: string | { toDate: () => Date } | null
+  arrivedAt?: string | { toDate: () => Date } | null
   id: string
   trackingCode: string // Inmutable (ej. 'PUN-2026-00042')
   createdAt: string
@@ -332,7 +336,7 @@ export interface Shipment {
   hasIncident?: boolean
   currentIncidentNumber?: string
   currentIncidentType?: string
-  incidentHistory?: any[]
+  incidentHistory?: ShipmentIncidentHistoryEntry[]
   auditHistory?: Array<{
     changedAt: string
     operatorUid: string
@@ -342,8 +346,8 @@ export interface Shipment {
     branchId?: string
     previousStatus?: string
     newStatus?: string
-    previousValues: Record<string, any>
-    newValues: Record<string, any>
+    previousValues: Record<string, unknown>
+    newValues: Record<string, unknown>
   }>
 }
 
@@ -1015,6 +1019,14 @@ export type ShipmentIncidentType =
   | 'damaged' // Averiada / rotura / daño
   | 'partial_delivery' // Entrega incompleta
   | 'exceptional_delivery' // Entrega autorizada excepcional
+
+export interface ShipmentIncidentHistoryEntry {
+  incidentNumber: string
+  incidentType: ShipmentIncidentType
+  description: string
+  reportedBy: string
+  dateIso: string
+}
 
 export type ShipmentIncidentStatus =
   | 'open'

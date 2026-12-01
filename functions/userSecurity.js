@@ -67,7 +67,7 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
       await authAdmin.revokeRefreshTokens(targetUid)
       await audit.update({ result: 'success' })
       return { success: true, auditId: audit.id }
-    } catch (error) {
+    } catch {
       await audit.update({ result: 'failed' }).catch(() => {})
       throw new HttpsError('internal', 'No se pudo completar la revocación; revise la auditoría.')
     }
@@ -124,7 +124,7 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
         tx.update(audit, { result: 'success', completedByUid: request.auth.uid })
       })
       return { success: true, operationId, disposition: 'disabled', message: 'Acceso retirado; identidad y perfil conservados para revisión de referencias.' }
-    } catch (error) {
+    } catch {
       await markRetry(db, op, audit).catch(() => {})
       throw new HttpsError('unavailable', 'Baja incompleta; reintente con el mismo identificador. El perfil permanece inactivo.')
     }
@@ -188,7 +188,7 @@ export function createUserSecurityFunctions(db, authAdmin, isOperationalAdmin) {
         tx.update(auditRef, { result: 'success', completedByUid: request.auth.uid })
       })
       return { success: true, operationId, status: 'completed' }
-    } catch (error) {
+    } catch {
       await markRetry(db, opRef, auditRef).catch(() => {})
       throw new HttpsError('unavailable', 'Eliminación pendiente; reintente la misma operación.')
     }

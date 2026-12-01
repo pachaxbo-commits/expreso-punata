@@ -3,7 +3,7 @@ import { getShipmentSignatureUrlThroughBackend } from './dispatchService.ts'
 /**
  * Resuelve y carga la firma digital como Data URL, admitiendo Base64 en memoria o URL de Firebase Storage.
  */
-async function resolveSignatureDataUrl(deliv: any, shipmentId?: string): Promise<string | null> {
+async function resolveSignatureDataUrl(deliv: Partial<ParcelDeliveryRecord> | null | undefined, shipmentId?: string): Promise<string | null> {
   if (!deliv) return null
   let url = deliv.signature?.downloadUrl || deliv.signatureUrl
   if (!url && deliv.signature?.storagePath && shipmentId) {
@@ -44,7 +44,7 @@ async function resolveSignatureDataUrl(deliv: any, shipmentId?: string): Promise
 
 import jsPDF from 'jspdf'
 import QRCode from 'qrcode'
-import type { Shipment, CashShift, DispatchManifest } from '../types/index.ts'
+import type { Shipment, CashShift, DispatchManifest, DriverSettlement, ParcelDeliveryRecord } from '../types/index.ts'
 import { formatCurrencyBob } from '../domain/parcelEngine.ts'
 import { fetchOfficialBranchPhone } from './branchContactService.ts'
 
@@ -63,13 +63,13 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
   const qrVerificationText = `EXPRESO PUNATA\nGuía: ${shipment.trackingCode}\nOrigen: ${shipment.originCity}\nDestino: ${shipment.destinationCity}\nBultos: ${shipment.packageCount || 1}\nSistema PACHAX • Verificación Local`
   const qrDataUrl = await QRCode.toDataURL(qrVerificationText, { width: 140, margin: 1 })
 
-  // Franja de aviso de entorno de desarrollo
+  // Aviso operativo: este comprobante no sustituye una factura fiscal.
   doc.setFillColor(254, 243, 199)
   doc.rect(0, 0, 148, 5, 'F')
   doc.setTextColor(146, 64, 14)
   doc.setFontSize(6.5)
   doc.setFont('helvetica', 'bold')
-  doc.text('DOCUMENTO DE PRUEBA EN DESARROLLO — SIN VALIDEZ FISCAL / NO OFICIAL', 18, 3.8)
+  doc.text('DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL', 18, 3.8)
 
   // Header institucional
   doc.setFillColor(6, 78, 59)
@@ -884,7 +884,7 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
     format: 'a5', // 148 x 210 mm
   })
 
-  const deliv = shipment.deliveryRecord || {} as any
+  const deliv: Partial<ParcelDeliveryRecord> = shipment.deliveryRecord || {}
 
   // Franja de aviso de entorno de desarrollo
   doc.setFillColor(254, 243, 199)
@@ -1066,7 +1066,7 @@ export async function generateDeliveryProofTicket80mmPdf(shipment: Shipment): Pr
   const centerX = 40
   let y = 6
 
-  const deliv = shipment.deliveryRecord || {} as any
+  const deliv: Partial<ParcelDeliveryRecord> = shipment.deliveryRecord || {}
 
   // Encabezado
   doc.setFont('helvetica', 'bold')
@@ -1196,7 +1196,7 @@ export async function printDeliveryProofTicket80mm(shipment: Shipment): Promise<
 /**
  * Genera el Ticket Térmico de Liquidación / Rendición de Conductor en Caja.
  */
-export async function generateDriverSettlementTicket80mmPdf(settlement: any): Promise<Blob> {
+export async function generateDriverSettlementTicket80mmPdf(settlement: DriverSettlement): Promise<Blob> {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -1299,7 +1299,7 @@ export async function generateDriverSettlementTicket80mmPdf(settlement: any): Pr
   return doc.output('blob')
 }
 
-export async function printDriverSettlementTicket80mm(settlement: any): Promise<void> {
+export async function printDriverSettlementTicket80mm(settlement: DriverSettlement): Promise<void> {
   const blob = await generateDriverSettlementTicket80mmPdf(settlement)
   const url = URL.createObjectURL(blob)
   window.open(url, '_blank')

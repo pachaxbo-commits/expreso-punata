@@ -642,6 +642,9 @@ test('11. ACCESO CRUZADO ENTRE SUCURSALES ES BLOQUEADO', async () => {
       operatorUid: 'sec-punata-1',
       status: 'open',
     })
+    await setDoc(doc(context.firestore(), 'cash_shifts', 'shift-cochabamba-other'), {
+      branchId: 'cochabamba', operatorUid: 'other-operator', status: 'open',
+    })
     // Manifiesto con origen y destino exclusivos de Punata
     await setDoc(doc(context.firestore(), 'manifests', 'MAN-PUN-01'), {
       originBranchId: 'punata',
@@ -658,6 +661,7 @@ test('11. ACCESO CRUZADO ENTRE SUCURSALES ES BLOQUEADO', async () => {
 
   // Secretaria de Cochabamba no puede leer turnos de caja de Punata
   await assertFails(getDoc(doc(crossDb, 'cash_shifts', 'shift-punata-1')))
+  await assertFails(getDoc(doc(crossDb, 'cash_shifts', 'shift-cochabamba-other')))
   // Secretaria de Cochabamba no puede leer manifiestos de Punata
   await assertFails(getDoc(doc(crossDb, 'manifests', 'MAN-PUN-01')))
 })
@@ -984,7 +988,7 @@ test('cashier can observe a missing own shift lock only in an authorized branch'
   await assertFails(setDoc(lock(uid + '_punata'), { operatorUid: uid, branchId: 'punata' }))
 })
 
-test('only the active company administrator can read the global commissions ledger', async () => {
+test('active institutional or fully designated operational administrator can read the global commissions ledger', async () => {
   await testEnv.withSecurityRulesDisabled(async context => {
     const seed = context.firestore()
     for (const [id, role, isActive] of [
@@ -1003,8 +1007,9 @@ test('only the active company administrator can read the global commissions ledg
   ]) {
     const ref = uid => doc(testEnv.authenticatedContext(uid).firestore(), collectionName, id)
     await assertSucceeds(getDoc(ref('ledger-admin')))
+    await assertSucceeds(getDoc(ref('ledger-full-affiliate-admin')))
     await assertFails(updateDoc(ref('ledger-admin'), { pendingCents: 0 }))
-    for (const uid of ['ledger-inactive', 'ledger-secretary', 'ledger-affiliate', 'ledger-full-affiliate-admin']) await assertFails(getDoc(ref(uid)))
+    for (const uid of ['ledger-inactive', 'ledger-secretary', 'ledger-affiliate']) await assertFails(getDoc(ref(uid)))
   }
 })
 
@@ -1056,7 +1061,6 @@ test('administración institucional y perfiles de agencia mantienen fronteras de
     await setDoc(doc(seed, 'union_members', 'scope-member-punata'), { branchId: 'punata' })
     await setDoc(doc(seed, 'union_members', 'scope-member-cocha'), { branchId: 'cochabamba' })
   })
-  const full = testEnv.authenticatedContext('scope-full').firestore()
   const limited = testEnv.authenticatedContext('scope-limit').firestore()
   const secretary = testEnv.authenticatedContext('scope-secretary').firestore()
   await assertSucceeds(getDoc(doc(secretary, 'financial_movements', 'scope-financial-own-branch')))
@@ -1069,7 +1073,8 @@ test('administración institucional y perfiles de agencia mantienen fronteras de
   ]) {
     await assertSucceeds(getDoc(doc(testEnv.authenticatedContext('scope-directiva').firestore(), collectionId, id)))
     await assertFails(updateDoc(doc(testEnv.authenticatedContext('scope-directiva').firestore(), collectionId, id), { amountCents: 0 }))
-    for (const uid of ['scope-full', 'scope-limit', 'scope-secretary', 'scope-member', 'scope-support']) {
+    await assertSucceeds(getDoc(doc(testEnv.authenticatedContext('scope-full').firestore(), collectionId, id)))
+    for (const uid of ['scope-limit', 'scope-secretary', 'scope-member', 'scope-support']) {
       const db = testEnv.authenticatedContext(uid, { role: 'directiva_admin' }).firestore()
       await assertFails(getDoc(doc(db, collectionId, id)))
     }
@@ -1078,7 +1083,7 @@ test('administración institucional y perfiles de agencia mantienen fronteras de
   await assertSucceeds(getDoc(financial('scope-directiva')))
   await assertSucceeds(getDoc(doc(secretary, 'financial_movements', 'scope-financial-own-branch')))
   await assertFails(getDoc(financial('scope-secretary')))
-  await assertFails(getDoc(financial('scope-full')))
+  await assertSucceeds(getDoc(financial('scope-full')))
   await assertFails(getDoc(financial('scope-limit')))
   await assertFails(updateDoc(financial('scope-directiva'), { amountCents: 0 }))
 })

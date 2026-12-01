@@ -41,7 +41,7 @@ const storedDiagnostic = (await db.collection('support_diagnostics').doc(correla
 assert.equal(storedDiagnostic.messageSafe, 'Falló una operación del servidor.')
 assert.equal(storedDiagnostic.rawMessage, undefined)
 assert.equal(storedDiagnostic.branchId, 'punata')
-await db.collection('system_config').doc('expreso_punata').set({ status: 'configured', isOfficial: true, company: { tradeName: 'Nombre inicial' }, branches: { punata: { phone: '111' }, cochabamba: { phone: '222' } } })
+await db.collection('system_config').doc('expreso_punata').set({ status: 'configured', isOfficial: true, company: { tradeName: 'Expreso de prueba', legalNotice: 'Nombre inicial' }, branches: { punata: { phone: '111' }, cochabamba: { phone: '222' } } })
 const blockedGuideId = `PUN-BLOCKED-${suffix}`
 const blockedSiblingId = `PUN-UNKNOWN-${suffix}`
 const blockedManifestId = `MAN-BLOCKED-${suffix}`
@@ -61,7 +61,7 @@ await registerSyntheticTestRecord(db, 'shipments', safeGuideId, safeGuide, `e2e-
 await db.collection('manifests').doc(safeManifestId).set(safeManifest)
 await registerSyntheticTestRecord(db, 'manifests', safeManifestId, safeManifest, `e2e-${suffix}`)
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4189', '--strictPort'], { stdio: 'ignore' })
-const browser = await chromium.launch({ channel: 'chrome' })
+const browser = await chromium.launch({ channel: 'chrome', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   for (let i = 0; i < 30; i++) {

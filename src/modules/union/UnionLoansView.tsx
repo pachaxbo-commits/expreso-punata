@@ -11,6 +11,7 @@ import {
   type UnionLoan,
 } from '../../services/unionService.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
+import { readableError } from '../../utils/readableError.ts'
 
 interface UnionLoansViewProps {
   members: UnionMember[]
@@ -45,7 +46,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
   const [paymentAmount, setPaymentAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qr' | 'transfer'>('cash')
   const [paymentNotes, setPaymentNotes] = useState('')
-  const [completedPayment, setCompletedPayment] = useState<{ result: any; loan: UnionLoan } | null>(null)
+  const [completedPayment, setCompletedPayment] = useState<{ result: Awaited<ReturnType<typeof collectUnionLoanPaymentThroughBackend>>; loan: UnionLoan } | null>(null)
 
   const loanOperatorRoles = ['directiva_admin', 'tesoreria', 'secretaria']
   const canCreateLoan = hasOperationalRole(currentUser, loanOperatorRoles)
@@ -57,8 +58,8 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
     setError('')
     try {
       setLoans(await listUnionLoansThroughBackend())
-    } catch (err: any) {
-      setError(err?.message || 'No se pudieron consultar los préstamos internos.')
+    } catch (err: unknown) {
+      setError(readableError(err, 'No se pudieron consultar los préstamos internos.'))
     } finally {
       setLoading(false)
     }
@@ -89,8 +90,8 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
       setCreating(false)
       setPrincipalBob(''); setInstallmentCount('1'); setLoanNotes('')
       await loadLoans()
-    } catch (err: any) {
-      setError(err?.message || 'No se pudo registrar el préstamo.')
+    } catch (err: unknown) {
+      setError(readableError(err, 'No se pudo registrar el préstamo.'))
     } finally { setSavingLoan(false) }
   }
 
@@ -114,8 +115,8 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
       setNotice(`Pago ${result.payment.receiptNumber} registrado. Saldo pendiente: ${formatCurrencyBob(result.balanceCents, true)}.`)
       setPayingLoanId(null); setPaymentAmount(''); setPaymentNotes('')
       await loadLoans()
-    } catch (err: any) {
-      setError(err?.message || 'No se pudo registrar el pago.')
+    } catch (err: unknown) {
+      setError(readableError(err, 'No se pudo registrar el pago.'))
     } finally { setSavingPayment(false) }
   }
 
@@ -127,7 +128,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
     try {
       const result = await disburseUnionLoanThroughBackend({ loanId: loan.id, paymentMethod: disbursementMethod, shiftId: disbursementMethod === 'cash' ? activeShift?.id : undefined, branchId: currentBranch.id, idempotencyKey: `loan-disbursement-${crypto.randomUUID()}` })
       setNotice(`Desembolso ${result.receiptNumber} registrado correctamente.`); setDisbursingLoanId(null); await loadLoans()
-    } catch (err: any) { setError(err?.message || 'No se pudo registrar el desembolso.') } finally { setSavingDisbursement(false) }
+    } catch (err: unknown) { setError(readableError(err, 'No se pudo registrar el desembolso.')) } finally { setSavingDisbursement(false) }
   }
 
   return <section className="space-y-4" aria-label="Préstamos internos">

@@ -1,5 +1,6 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { FileText, Plus, Search, Pencil, X } from 'lucide-react'
 import type { PatrimonialLocationId, PhysicalInventoryDocument, UserProfile } from '../../types/index.ts'
 import { fetchPhysicalInventoryDocuments, managePhysicalInventoryDocument } from '../../services/assetService.ts'
@@ -22,8 +23,8 @@ export const PhysicalInventoryDocumentsView: React.FC<{ userProfile: UserProfile
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const canManage = isOperationalAdmin(userProfile)
-  const load = async () => setDocuments(await fetchPhysicalInventoryDocuments({ patrimonialLocationId: location, search }))
-  useEffect(() => { void load().catch((err) => setError(err.message || 'No se pudieron cargar los documentos físicos.')) }, [location])
+  const load = useCallback(async () => setDocuments(await fetchPhysicalInventoryDocuments({ patrimonialLocationId: location })), [location])
+  useEffect(() => { void load().catch((err) => setError(readableError(err, 'No se pudieron cargar los documentos físicos.'))) }, [load])
   const filtered = useMemo(() => documents.filter((doc) => [doc.title, doc.documentType, doc.description].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))), [documents, search])
 
   const beginEdit = (doc?: PhysicalInventoryDocument) => {
@@ -37,7 +38,7 @@ export const PhysicalInventoryDocumentsView: React.FC<{ userProfile: UserProfile
     try {
       await managePhysicalInventoryDocument({ ...form, action: editing ? 'update' : 'create', ...(editing ? { id: editing.id } : {}), sheetCount: Number(form.sheetCount) })
       setEditing(null); setIsFormOpen(false); setForm(EMPTY_FORM); await load()
-    } catch (err: any) { setError(err.message || 'No se pudo guardar el registro.') } finally { setSaving(false) }
+    } catch (err: unknown) { setError(readableError(err, 'No se pudo guardar el registro.')) } finally { setSaving(false) }
   }
 
   return <section className="space-y-3">

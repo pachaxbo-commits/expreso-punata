@@ -55,7 +55,13 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(4175, '127.0.0.1', resolve))
 
 const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-const browser = await chromium.launch({ executablePath: fs.existsSync(chromePath) ? chromePath : undefined, headless: true })
+const browser = await chromium.launch({
+  executablePath: fs.existsSync(chromePath) ? chromePath : undefined,
+  headless: true,
+  env: process.env.E2E_BROWSER_USERPROFILE
+    ? { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE }
+    : process.env,
+})
 const browserErrors = []
 
 async function login(page, user, viewport = { width: 1440, height: 900 }) {
@@ -69,7 +75,7 @@ async function login(page, user, viewport = { width: 1440, height: 900 }) {
   } catch (error) {
     await page.screenshot({ path: path.join(evidenceDir, `login-failure-${user.role}.png`) }).catch(() => {})
     const visibleText = (await page.locator('body').innerText().catch(() => '')).slice(0, 1200)
-    throw new Error(`Inicio de sesión E2E de ${user.role} no llegó al panel. Página: ${visibleText}. Error: ${error.message}`)
+    throw new Error(`Inicio de sesión E2E de ${user.role} no llegó al panel. Página: ${visibleText}. Error: ${error.message}`, { cause: error })
   }
 }
 

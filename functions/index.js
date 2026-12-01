@@ -413,7 +413,11 @@ async function createShipmentOperation(request) {
     let effectiveShiftId = null
     let counterDoc
 
-    if (isPaid) {
+    // Las secretarias deben iniciar su turno antes de emitir cualquier encomienda.
+    // Otros roles conservan la regla financiera previa: Caja se exige aquí solo
+    // cuando el registro incluye un cobro definitivo en origen.
+    const requiresActiveCashShift = isPaid || userProfile.role === 'secretaria'
+    if (requiresActiveCashShift) {
       let resolvedShiftId = cashShiftId && typeof cashShiftId === 'string' && cashShiftId.trim() ? cashShiftId.trim() : null
 
       if (!resolvedShiftId) {
@@ -429,12 +433,14 @@ async function createShipmentOperation(request) {
       }
 
       if (!resolvedShiftId) {
-        if (payload.allowPendingFallback === true) {
+        if (payload.allowPendingFallback === true && userProfile.role !== 'secretaria') {
           isDefinitivePayment = false
         } else {
           throw new HttpsError(
             'failed-precondition',
-            `No tiene un turno de caja abierto en la sucursal de origen '${originBranchId}'. Debe abrir caja para registrar cobros en origen o seleccionar pago pendiente / contraentrega.`
+            userProfile.role === 'secretaria'
+              ? `No tiene un turno de caja abierto en la sucursal de origen '${originBranchId}'. Abra Caja del Turno antes de registrar una nueva encomienda.`
+              : `No tiene un turno de caja abierto en la sucursal de origen '${originBranchId}'. Debe abrir caja para registrar cobros en origen o seleccionar pago pendiente / contraentrega.`
           )
         }
       } else {
@@ -454,8 +460,10 @@ async function createShipmentOperation(request) {
         if (shiftData.branchId !== originBranchId) {
           throw new HttpsError('permission-denied', `El turno de caja '${resolvedShiftId}' no corresponde a la sucursal de origen '${originBranchId}'.`)
         }
-        isDefinitivePayment = true
-        effectiveShiftId = resolvedShiftId
+        if (isPaid) {
+          isDefinitivePayment = true
+          effectiveShiftId = resolvedShiftId
+        }
       }
     }
 
@@ -484,6 +492,8 @@ async function createShipmentOperation(request) {
       trackingCode,
       originBranchId,
       destinationBranchId,
+      originCity: originBranchId === 'punata' ? 'Punata' : 'Cochabamba',
+      destinationCity: destinationBranchId === 'punata' ? 'Punata' : 'Cochabamba',
       deliveryType,
       deliveryAddress: deliveryType === 'home' ? deliveryAddress.trim() : null,
 
@@ -1517,7 +1527,10 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
           timestampIso: nowIso,
         })
       }
-      const { openedAtServer, createdAt, updatedAt, ...shift } = existingShift.data()
+      const shift = { ...existingShift.data() }
+      delete shift.openedAtServer
+      delete shift.createdAt
+      delete shift.updatedAt
       return { success: true, resumed: true, shift: { ...shift, id: existingShift.id } }
     }
     // 2. Obtener y avanzar correlativo anual de turnos
@@ -3946,10 +3959,6 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
     signatureUrl,
     photoEvidenceUrl = null,
     paymentMethod = 'cash',
-    idempotencyKey,
-    isAuthorizedNoPaymentException = false,
-    supervisorOverrideUid = null,
-    supervisorOverrideReason = null,
   } = request.data || {}
 
   if (!shipmentId || typeof shipmentId !== 'string') {
@@ -4177,14 +4186,6 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
           })
 
           paymentCollected = true
-        }
-      } else if (requiresCodPayment && !paymentCollected) {
-        // Excepción de no cobro autorizada expresamente
-        if (!isAuthorizedNoPaymentException) {
-          throw new HttpsError('failed-precondition', 'No se puede entregar una encomienda contraentrega (COD) sin cobrar.')
-        }
-        if (!supervisorOverrideUid || !supervisorOverrideReason || supervisorOverrideReason.trim().length < 10) {
-          throw new HttpsError('invalid-argument', 'La excepción de entrega sin cobro requiere justificación del encargado mayor a 10 caracteres.')
         }
       }
 
@@ -4916,13 +4917,15 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     if (!memberDoc.exists) {
       throw new HttpsError('not-found', 'No se encontró el afiliado responsable.')
     }
+    const normalizedCi = typeof child.ci === 'string' ? child.ci.trim().toUpperCase().replace(/\s+/g, '') : ''
+    const normalizedName = child.fullName.trim().toLocaleLowerCase('es')
     const nowIso = new Date().toISOString()
     const childRef = memberRef.collection('children').doc()
     const childData = {
       id: childRef.id,
       memberId: memberRef.id,
       fullName: child.fullName.trim(),
-      ci: typeof child.ci === 'string' ? child.ci.trim().toUpperCase().replace(/\s+/g, '') : '',
+      ci: normalizedCi,
       birthDate: childBirthDate || null,
       phone: typeof child.phone === 'string' ? child.phone.trim() : '',
       address: typeof child.address === 'string' ? child.address.trim() : '',
@@ -4931,7 +4934,20 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
       createdByUid: callerUid,
       createdByName: caller.fullName || 'Operador',
     }
-    await childRef.create(childData)
+    await db.runTransaction(async (transaction) => {
+      const currentMember = await transaction.get(memberRef)
+      if (!currentMember.exists) throw new HttpsError('not-found', 'No se encontró el afiliado responsable.')
+      const existingChildren = await transaction.get(memberRef.collection('children'))
+      if (existingChildren.docs.some((doc) => {
+        const existing = doc.data()
+        return (normalizedCi && existing.ci === normalizedCi) ||
+          (childBirthDate && existing.birthDate === childBirthDate &&
+            String(existing.fullName || '').trim().toLocaleLowerCase('es') === normalizedName)
+      })) {
+        throw new HttpsError('already-exists', 'Este hijo ya está registrado para el afiliado.')
+      }
+      transaction.create(childRef, childData)
+    })
     await db.collection('audit_logs').add({
       action: 'union_member_child_created', targetCollection: 'union_members', targetId: memberRef.id,
       childId: childRef.id, memberNumber: memberDoc.data().memberNumber, fullName: childData.fullName,
@@ -4981,7 +4997,27 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     updates.updatedAtIso = nowIso
     updates.updatedByUid = callerUid
     updates.updatedByName = caller.fullName || 'Operador'
-    await childRef.update(updates)
+    await db.runTransaction(async (transaction) => {
+      const currentChild = await transaction.get(childRef)
+      if (!currentChild.exists || currentChild.data().memberId !== memberRef.id) {
+        throw new HttpsError('not-found', 'No se encontró el hijo asociado a este afiliado.')
+      }
+      const current = currentChild.data()
+      const nextCi = Object.prototype.hasOwnProperty.call(updates, 'ci') ? updates.ci : current.ci
+      const nextName = String(updates.fullName ?? current.fullName ?? '').trim().toLocaleLowerCase('es')
+      const nextBirthDate = Object.prototype.hasOwnProperty.call(updates, 'birthDate') ? updates.birthDate : current.birthDate
+      const siblings = await transaction.get(memberRef.collection('children'))
+      if (siblings.docs.some((doc) => {
+        if (doc.id === childRef.id) return false
+        const sibling = doc.data()
+        return (nextCi && sibling.ci === nextCi) ||
+          (nextBirthDate && sibling.birthDate === nextBirthDate &&
+            String(sibling.fullName || '').trim().toLocaleLowerCase('es') === nextName)
+      })) {
+        throw new HttpsError('already-exists', 'Este hijo ya está registrado para el afiliado.')
+      }
+      transaction.update(childRef, updates)
+    })
     await db.collection('audit_logs').add({
       action: 'union_member_child_updated', targetCollection: 'union_members', targetId: memberRef.id,
       childId: childRef.id, memberNumber: memberDoc.data().memberNumber, fullName: updates.fullName || childDoc.data().fullName,
@@ -5009,14 +5045,12 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
       throw new HttpsError('not-found', 'No se encontró el afiliado indicado.')
     }
     let targetRef = memberRef
-    let targetData = memberDoc.data()
     if (childId) {
       targetRef = memberRef.collection('children').doc(childId.trim())
       const childDoc = await targetRef.get()
       if (!childDoc.exists || childDoc.data().memberId !== memberRef.id) {
         throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
       }
-      targetData = childDoc.data()
     }
     let selectedDriver = null
     if (driverUid) {
@@ -5034,12 +5068,28 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     const relationUpdate = childId
       ? { driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null, driverLinkedAtIso: nowIso }
       : { primaryDriverUid: selectedDriver?.uid || null, primaryDriverName: selectedDriver?.fullName || null, primaryDriverLinkedAtIso: nowIso }
-    await targetRef.update(relationUpdate)
+    const previousDriverUid = await db.runTransaction(async (transaction) => {
+      const currentMember = await transaction.get(memberRef)
+      if (!currentMember.exists) throw new HttpsError('not-found', 'No se encontró el afiliado indicado.')
+      const currentTarget = childId ? await transaction.get(targetRef) : currentMember
+      if (!currentTarget.exists || (childId && currentTarget.data().memberId !== memberRef.id)) {
+        throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
+      }
+      if (selectedDriver) {
+        const childrenSnapshot = await transaction.get(memberRef.collection('children'))
+        const linkedElsewhere = childId
+          ? currentMember.data().primaryDriverUid === selectedDriver.uid || childrenSnapshot.docs.some((doc) => doc.id !== childId && doc.data().driverUid === selectedDriver.uid)
+          : childrenSnapshot.docs.some((doc) => doc.data().driverUid === selectedDriver.uid)
+        if (linkedElsewhere) throw new HttpsError('already-exists', 'Este conductor ya está vinculado a otro integrante del afiliado.')
+      }
+      transaction.update(targetRef, relationUpdate)
+      return childId ? (currentTarget.data().driverUid || null) : (currentTarget.data().primaryDriverUid || null)
+    })
     await db.collection('audit_logs').add({
       action: childId ? 'union_member_child_driver_link_updated' : 'union_member_primary_driver_link_updated',
       targetCollection: childId ? 'union_members/children' : 'union_members',
       targetId: memberRef.id, childId: childId || null,
-      previousDriverUid: childId ? (targetData.driverUid || null) : (targetData.primaryDriverUid || null),
+      previousDriverUid,
       driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null,
       performedByUid: callerUid, performedByName: caller.fullName || 'Operador',
       performedByRole: caller.role, timestamp: FieldValue.serverTimestamp(), timestampIso: nowIso,
@@ -7442,7 +7492,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       const pageEvents = events.slice((safePage - 1) * safePageSize, safePage * safePageSize)
       return { success: true, reportType, dateRange: { startIso, endIso }, branchId: effectiveBranchId,
         summary,
-        records: pageEvents.map(({ attendanceRecords, ...event }) => event),
+        records: pageEvents.map((event) => { const record = { ...event }; delete record.attendanceRecords; return record }),
         attendanceRecords: pageEvents.flatMap((event) => event.attendanceRecords),
         pagination: { page: safePage, pageSize: safePageSize, totalRecords: events.length, totalPages: Math.ceil(events.length / safePageSize) },
         truncated: sportsSnapshot.size >= 50 || participantsTruncated || sportsFines.length >= 500 }
@@ -8805,22 +8855,57 @@ export const listBranchCommissionAccruals = onCall({ cors: true }, async (reques
 // únicamente registros cuya atribución financiera es visible para el usuario.
 export const getDriverCommissionOverview = onCall({ cors: true }, async (request) => {
   const caller = await getAuthenticatedCallerProfile(request)
-  if (!caller || !caller.isActive || !['directiva_admin', 'tesoreria'].includes(caller.role)) {
+  if (!caller || !caller.isActive || !hasOperationalRole(caller, ['directiva_admin', 'tesoreria'])) {
     throw new HttpsError('permission-denied', 'No tiene permiso para consultar comisiones de conductores.')
   }
   const allowedBranches = isOperationalAdmin(caller)
     ? ['punata', 'cochabamba']
     : (Array.isArray(caller.allowedBranchIds) ? caller.allowedBranchIds : [caller.primaryBranchId])
-  const recordsSnap = await db.collection('driver_commission_records').orderBy('createdAtIso', 'desc').limit(500).get()
-  const visibleRecords = recordsSnap.docs
-    .map(doc => ({ id: doc.id, ...doc.data() }))
-    .filter(record => isOperationalAdmin(caller) || allowedBranches.includes(record.financialBranchId || record.originBranchId))
-  const visibleDriverIds = new Set(visibleRecords.map(record => record.driverUid))
-  const accountsSnap = await db.collection('driver_commission_accounts').get()
-  const accounts = accountsSnap.docs
-    .map(doc => ({ id: doc.id, ...doc.data() }))
-    .filter(account => isOperationalAdmin(caller) || visibleDriverIds.has(account.driverUid || account.id))
-  return { accounts, records: visibleRecords }
+  const companyWide = ['punata', 'cochabamba'].every(branchId => allowedBranches.includes(branchId))
+  if (companyWide) {
+    const [recordsSnap, accountsSnap] = await Promise.all([
+      db.collection('driver_commission_records').orderBy('createdAtIso', 'desc').limit(500).get(),
+      db.collection('driver_commission_accounts').get(),
+    ])
+    return {
+      accounts: accountsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+      records: recordsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+    }
+  }
+  const scopedBranches = allowedBranches.filter(branchId => ['punata', 'cochabamba'].includes(branchId))
+  if (scopedBranches.length === 0) throw new HttpsError('permission-denied', 'No tiene una sucursal autorizada para consultar comisiones.')
+  const scopedQueries = scopedBranches.flatMap(branchId => [
+    db.collection('driver_commission_records').where('financialBranchId', '==', branchId).limit(5001).get(),
+    db.collection('driver_commission_records').where('originBranchId', '==', branchId).limit(5001).get(),
+  ])
+  const snapshots = await Promise.all(scopedQueries)
+  if (snapshots.some(snapshot => snapshot.size > 5000)) {
+    throw new HttpsError('resource-exhausted', 'La consulta de comisiones supera el límite seguro; solicite apoyo a administración.')
+  }
+  const recordsById = new Map()
+  for (const snapshot of snapshots) {
+    for (const doc of snapshot.docs) {
+      const record = { id: doc.id, ...doc.data() }
+      if (scopedBranches.includes(record.financialBranchId || record.originBranchId)) recordsById.set(doc.id, record)
+    }
+  }
+  const allVisibleRecords = [...recordsById.values()]
+  const accountsByDriver = new Map()
+  for (const record of allVisibleRecords) {
+    if (!record.driverUid) continue
+    const account = accountsByDriver.get(record.driverUid) || {
+      driverUid: record.driverUid, driverName: record.driverName || 'Conductor',
+      accruedCents: 0, paidCents: 0, pendingCents: 0,
+    }
+    const accrued = record.commissionAmountCents || 0
+    const paid = record.paidAmountCents || 0
+    account.accruedCents += accrued
+    account.paidCents += paid
+    account.pendingCents += accrued - paid
+    accountsByDriver.set(record.driverUid, account)
+  }
+  const records = allVisibleRecords.sort((a, b) => String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))).slice(0, 500)
+  return { accounts: [...accountsByDriver.values()], records }
 })
 
 export const settleDriverCommission = onCall({ cors: true }, async (request) => {
@@ -9886,6 +9971,58 @@ function unionLoanAllowedBranches(caller) {
     : [caller?.primaryBranchId].filter(Boolean)
 }
 
+// Secretaría puede operar cuotas y multas de su agencia, pero las Rules no le
+// conceden lectura directa del padrón ni de union_dues. Exponer solo los datos
+// necesarios para seleccionar al afiliado y cobrar una cuota de su sucursal.
+export const listSecretaryUnionOfficeData = onCall({ cors: true }, async (request) => {
+  const caller = await requireUnionLoanCaller(request, ['secretaria'], 'consultar afiliados y cuotas de su sucursal.')
+  if (caller.role !== 'secretaria' || caller.isActive !== true) {
+    throw new HttpsError('permission-denied', 'Solo Secretaría activa puede consultar esta vista de ventanilla.')
+  }
+  const branchId = caller.primaryBranchId
+  if (!['punata', 'cochabamba'].includes(branchId)) {
+    throw new HttpsError('permission-denied', 'La cuenta no tiene una sucursal válida asignada.')
+  }
+  const resource = request.data?.resource
+  if (resource === 'members') {
+    const snapshot = await db.collection('union_members').where('branchId', '==', branchId).limit(1001).get()
+    if (snapshot.size > 1000) throw new HttpsError('resource-exhausted', 'El padrón supera el límite de consulta de ventanilla; solicite apoyo a administración.')
+    const members = snapshot.docs.map((doc) => {
+      const member = doc.data()
+      return {
+        id: doc.id, memberNumber: member.memberNumber || '', fullName: member.fullName || '',
+        ci: '', phone: '',
+        branchId, status: member.status || 'inactive', category: member.category || 'socio_general',
+        joinedAt: member.joinedAt || '', monthlyFeeCents: member.monthlyFeeCents || 0,
+        monthlyFeeBob: member.monthlyFeeBob || 0,
+      }
+    })
+    return { success: true, members: members.sort((a, b) => a.memberNumber.localeCompare(b.memberNumber, 'es')) }
+  }
+  if (resource === 'dues') {
+    const period = request.data?.period
+    if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      throw new HttpsError('invalid-argument', 'El período debe tener formato AAAA-MM.')
+    }
+    const snapshot = await db.collection('union_dues').where('period', '==', period).limit(1001).get()
+    if (snapshot.size > 1000) throw new HttpsError('resource-exhausted', 'Las cuotas superan el límite de consulta; solicite apoyo a administración.')
+    const dues = snapshot.docs.filter((doc) => doc.data().branchId === branchId).map((doc) => {
+      const due = doc.data()
+      return {
+        id: doc.id, dueNumber: due.dueNumber || '', memberId: due.memberId || '',
+        memberNumber: due.memberNumber || '', memberName: due.memberName || '',
+        period, periodLabel: due.periodLabel || period, dueDate: due.dueDate || '',
+        status: due.status || 'pending', amountCents: due.amountCents || 0,
+        amountBob: due.amountBob || 0, paidAmountCents: due.paidAmountCents || 0,
+        paidAmountBob: due.paidAmountBob || 0, balanceCents: due.balanceCents || 0,
+        balanceBob: due.balanceBob || 0, paymentsCount: due.paymentsCount || 0,
+      }
+    })
+    return { success: true, dues: dues.sort((a, b) => a.memberNumber.localeCompare(b.memberNumber, 'es')) }
+  }
+  throw new HttpsError('invalid-argument', 'La consulta solicitada no es válida.')
+})
+
 function isBranchScopedUnionLoanReader(caller) {
   return !isOperationalAdmin(caller) && ['secretaria', 'encargado_agencia', 'afiliado_admin'].includes(caller?.role)
 }
@@ -10528,7 +10665,6 @@ export const createUnionFine = onCall({ cors: true }, async (request) => {
 
 // Deportes y asistencia: usa la colección union_fines existente para cualquier sanción.
 const UNION_SPORTS_WRITE_ROLES = LOAN_MANAGEMENT_ROLES
-const UNION_SPORTS_ATTENDANCE = ['pending', 'present', 'late', 'absent', 'exempt']
 const sportsFineAmountCents = (attendance, event) => attendance === 'late' ? (event.finePolicy?.lateFineCents ?? 5000)
   : attendance === 'absent' ? (event.finePolicy?.absentFineCents ?? 10000) : 0
 const sportsFineReason = (event, attendance) => attendance === 'late'
@@ -11033,7 +11169,6 @@ export const collectUnionFinePayment = onCall({ cors: true }, async (request) =>
 
 // PASAJES: operaciones QR de oficina. El monto lo ingresa el personal; no hay tarifario confirmado.
 const PASSENGER_TICKET_STAFF_ROLES = ['secretaria', 'encargado_agencia', 'directiva_admin']
-const PASSENGER_TICKET_READ_ROLES = ['secretaria', 'encargado_agencia', 'directiva_admin', 'tesoreria']
 
 function ticketIdempotencyRef(uid, action, key) {
   const digest = crypto.createHash('sha256').update(`${uid}:${action}:${key}`).digest('hex')

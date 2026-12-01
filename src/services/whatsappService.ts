@@ -13,8 +13,7 @@ export function normalizeWhatsAppNumber(phone: string | null | undefined): strin
   if (value.includes('+') && !hasPlus) return null
   let digits = value.replace(/\D/g, '')
   if (hasInternationalPrefix) digits = digits.slice(2)
-  else if (hasPlus) digits = digits
-  else if (digits.length === 7 || digits.length === 8) digits = `591${digits}`
+  else if (!hasPlus && (digits.length === 7 || digits.length === 8)) digits = `591${digits}`
 
   if (digits.length < 8 || digits.length > 15 || digits.startsWith('0')) return null
   return digits

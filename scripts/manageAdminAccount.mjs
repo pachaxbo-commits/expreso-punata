@@ -149,6 +149,8 @@ async function main() {
       }
     )
 
+    if (!firestorePatchRes.ok) throw new Error(`No se pudo actualizar el perfil del administrador: HTTP ${firestorePatchRes.status}`)
+
     console.log(`✓ Cuenta de Administrador vinculada con éxito al correo: ${newEmail}`)
     console.log(`  (Se mantiene la trazabilidad histórica completa bajo el UID ${TARGET_ADMIN_UID}).`)
     return

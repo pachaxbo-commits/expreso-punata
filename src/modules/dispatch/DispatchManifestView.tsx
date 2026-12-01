@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import { printEngine } from '../../services/printing/printEngineService.ts'
 import React, { useState, useEffect } from 'react'
@@ -209,9 +210,9 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
       setSuccessMsg(`¡Manifiesto ${res.manifestNumber} generado exitosamente! Total encomiendas: ${res.totalShipments}.`)
       setSelectedShipmentIds([])
       setDepartureNotes('')
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleCreateManifest] Error:', err)
-      setErrorMsg(err.message || 'Error al despachar manifiesto.')
+      setErrorMsg(readableError(err, 'Error al despachar manifiesto.'))
     } finally {
       setLoading(false)
     }
@@ -225,9 +226,9 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
       setLoading(true)
       const res = await driverConfirmCustodyThroughBackend(manifestId, 'Custodia aceptada y carga asegurada')
       setSuccessMsg(`Custodia del viaje ${res.manifestNumber} confirmada. ¡Buen viaje!`)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleDriverAcceptCustody] Error:', err)
-      setErrorMsg(err.message || 'Error al confirmar custodia.')
+      setErrorMsg(readableError(err, 'Error al confirmar custodia.'))
     } finally {
       setLoading(false)
     }
@@ -251,8 +252,8 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
       if (shipment.deliveryType !== 'direct_driver') throw new Error('La modalidad persistida no permite entrega por conductor.')
       if (shipment.status === 'delivered') throw new Error('La encomienda ya fue entregada.')
       setDeliveryShipment(shipment)
-    } catch (err: any) {
-      setErrorMsg(err.message || 'No se pudo abrir la entrega directa.')
+    } catch (err: unknown) {
+      setErrorMsg(readableError(err, 'No se pudo abrir la entrega directa.'))
     } finally {
       setLoading(false)
     }
@@ -262,7 +263,7 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
   const openReceptionModal = (manifest: DispatchManifest) => {
     setSelectedManifestForReception(manifest)
     setReceptionGeneralNotes('')
-    const initialInspections: Record<string, any> = {}
+    const initialInspections: typeof receptionInspections = {}
     manifest.shipmentSummaries?.forEach((s) => {
       initialInspections[s.shipmentId] = {
         receivedPackages: s.packageCount,
@@ -295,9 +296,9 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
       const res = await receiveDispatchManifestThroughBackend(payload)
       setSuccessMsg(`¡Manifiesto ${res.manifestNumber} recibido formalmente en agencia! Discrepancias: ${res.discrepanciesCount}.`)
       setSelectedManifestForReception(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleConfirmReception] Error:', err)
-      setErrorMsg(err.message || 'Error al recibir el manifiesto.')
+      setErrorMsg(readableError(err, 'Error al recibir el manifiesto.'))
     } finally {
       setLoading(false)
     }
@@ -331,9 +332,9 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
       setNewMobileNumber('')
       setNewPlate('')
       setNewVehicleNotes('')
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleSaveVehicle] Error:', err)
-      setErrorMsg(err.message || 'Error al registrar vehículo.')
+      setErrorMsg(readableError(err, 'Error al registrar vehículo.'))
     } finally {
       setLoading(false)
     }
@@ -1026,7 +1027,8 @@ export const DispatchManifestView: React.FC<DispatchManifestViewProps> = ({
                       <select
                         value={insp.condition}
                         onChange={(e) => {
-                          const cond = e.target.value as any
+                          const cond = e.target.value
+                          if (cond !== 'good' && cond !== 'damaged' && cond !== 'missing') return
                           setReceptionInspections((prev) => ({
                             ...prev,
                             [s.shipmentId]: {

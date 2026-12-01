@@ -9,12 +9,28 @@ import { getDefaultPrinter, loadPrinterProfiles } from './printerProfiles.ts'
 import { printViaBrowserDialog, buildDocumentHtml } from '../../adapters/printing/browserDialogPrinterAdapter.ts'
 import { printViaRawBt, isAndroidDevice } from '../../adapters/printing/rawbtPrinterAdapter.ts'
 import { INITIAL_BRANCHES } from '../../domain/expresoPunataConfig.ts'
-import type { Shipment, CashShift, FinancialMovement, DispatchManifest } from '../../types/index.ts'
+import type { Shipment, CashShift, FinancialMovement, DispatchManifest, FixedAsset, DriverCommissionVoucher } from '../../types/index.ts'
+import type { CollectMemberDueResult, UnionLoan, UnionLoanPayment, UnionFine, UnionFinePayment } from '../unionService.ts'
+import type { WorkerPaymentResult } from '../workerService.ts'
+import type { GeneralExpenseResult } from '../expenseService.ts'
+import type { DriverSettlementReceipt } from '../../domain/driverSettlementReceipt.ts'
+import { readableError } from '../../utils/readableError.ts'
 import { reportObservedError } from '../../firebase/observedCallable.ts'
 import { loadShipmentTicketTemplate } from './ticketTemplateService.ts'
 import type { ShipmentTicketTemplate } from './ticketTemplates.ts'
 import { loadDocumentPrintTemplate } from './documentTemplateService.ts'
 import { createDefaultDocumentTemplate, type DocumentPrintTemplate } from './documentTemplates.ts'
+
+type MovementPrintInput = Pick<FinancialMovement, 'branchId' | 'type' | 'amountCents' | 'paymentMethod'> & Partial<FinancialMovement>
+type ShiftPrintInput = Pick<CashShift, 'id' | 'branchId' | 'operatorName' | 'initialCashCents' | 'expectedCashCents'> & Partial<Omit<CashShift, 'breakdown'>> & { breakdown: Partial<CashShift['breakdown']> }
+type SettlementPrintInput = Pick<DriverSettlementReceipt, 'settlementNumber' | 'branchId' | 'driverName' | 'amountCents' | 'shipmentIds'> & Partial<DriverSettlementReceipt> & { id?: string }
+type MemberPrintInput = { fullName: string; memberNumber?: string; phone?: string; ci?: string; category?: string }
+type LoanPrintResult = { payment: UnionLoanPayment; balanceCents: number }
+type FinePrintResult = { payment: UnionFinePayment; balanceCents: number }
+type WorkerPrintInput = Partial<WorkerPaymentResult> & { amountCents: number; amountBob?: number; paymentNumber?: string; workerName?: string; workerCode?: string; workerCi?: string; workerRole?: string; period?: string; registeredByName?: string; receiptNumber?: string }
+type ExpensePrintInput = Partial<GeneralExpenseResult> & { amountCents: number; amountBob?: number; branchId?: string; invoiceOrReceiptNumber?: string; paidAtIso?: string; createdByName?: string; registeredByName?: string; receiptNumber?: string }
+const printPaymentMethod = (value?: string): 'cash' | 'qr' | 'transfer' | 'check' =>
+  value === 'qr' || value === 'transfer' || value === 'check' ? value : 'cash'
 
 export class PrintEngineService {
   private static instance: PrintEngineService
@@ -117,7 +133,9 @@ export class PrintEngineService {
     } catch (error) {
       const incidentId = await reportObservedError(error, { module: 'printing', operation: 'printDocument' })
       if (incidentId && error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-        try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${incidentId})` }) } catch {}
+        try { Object.defineProperty(error, 'message', { configurable: true, value: `${error.message} (Incidencia: ${incidentId})` }) } catch {
+          // Mantener el fallo de impresión original si el mensaje no admite cambios.
+        }
       }
       throw error
     } finally {
@@ -276,14 +294,14 @@ export class PrintEngineService {
         message: `Documento PDF generado y descargado: ${fileName}`,
         dispatchedAtIso: nowIso,
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         success: false,
         jobId,
         connectionType: 'virtual_pdf',
         status: 'failed',
         message: 'Error al generar documento PDF.',
-        errorMessage: err?.message,
+        errorMessage: readableError(err, 'Error de impresión'),
         dispatchedAtIso: nowIso,
       }
     }
@@ -365,7 +383,7 @@ export class PrintEngineService {
         paymentTiming: shipment.paymentTiming,
         paymentStatus: shipment.paymentStatus === 'paid' ? 'paid' : 'pending',
         paymentMethod: shipment.paymentMethod,
-        collectedByDriverUid: (shipment as any).collectedByDriverUid || shipment.driverCustody?.driverUid || shipment.assignedVehicle?.driverUid || null,
+        collectedByDriverUid: shipment.deliveryRecord?.collectedByDriverUid || shipment.driverCustody?.driverUid || shipment.assignedVehicle?.driverUid || null,
       },
       signatures: {
         operatorSignatureName: operatorName,
@@ -382,7 +400,7 @@ export class PrintEngineService {
    * Construye un payload unificado para recibo de cobro en ventanilla.
    */
   public buildFromCashMovement(
-    movement: FinancialMovement,
+    movement: MovementPrintInput,
     operatorName: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === movement.branchId) || INITIAL_BRANCHES[0]
@@ -433,7 +451,7 @@ export class PrintEngineService {
         subtotalBob: amountBob,
         totalBob: amountBob,
         amountCents: movement.amountCents,
-        paymentMethod: movement.paymentMethod === 'none' ? 'cash' : (movement.paymentMethod as any),
+        paymentMethod: movement.paymentMethod === 'none' ? 'cash' : movement.paymentMethod,
         paymentStatus: 'paid',
         paymentConditionLabel,
       },
@@ -445,7 +463,7 @@ export class PrintEngineService {
    * Construye un payload unificado para cierre de turno y arqueo de caja.
    */
   public buildFromCashShift(
-    shift: CashShift,
+    shift: ShiftPrintInput,
     operatorName: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === shift.branchId) || INITIAL_BRANCHES[0]
@@ -502,7 +520,7 @@ export class PrintEngineService {
    * Construye un payload unificado para acta de rendición de cuentas de conductor.
    */
   public buildFromDriverSettlement(
-    settlement: any,
+    settlement: SettlementPrintInput,
     operatorName: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === settlement.branchId) || INITIAL_BRANCHES[0]
@@ -516,7 +534,7 @@ export class PrintEngineService {
       branchName: branch.name,
       branchAddress: branch.address,
       branchPhone: branch.phone,
-      documentNumber: settlement.settlementNumber || settlement.id,
+      documentNumber: settlement.settlementNumber || settlement.id || 'RENDICION-SIN-NUMERO',
       timestampIso: settlement.createdAtIso || new Date().toISOString(),
       operatorName,
       financials: {
@@ -608,8 +626,8 @@ export class PrintEngineService {
    * Construye un payload unificado para recibo de aporte de socio o cuota mensual.
    */
   public buildFromMemberPayment(
-    paymentResult: any,
-    member: any,
+    paymentResult: CollectMemberDueResult,
+    member: MemberPrintInput,
     branchId: string,
     operatorName: string
   ): UnifiedDocumentPayload {
@@ -645,7 +663,7 @@ export class PrintEngineService {
         subtotalBob: amountBob,
         totalBob: amountBob,
         amountCents: paymentResult.amountCents,
-        paymentMethod: paymentResult.paymentMethod || 'cash',
+        paymentMethod: printPaymentMethod(paymentResult.paymentMethod),
         paymentConditionLabel: paymentResult.status === 'paid' ? 'APORTE MENSUAL CANCELADO' : 'PAGO PARCIAL DE APORTE',
       },
       signatures: {
@@ -662,30 +680,30 @@ export class PrintEngineService {
     }
   }
 
-  public buildFromUnionLoanPayment(paymentResult: any, loan: any, member: any, branchId: string, operatorName: string): UnifiedDocumentPayload {
+  public buildFromUnionLoanPayment(paymentResult: LoanPrintResult, loan: Pick<UnionLoan, 'loanNumber' | 'memberNumber' | 'memberName'>, member: MemberPrintInput | undefined, branchId: string, operatorName: string): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((item) => item.id === branchId) || INITIAL_BRANCHES[0]
-    const amountBob = (paymentResult.amountCents || 0) / 100
+    const amountBob = paymentResult.payment.amountCents / 100
     return {
       documentType: 'payment_receipt', title: 'COMPROBANTE DE PAGO DE PRÉSTAMO', subtitle: loan.loanNumber,
       branchId, branchName: branch.name, branchAddress: branch.address, branchPhone: branch.phone,
       documentNumber: paymentResult.payment.receiptNumber, timestampIso: paymentResult.payment.paidAtIso || new Date().toISOString(), operatorName: paymentResult.payment.collectedByName || operatorName,
       recipient: { name: `${member?.memberNumber || loan.memberNumber} - ${member?.fullName || loan.memberName || 'Afiliado'}`, phone: member?.phone },
       items: [{ description: `Pago de cuota del préstamo ${loan.loanNumber}`, quantity: 1, totalBob: amountBob }],
-      financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE PRÉSTAMO' : 'PRÉSTAMO CANCELADO' },
+      financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.payment.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE PRÉSTAMO' : 'PRÉSTAMO CANCELADO' },
       footerNotes: [`Saldo restante: Bs ${(paymentResult.balanceCents / 100).toFixed(2)}`, `Responsable: ${paymentResult.payment.collectedByName || operatorName}`],
     }
   }
 
-  public buildFromUnionFinePayment(paymentResult: any, fine: any, branchId: string, operatorName: string): UnifiedDocumentPayload {
+  public buildFromUnionFinePayment(paymentResult: FinePrintResult, fine: Pick<UnionFine, 'category' | 'reason' | 'memberNumber' | 'memberName'>, branchId: string, operatorName: string): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((item) => item.id === branchId) || INITIAL_BRANCHES[0]
-    const amountBob = (paymentResult.amountCents || 0) / 100
+    const amountBob = paymentResult.payment.amountCents / 100
     return {
       documentType: 'payment_receipt', title: 'COMPROBANTE DE PAGO DE MULTA', subtitle: `${fine.category} · ${fine.reason}`,
       branchId, branchName: branch.name, branchAddress: branch.address, branchPhone: branch.phone,
       documentNumber: paymentResult.payment.receiptNumber, timestampIso: paymentResult.payment.paidAtIso || new Date().toISOString(), operatorName: paymentResult.payment.collectedByName || operatorName,
       recipient: { name: `${fine.memberNumber} - ${fine.memberName}` },
       items: [{ description: `${fine.category}: ${fine.reason}`, quantity: 1, totalBob: amountBob }],
-      financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE MULTA' : 'MULTA CANCELADA' },
+      financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.payment.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE MULTA' : 'MULTA CANCELADA' },
       footerNotes: [`Saldo restante: Bs ${(paymentResult.balanceCents / 100).toFixed(2)}`, `Motivo: ${fine.reason}`],
     }
   }
@@ -697,7 +715,7 @@ export class PrintEngineService {
    * Construye el documento unificado para comprobante de pago de salario o anticipo a trabajador.
    */
   public buildFromWorkerPayment(
-    payment: any,
+    payment: WorkerPrintInput,
     branchId: string,
     operatorName: string
   ): UnifiedDocumentPayload {
@@ -732,7 +750,7 @@ export class PrintEngineService {
         subtotalBob: amountBob,
         totalBob: amountBob,
         amountCents: payment.amountCents || Math.round(amountBob * 100),
-        paymentMethod: payment.paymentMethod || 'cash',
+        paymentMethod: printPaymentMethod(payment.paymentMethod),
         paymentConditionLabel: 'PAGO DE PERSONAL EFECTUADO',
       },
       signatures: {
@@ -751,7 +769,7 @@ export class PrintEngineService {
    * Construye el documento unificado para comprobante oficial de egreso operativo.
    */
   public buildFromGeneralExpense(
-    expense: any,
+    expense: ExpensePrintInput,
     branchId: string,
     operatorName: string
   ): UnifiedDocumentPayload {
@@ -786,7 +804,7 @@ export class PrintEngineService {
         subtotalBob: amountBob,
         totalBob: amountBob,
         amountCents: expense.amountCents || Math.round(amountBob * 100),
-        paymentMethod: expense.paymentMethod || 'cash',
+        paymentMethod: printPaymentMethod(expense.paymentMethod),
         paymentConditionLabel: 'EGRESO OPERATIVO CONTABILIZADO',
       },
       signatures: {
@@ -806,7 +824,7 @@ export class PrintEngineService {
    */
 
   public buildFromCommissionVoucher(
-    voucher: any,
+    voucher: DriverCommissionVoucher & { driverPhone?: string },
     operatorName: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === voucher.branchId) || INITIAL_BRANCHES[0]
@@ -856,7 +874,7 @@ export class PrintEngineService {
   }
 
   public buildFromFixedAssetLabel(
-    asset: any,
+    asset: Pick<FixedAsset, 'assetCode' | 'name' | 'category' | 'physicalLocation' | 'responsiblePersonName' | 'status'> & Partial<FixedAsset>,
     branchId: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === (asset.branchId || branchId)) || INITIAL_BRANCHES[0]

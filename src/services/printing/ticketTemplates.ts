@@ -108,7 +108,7 @@ export function normalizeShipmentTicketTemplate(input: unknown): ShipmentTicketT
         }
       }
     }
-    const shortText = (text: unknown, max: number) => typeof text === 'string' ? text.trim().replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, max) : ''
+    const shortText = (text: unknown, max: number) => typeof text === 'string' ? Array.from(text.trim()).filter(char => { const code = char.charCodeAt(0); return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127) }).join('').slice(0, max) : ''
     return {
       visibleFields,
       order,

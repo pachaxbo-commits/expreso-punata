@@ -16,6 +16,9 @@ dist/
 dist-ssr/
 *.local
 *.tsbuildinfo
+.runtime/
+tmp/
+tests/e2e/audit-evidence/
 
 # Firebase
 .firebase/

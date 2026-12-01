@@ -459,12 +459,11 @@ export async function runControlledPurge(options = {}) {
 
   // Conciliación y post-verificación de erradicación total
   console.log('\nEjecutando post-verificación de conciliación...')
-  let confirmedDeleted = 0
 
   for (const parent of plannedParentDeletions) {
     const checkRes = await fetch(`${baseUrl}/${parent.collection}/${parent.docId}`, { headers })
     if (checkRes.status === 404) {
-      confirmedDeleted++
+      continue
     } else {
       console.error(`[ERROR POST-VERIFICACIÓN]: Documento "${parent.collection}/${parent.docId}" aún responde HTTP ${checkRes.status}`)
       if (options.throwOnError) throw new Error(`Fallo post-verificación: ${parent.collection}/${parent.docId}`)

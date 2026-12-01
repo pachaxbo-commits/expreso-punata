@@ -13,7 +13,7 @@ test('normaliza tarifas en centavos a campos monetarios usados por la administra
     printing: {},
     status: 'configured',
     isOfficial: true,
-  } as any)
+  } as Parameters<typeof normalizeSystemConfig>[0])
   assert.equal(normalized.tariffs.baseFeeBob, 15)
   assert.equal(normalized.tariffs.extraKgRateBob, 2.5)
   assert.equal(normalized.tariffs.homeDeliveryFeeBob, 12)

@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useState, useEffect, useMemo } from 'react'
 import {
@@ -62,6 +63,8 @@ const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   impuestos_tasas: 'Impuestos, Tasas y Patentes',
   otro: 'Otros Egresos Operativos',
 }
+const isRecordKey = <K extends string>(record: Record<K, string>, value: string): value is K => Object.hasOwn(record, value)
+const isOption = <T extends string>(value: string, options: readonly T[]): value is T => options.some(option => option === value)
 
 export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
   currentBranchId,
@@ -274,9 +277,9 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
         joinedAt: new Date().toISOString().slice(0, 10),
         notes: '',
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error registrando trabajador:', err)
-      setErrorMsg(err.message || 'No se pudo registrar el trabajador.')
+      setErrorMsg(readableError(err, 'No se pudo registrar el trabajador.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -325,12 +328,12 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
       try {
         const doc = printEngine.buildFromWorkerPayment(res, currentBranchId, userProfile.fullName)
         await printEngine.printDocument(doc)
-      } catch (printErr: any) {
+      } catch (printErr: unknown) {
         console.warn('Error imprimiendo recibo de nómina:', printErr)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error registrando pago de personal:', err)
-      setErrorMsg(err.message || 'Error al procesar pago de personal.')
+      setErrorMsg(readableError(err, 'Error al procesar pago de personal.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -391,12 +394,12 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
       try {
         const doc = printEngine.buildFromGeneralExpense(res, currentBranchId, userProfile.fullName)
         await printEngine.printDocument(doc)
-      } catch (printErr: any) {
+      } catch (printErr: unknown) {
         console.warn('Error imprimiendo comprobante de egreso:', printErr)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error registrando egreso:', err)
-      setErrorMsg(err.message || 'Error al registrar egreso.')
+      setErrorMsg(readableError(err, 'Error al registrar egreso.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -409,9 +412,9 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
       const doc = printEngine.buildFromWorkerPayment(payment, payment.branchId || currentBranchId, userProfile.fullName)
       await printEngine.printDocument(doc)
       setSuccessMsg(`Recibo ${payment.paymentNumber} enviado a impresión.`)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error imprimiendo recibo:', err)
-      setErrorMsg(`Error de impresión: ${err.message}`)
+      setErrorMsg(`Error de impresión: ${readableError(err, 'No se pudo imprimir.')}`)
     }
   }
 
@@ -422,9 +425,9 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
       const doc = printEngine.buildFromGeneralExpense(expense, expense.branchId || currentBranchId, userProfile.fullName)
       await printEngine.printDocument(doc)
       setSuccessMsg(`Comprobante ${expense.voucherNumber} enviado a impresión.`)
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error imprimiendo comprobante:', err)
-      setErrorMsg(`Error de impresión: ${err.message}`)
+      setErrorMsg(`Error de impresión: ${readableError(err, 'No se pudo imprimir.')}`)
     }
   }
 
@@ -993,7 +996,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newWorkerForm.role}
-                    onChange={(e) => setNewWorkerForm({ ...newWorkerForm, role: e.target.value as any })}
+                    onChange={(e) => {
+                      const role = e.target.value
+                      if (isRecordKey(WORKER_ROLE_LABELS, role)) setNewWorkerForm({ ...newWorkerForm, role })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#064e3b]"
                   >
                     {configuredWorkerRoles.filter(option => option.active || option.id === newWorkerForm.role).map(({ id: rol, label }) => (
@@ -1010,7 +1016,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newWorkerForm.branchId}
-                    onChange={(e) => setNewWorkerForm({ ...newWorkerForm, branchId: e.target.value as any })}
+                    onChange={(e) => {
+                      const branchId = e.target.value
+                      if (isOption(branchId, ['punata', 'cochabamba', 'ambas'] as const)) setNewWorkerForm({ ...newWorkerForm, branchId })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#064e3b]"
                   >
                     <option value="punata">Agencia Punata</option>
@@ -1027,7 +1036,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newWorkerForm.salaryType}
-                    onChange={(e) => setNewWorkerForm({ ...newWorkerForm, salaryType: e.target.value as any })}
+                    onChange={(e) => {
+                      const salaryType = e.target.value
+                      if (isOption(salaryType, ['monthly', 'daily', 'per_task'] as const)) setNewWorkerForm({ ...newWorkerForm, salaryType })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#064e3b]"
                   >
                     <option value="monthly">Salario Mensual Fijo</option>
@@ -1180,7 +1192,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                 </label>
                 <select
                   value={payWorkerForm.paymentMethod}
-                  onChange={(e) => setPayWorkerForm({ ...payWorkerForm, paymentMethod: e.target.value as any })}
+                  onChange={(e) => {
+                    const paymentMethod = e.target.value
+                    if (isOption(paymentMethod, ['cash', 'transfer', 'check'] as const)) setPayWorkerForm({ ...payWorkerForm, paymentMethod })
+                  }}
                   className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600"
                 >
                   <option value="cash">Efectivo de Caja de Ventanilla</option>
@@ -1247,7 +1262,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newExpenseForm.category}
-                    onChange={(e) => setNewExpenseForm({ ...newExpenseForm, category: e.target.value as any })}
+                    onChange={(e) => {
+                      const category = e.target.value
+                      if (isRecordKey(EXPENSE_CATEGORY_LABELS, category)) setNewExpenseForm({ ...newExpenseForm, category })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-rose-600"
                   >
                     {Object.entries(EXPENSE_CATEGORY_LABELS).map(([cat, label]) => (
@@ -1264,7 +1282,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newExpenseForm.branchId}
-                    onChange={(e) => setNewExpenseForm({ ...newExpenseForm, branchId: e.target.value as any })}
+                    onChange={(e) => {
+                      const branchId = e.target.value
+                      if (isOption(branchId, ['punata', 'cochabamba', 'general'] as const)) setNewExpenseForm({ ...newExpenseForm, branchId })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-rose-600"
                   >
                     <option value="punata">Agencia Punata</option>
@@ -1311,7 +1332,10 @@ export const WorkersAndExpensesView: React.FC<WorkersAndExpensesViewProps> = ({
                   </label>
                   <select
                     value={newExpenseForm.paymentMethod}
-                    onChange={(e) => setNewExpenseForm({ ...newExpenseForm, paymentMethod: e.target.value as any })}
+                    onChange={(e) => {
+                      const paymentMethod = e.target.value
+                      if (isOption(paymentMethod, ['cash', 'transfer', 'qr'] as const)) setNewExpenseForm({ ...newExpenseForm, paymentMethod })
+                    }}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-rose-600"
                   >
                     <option value="cash">Efectivo</option>

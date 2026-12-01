@@ -80,9 +80,9 @@ export const DemoView: React.FC = () => {
     onNavigateToTab: (tabId) => { if (tabId === 'shipment-custody' && demoUserProfile.role === 'conductor') setActiveTab('shipments'); else if (canAccess(tabId)) setActiveTab(tabId) },
     simplifiedTransfer: true,
     onSetSubTab: (module, subTabId) => {
-      if (module === 'manifests') setManifestSubTab(subTabId as any)
-      if (module === 'assets') setAssetSubTab(subTabId as any)
-      if (module === 'config') setConfigSubTab(subTabId as any)
+      if (module === 'manifests' && (subTabId === 'manifests' || subTabId === 'commisiones')) setManifestSubTab(subTabId)
+      if (module === 'assets' && (subTabId === 'fixed' || subTabId === 'consumables')) setAssetSubTab(subTabId)
+      if (module === 'config' && (subTabId === 'users' || subTabId === 'general' || subTabId === 'tariffs' || subTabId === 'printers')) setConfigSubTab(subTabId)
     },
   })
 

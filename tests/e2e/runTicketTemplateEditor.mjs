@@ -26,7 +26,7 @@ await db.collection('users').doc(user.uid).set({ uid: user.uid, email, fullName:
 const previewArgs = ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4192', '--strictPort']
 if (process.env.E2E_DIST_DIR) previewArgs.push('--outDir', process.env.E2E_DIST_DIR)
 const preview = spawn(process.execPath, previewArgs, { stdio: 'ignore' })
-const browser = await chromium.launch({ channel: 'chrome', headless: true })
+const browser = await chromium.launch({ channel: 'chrome', headless: true, env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
   await page.addInitScript(() => {

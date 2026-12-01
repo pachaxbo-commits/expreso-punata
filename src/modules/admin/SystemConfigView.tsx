@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/readableError.ts'
 import React, { useState, useEffect } from 'react'
 import {
   Building2,
@@ -25,7 +26,7 @@ interface SystemConfigViewProps {
   currentUser: UserProfile
 }
 
-export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ currentUser: _currentUser, sections, hideVersionedIdentity = false }) => {
+export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ sections, hideVersionedIdentity = false }) => {
   const [config, setConfig] = useState<SystemConfig>(BLANK_UNCONFIGURED_TEMPLATE)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -58,10 +59,10 @@ export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ currentUser:
         setConfigStatus('configured')
         setFeedback(null)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cargando configuración:', err)
       setConfigStatus('error')
-      setFeedback({ type: 'error', message: err.message || 'Error al cargar la configuración oficial.' })
+      setFeedback({ type: 'error', message: readableError(err, 'Error al cargar la configuración oficial.') })
     } finally {
       setLoading(false)
     }
@@ -106,9 +107,9 @@ export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ currentUser:
       setConfig(res.config)
       setConfigStatus('configured')
       setFeedback({ type: 'success', message: '¡Configuración oficial guardada exitosamente en Cloud Firestore!' })
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error guardando configuración:', err)
-      setFeedback({ type: 'error', message: err.message || 'Error al guardar la configuración.' })
+      setFeedback({ type: 'error', message: readableError(err, 'Error al guardar la configuración.') })
     } finally {
       setSaving(false)
     }
@@ -203,21 +204,21 @@ export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ currentUser:
 
       {/* Navegación por Secciones */}
       <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm flex flex-wrap gap-1 text-xs">
-        {[
+        {([
           { id: 'company', label: 'Empresa / Identidad', icon: Building2 },
           { id: 'branches', label: 'Sucursales / Agencias', icon: MapPin },
           { id: 'tariffs', label: 'Tarifario Sugerido', icon: Receipt },
           { id: 'commissions', label: 'Comisiones Conductor', icon: Coins },
           { id: 'dues', label: 'Aportes de Socios', icon: Sparkles },
           { id: 'printing', label: 'Impresión y Tickets', icon: Printer },
-        ].filter(tab => !sections || sections.includes(tab.id as ConfigSection)).map((tab) => {
+        ] as { id: ConfigSection; label: string; icon: typeof Building2 }[]).filter(tab => !sections || sections.includes(tab.id)).map((tab) => {
           const Icon = tab.icon
           const isActive = activeSection === tab.id
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveSection(tab.id as any)}
+              onClick={() => setActiveSection(tab.id)}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
                 isActive ? 'bg-[#064e3b] text-white shadow' : 'text-slate-600 hover:bg-slate-100'
               }`}
@@ -503,7 +504,7 @@ export const SystemConfigView: React.FC<SystemConfigViewProps> = ({ currentUser:
                       ...config,
                       commissions: {
                         ...config.commissions,
-                        defaultType: e.target.value as any,
+                        defaultType: e.target.value === 'fixed_per_shipment' ? 'fixed_per_shipment' : 'percentage',
                       },
                     })
                   }

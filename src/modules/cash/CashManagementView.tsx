@@ -1,5 +1,6 @@
 import { isOperationalAdmin } from '../auth/operationalRoles'
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import type { QueryDocumentSnapshot } from 'firebase/firestore'
 import {
   Wallet,
   Truck,
@@ -34,10 +35,21 @@ import {
 import { CashTicket80mm } from './CashTicket80mm.tsx'
 import { DriverSettlementModal } from './DriverSettlementModal.tsx'
 
+export type CashShiftAvailability = 'loading' | 'open' | 'closed' | 'error'
+
 interface CashManagementViewProps {
   currentUser: UserProfile
   currentBranch: Branch
   onNavigateToShipments?: () => void
+  autoOpenShiftForShipment?: boolean
+  onShipmentCashShiftOpened?: (shift: CashShift) => void
+  onShipmentCashShiftOpenCancelled?: () => void
+}
+
+interface CounterCashShiftProps {
+  currentUser: UserProfile
+  currentBranch: Branch
+  onShiftAvailabilityChange?: (availability: CashShiftAvailability) => void
 }
 
 // Denominaciones oficiales de moneda en Bolivia
@@ -58,6 +70,9 @@ const BOLIVIAN_DENOMINATIONS = [
 export const CashManagementView: React.FC<CashManagementViewProps> = ({
   currentUser,
   currentBranch,
+  autoOpenShiftForShipment = false,
+  onShipmentCashShiftOpened,
+  onShipmentCashShiftOpenCancelled,
 }) => {
   // Estado reactivo del turno activo y movimientos
   const [activeShift, setActiveShift] = useState<CashShift | null>(null)
@@ -73,7 +88,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'active' | 'history'>('active')
   const [historyBranch, setHistoryBranch] = useState<string>(currentBranch.id)
   const [historyPage, setHistoryPage] = useState<number>(1)
-  const [cursorStack, setCursorStack] = useState<(any | null)[]>([null])
+  const [cursorStack, setCursorStack] = useState<(QueryDocumentSnapshot | null)[]>([null])
   const [hasNextPage, setHasNextPage] = useState<boolean>(false)
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false)
   const historyPageSize = 10
@@ -87,6 +102,8 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
 
   // Mensajes de error / éxito
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const autoOpenHandledRef = useRef(false)
+  const autoOpenModalRef = useRef(false)
 
   // 1. Suscripción en tiempo real al turno activo
   useEffect(() => {
@@ -106,6 +123,22 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     return () => unsubscribe()
   }, [currentUser.uid, currentBranch.id])
 
+  useEffect(() => {
+    if (!autoOpenShiftForShipment) {
+      autoOpenHandledRef.current = false
+      return
+    }
+    if (isLoading || autoOpenHandledRef.current) return
+
+    autoOpenHandledRef.current = true
+    if (activeShift) {
+      onShipmentCashShiftOpened?.(activeShift)
+      return
+    }
+    autoOpenModalRef.current = true
+    setIsOpenShiftModalOpen(true)
+  }, [activeShift, autoOpenShiftForShipment, isLoading, onShipmentCashShiftOpened])
+
   // 2. Suscripción en tiempo real a los movimientos del turno activo
   useEffect(() => {
     if (!activeShift?.id) {
@@ -122,10 +155,10 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
       (err) => console.error('Error al suscribir a movimientos:', err)
     )
     return () => unsubscribe()
-  }, [activeShift?.id])
+  }, [activeShift?.id, currentBranch.id])
 
   // 3. Consulta paginada real de turnos de la sucursal mediante cursores (orderBy openedAt desc + startAfter)
-  const loadHistoryPage = async (pageIndex: number, cursor: any | null) => {
+  const loadHistoryPage = useCallback(async (pageIndex: number, cursor: QueryDocumentSnapshot | null) => {
     setIsLoadingHistory(true)
     try {
       const res = await fetchBranchShiftsPage(
@@ -148,13 +181,13 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     } finally {
       setIsLoadingHistory(false)
     }
-  }
+  }, [historyBranch, currentUser.role, currentUser.uid])
 
   useEffect(() => {
     setHistoryPage(1)
     setCursorStack([null])
     loadHistoryPage(1, null)
-  }, [historyBranch])
+  }, [historyBranch, loadHistoryPage])
 
   const handleNextPage = () => {
     const nextCursor = cursorStack[historyPage]
@@ -811,11 +844,20 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
       {isOpenShiftModalOpen && (
         <OpenShiftModal
           currentBranch={currentBranch}
-          onClose={() => setIsOpenShiftModalOpen(false)}
+          onClose={() => {
+            setIsOpenShiftModalOpen(false)
+            if (autoOpenModalRef.current) {
+              autoOpenModalRef.current = false
+              onShipmentCashShiftOpenCancelled?.()
+            }
+          }}
           onSuccess={(shift) => {
+            const openedForShipment = autoOpenModalRef.current
+            autoOpenModalRef.current = false
             setActiveShift(shift)
             setIsOpenShiftModalOpen(false)
             showFeedback('success', `Turno ${shift.shiftNumber || shift.id} abierto correctamente.`)
+            if (openedForShipment) onShipmentCashShiftOpened?.(shift)
           }}
         />
       )}
@@ -878,16 +920,29 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
  * SUBCOMPONENTE: OpenShiftModal (Apertura de Turno con Fondo Inicial)
  * =============================================================================
  */
-export function CounterCashShift({ currentUser, currentBranch }: CashManagementViewProps) {
+export function CounterCashShift({ currentUser, currentBranch, onShiftAvailabilityChange }: CounterCashShiftProps) {
   const [shift, setShift] = useState<CashShift | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [modal, setModal] = useState<'open' | 'close' | null>(null)
   const [receipt, setReceipt] = useState<CashShift | null>(null)
+  const availabilityCallbackRef = useRef(onShiftAvailabilityChange)
 
-  useEffect(() => subscribeActiveCashShift(currentUser.uid, currentBranch.id, value => {
-    setShift(value)
-    setStatus('ready')
-  }, () => setStatus('error')), [currentUser.uid, currentBranch.id])
+  useEffect(() => {
+    availabilityCallbackRef.current = onShiftAvailabilityChange
+  }, [onShiftAvailabilityChange])
+
+  useEffect(() => {
+    setStatus('loading')
+    availabilityCallbackRef.current?.('loading')
+    return subscribeActiveCashShift(currentUser.uid, currentBranch.id, value => {
+      setShift(value)
+      setStatus('ready')
+      availabilityCallbackRef.current?.(value ? 'open' : 'closed')
+    }, () => {
+      setStatus('error')
+      availabilityCallbackRef.current?.('error')
+    })
+  }, [currentUser.uid, currentBranch.id])
 
   return (
     <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
@@ -905,9 +960,9 @@ export function CounterCashShift({ currentUser, currentBranch }: CashManagementV
         </button>
       )}
       {modal === 'open' && <OpenShiftModal currentBranch={currentBranch} onClose={() => setModal(null)}
-        onSuccess={value => { setShift(value); setModal(null) }} />}
+        onSuccess={value => { setShift(value); setStatus('ready'); setModal(null); availabilityCallbackRef.current?.('open') }} />}
       {modal === 'close' && shift && <CloseShiftModal shift={shift} onClose={() => setModal(null)}
-        onSuccess={value => { setShift(null); setModal(null); setReceipt(value) }} />}
+        onSuccess={value => { setShift(null); setStatus('ready'); setModal(null); setReceipt(value); availabilityCallbackRef.current?.('closed') }} />}
       {receipt && <CashTicket80mm shift={receipt} onClose={() => setReceipt(null)} />}
     </section>
   )

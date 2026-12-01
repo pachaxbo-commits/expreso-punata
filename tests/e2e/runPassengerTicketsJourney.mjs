@@ -52,7 +52,13 @@ async function run() {
   const evidenceDir = process.env.E2E_EVIDENCE_DIR || path.resolve('tmp/passenger-tickets')
   fs.mkdirSync(evidenceDir, { recursive: true })
   const server = await startStaticServer()
-  const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: true })
+  const browser = await chromium.launch({
+    executablePath: process.env.E2E_BROWSER_EXECUTABLE || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    headless: true,
+    env: process.env.E2E_BROWSER_USERPROFILE
+      ? { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE }
+      : process.env,
+  })
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const errors = []
@@ -94,6 +100,7 @@ async function run() {
     await page.getByText(operation.data().operationNumber, { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Reimprimir (duplicado)' }).click()
     const reprint = page.frameLocator('iframe[title="Vista previa de los dos comprobantes"]')
+    await reprint.getByText('DUPLICADO · REIMPRESIÓN').first().waitFor()
     assert.equal(await reprint.getByText('DUPLICADO · REIMPRESIÓN').count(), 2)
     await page.getByRole('button', { name: 'Cerrar comprobantes' }).click()
 

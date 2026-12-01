@@ -113,7 +113,15 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
     // mobile navigation drawer). Measure again after its short transition so
     // the spotlight does not remain at the drawer's previous, off-screen rect.
     targetSettleTimer = window.setTimeout(updateRect, 220)
-    window.addEventListener('resize', updateRect)
+    const handleResize = () => {
+      const targetEl = document.querySelector<HTMLElement>(step.target) || (step.fallbackTarget ? document.querySelector<HTMLElement>(step.fallbackTarget) : null)
+      const bounds = targetEl?.getBoundingClientRect()
+      if (bounds && (bounds.top >= window.innerHeight || bounds.bottom <= 0)) {
+        targetEl?.scrollIntoView({ block: 'center', behavior: 'auto' })
+      }
+      updateRect()
+    }
+    window.addEventListener('resize', handleResize)
     const handleScroll = () => {
       updateRect()
       if (scrollSettleTimer) window.clearTimeout(scrollSettleTimer)
@@ -128,7 +136,7 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
       if (timeoutId) window.clearTimeout(timeoutId)
       if (scrollSettleTimer) window.clearTimeout(scrollSettleTimer)
       if (targetSettleTimer) window.clearTimeout(targetSettleTimer)
-      window.removeEventListener('resize', updateRect)
+      window.removeEventListener('resize', handleResize)
       window.removeEventListener('scroll', handleScroll, true)
       observer.disconnect()
     }
@@ -145,9 +153,9 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
   const windowH = typeof window !== 'undefined' ? window.innerHeight : 768
   const windowW = typeof window !== 'undefined' ? window.innerWidth : 1366
 
-  let computedTop = 80
-  let computedLeft = 24
-  let cardMaxHeight = Math.min(windowH - 32, 580)
+  let computedTop: number
+  let computedLeft: number
+  let cardMaxHeight: number
 
   if (targetRect) {
     const spaceBelow = windowH - (targetRect.bottom + 12)

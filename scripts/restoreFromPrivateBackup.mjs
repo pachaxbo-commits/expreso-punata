@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { canonicalizeValue, computeCanonicalHash, deepCompareFields } from './controlledFirestorePurge.mjs'
+import { deepCompareFields } from './controlledFirestorePurge.mjs'
 
 export const TARGET_PROJECT_ID = 'expreso-punata-dev'
 export const TARGET_DATABASE_ID = '(default)'

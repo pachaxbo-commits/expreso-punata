@@ -3,6 +3,7 @@ import { doc } from 'firebase/firestore'
 import { getDoc } from '../firebase/observedFirestore.ts'
 import { functions, db } from '../firebase/config.ts'
 import type { SystemConfig, SystemConfigResponse } from '../types/index.ts'
+import { readableError } from '../utils/readableError.ts'
 
 export const BLANK_UNCONFIGURED_TEMPLATE: SystemConfig = {
   id: 'expreso_punata',
@@ -74,7 +75,7 @@ export async function fetchSystemConfig(): Promise<SystemConfigResponse> {
     const fn = httpsCallable<void, SystemConfigResponse>(functions, 'getSystemConfig')
     const res = await fn()
     return res.data
-  } catch (fnErr: any) {
+  } catch (fnErr: unknown) {
     try {
       const snap = await getDoc(doc(db, 'system_config', 'expreso_punata'))
       if (snap.exists()) {
@@ -108,7 +109,7 @@ export async function fetchSystemConfig(): Promise<SystemConfigResponse> {
           message: 'Configuración oficial pendiente de registro por la Administración.',
         }
       }
-    } catch (dbErr: any) {
+    } catch (dbErr: unknown) {
       console.warn('[configService] Error al conectar con Firestore:', dbErr)
       return {
         success: false,
@@ -116,7 +117,7 @@ export async function fetchSystemConfig(): Promise<SystemConfigResponse> {
         isOfficial: false,
         isDefault: false,
         config: null,
-        error: dbErr?.message || fnErr?.message || 'Error de conexión o permisos al cargar configuración oficial.',
+        error: readableError(dbErr, readableError(fnErr, 'Error de conexión o permisos al cargar configuración oficial.')),
       }
     }
   }

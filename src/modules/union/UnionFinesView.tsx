@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, PlusCircle, Printer, RefreshCw } from 'lucide-react'
 import type { UnionMember } from '../../types/index.ts'
 import { formatCurrencyBob, parseBobToCents } from '../../domain/parcelEngine.ts'
 import { collectUnionFinePaymentThroughBackend, createUnionFineThroughBackend, listUnionFinesThroughBackend, type UnionFine, type UnionFineCategory } from '../../services/unionService.ts'
 import type { CashShift } from '../../types/index.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
+import { readableError } from '../../utils/readableError.ts'
 
 const categories: Array<{ value: UnionFineCategory; label: string }> = [
   { value: 'transporte', label: 'Transporte' }, { value: 'conflictos', label: 'Conflictos' },
@@ -24,16 +25,16 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
   const [paymentAmount, setPaymentAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qr' | 'transfer'>('cash')
   const [paymentNotes, setPaymentNotes] = useState('')
-  const [completedPayment, setCompletedPayment] = useState<{ result: any; fine: UnionFine } | null>(null)
+  const [completedPayment, setCompletedPayment] = useState<{ result: Awaited<ReturnType<typeof collectUnionFinePaymentThroughBackend>>; fine: UnionFine } | null>(null)
   const operationRef = useRef<{ fingerprint: string; key: string } | null>(null)
   const [form, setForm] = useState({ memberId: '', category: 'transporte' as UnionFineCategory, reason: '', description: '', date: new Date().toLocaleDateString('en-CA'), amount: '', notes: '' })
-  const reload = async () => {
+  const reload = useCallback(async () => {
     setLoading(true); setError('')
     try { setFines(await listUnionFinesThroughBackend({ ...(memberFilter ? { memberId: memberFilter } : {}), ...(categoryFilter ? { category: categoryFilter as UnionFineCategory } : {}), ...(statusFilter !== 'all' ? { status: statusFilter } : {}) })) }
-    catch (e: any) { setError(e?.message || 'No se pudieron consultar las multas.') }
+    catch (e: unknown) { setError(readableError(e, 'No se pudieron consultar las multas.')) }
     finally { setLoading(false) }
-  }
-  useEffect(() => { void reload() }, [memberFilter, categoryFilter, statusFilter])
+  }, [memberFilter, categoryFilter, statusFilter])
+  useEffect(() => { void reload() }, [reload])
   const filtered = fines
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setSaving(true); setError(''); setNotice('')
@@ -44,7 +45,7 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
       setNotice(`Multa ${fine.fineNumber} registrada como pendiente.`)
       setForm((current) => ({ ...current, reason: '', description: '', amount: '', notes: '' }))
       await reload()
-    } catch (e: any) { setError(e?.message || 'No se pudo registrar la multa.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo registrar la multa.')) }
     finally { setSaving(false) }
   }
   const submitPayment = async (event: React.FormEvent, fine: UnionFine) => {
@@ -62,7 +63,7 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
       setFines((current) => current.map((item) => item.id === fine.id ? { ...item, paidCents: result.paidCents, balanceCents: result.balanceCents, status: result.status, payments: [...(item.payments || []), result.payment] } : item))
       setNotice(`Pago ${result.payment.receiptNumber} confirmado. Saldo: ${formatCurrencyBob(result.balanceCents, true)}.`)
       setPaymentAmount(''); setPaymentNotes(''); setPayingFineId(null); operationRef.current = null
-    } catch (e: any) { setError(e?.message || 'No se pudo confirmar el pago. Puede reintentar la misma operación.') }
+    } catch (e: unknown) { setError(readableError(e, 'No se pudo confirmar el pago. Puede reintentar la misma operación.')) }
     finally { setSaving(false) }
   }
   return <div className="space-y-4">

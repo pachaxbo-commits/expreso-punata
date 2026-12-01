@@ -13,8 +13,7 @@ import path from 'node:path'
 import http from 'node:http'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
-import { getStorage } from 'firebase-admin/storage'
+import { getFirestore } from 'firebase-admin/firestore'
 import { chromium } from 'playwright-core'
 
 if (getApps().length === 0) {
@@ -23,7 +22,6 @@ if (getApps().length === 0) {
 
 const db = getFirestore()
 const authAdmin = getAuth()
-const storage = getStorage()
 const e2eTestPassword = process.env.E2E_TEST_PASSWORD || 'AuditLocal!2026'
 
 // Dynamic import of backend Cloud Functions
@@ -38,8 +36,6 @@ const {
   assignShipmentStorage,
   deliverShipment,
   manageShelf,
-  settleDriverCash,
-  getDriverCustodyBalance,
   accrueDriverCommission,
   settleDriverCommission,
   manageConsumable,
@@ -227,6 +223,8 @@ async function runJourney() {
     },
   })
   assert.equal(ship1Res.success, true)
+  assert.equal(ship1Res.shipment.originCity, 'Punata')
+  assert.equal(ship1Res.shipment.destinationCity, 'Cochabamba')
   const ship1Code = ship1Res.trackingCode
   assert.match(ship1Code, /^PUN2026\d{5}$/, 'La guía debe ser alfanumérica limpia sin guiones')
   console.log(`   ✓ Guía 1 creada: ${ship1Code} (Bs 20.00 cobrado en efectivo en origen)`)
@@ -251,6 +249,8 @@ async function runJourney() {
     },
   })
   assert.equal(ship2Res.success, true)
+  assert.equal(ship2Res.shipment.originCity, 'Punata')
+  assert.equal(ship2Res.shipment.destinationCity, 'Cochabamba')
   const ship2Code = ship2Res.trackingCode
   assert.match(ship2Code, /^PUN2026\d{5}$/, 'La guía debe ser alfanumérica limpia')
   console.log(`   ✓ Guía 2 creada: ${ship2Code} (Bs 10.00 por cobrar en destino / COD)\n`)
@@ -532,17 +532,19 @@ async function runJourney() {
   const evidenceDir = process.env.E2E_EVIDENCE_DIR || path.resolve('tmp/e2e-evidence')
   if (!fs.existsSync(evidenceDir)) fs.mkdirSync(evidenceDir, { recursive: true })
 
-  const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  const browser = await chromium.launch({
+  const chromePath = process.env.E2E_BROWSER_EXECUTABLE || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  const profileDir = fs.mkdtempSync(path.join(evidenceDir, 'journey-profile-'))
+  const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: chromePath,
     headless: true,
+    viewport: { width: 1366, height: 768 },
+    env: process.env.E2E_BROWSER_USERPROFILE
+      ? { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE }
+      : process.env,
   })
 
   try {
-    const context = await browser.newContext({
-      viewport: { width: 1366, height: 768 },
-    })
-    const page = await context.newPage()
+    const page = context.pages()[0] || await context.newPage()
 
     // Navegar y autenticar a través del formulario oficial sin inyecciones mock
     await page.goto('http://127.0.0.1:4173', { waitUntil: 'domcontentloaded' })
@@ -584,7 +586,7 @@ async function runJourney() {
     console.log('   ✓ Captura 49: Mobile operativa guardada.')
 
   } finally {
-    await browser.close()
+    await context.close()
     server.close()
   }
 
