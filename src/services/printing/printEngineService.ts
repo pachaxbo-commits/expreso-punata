@@ -8,7 +8,7 @@ import type {
 import { getDefaultPrinter, loadPrinterProfiles } from './printerProfiles.ts'
 import { printViaBrowserDialog, buildDocumentHtml } from '../../adapters/printing/browserDialogPrinterAdapter.ts'
 import { printViaRawBt, isAndroidDevice } from '../../adapters/printing/rawbtPrinterAdapter.ts'
-import { INITIAL_BRANCHES } from '../../domain/expresoPunataConfig.ts'
+import { EXPRESO_PUNATA_LOGO_PATH, INITIAL_BRANCHES, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../../domain/expresoPunataConfig.ts'
 import type { Shipment, CashShift, FinancialMovement, DispatchManifest, FixedAsset, DriverCommissionVoucher } from '../../types/index.ts'
 import type { CollectMemberDueResult, UnionLoan, UnionLoanPayment, UnionFine, UnionFinePayment } from '../unionService.ts'
 import type { WorkerPaymentResult } from '../workerService.ts'
@@ -145,12 +145,23 @@ export class PrintEngineService {
 
   private async withOfficialPresentation(doc: UnifiedDocumentPayload): Promise<UnifiedDocumentPayload> {
     const branch = INITIAL_BRANCHES.find((b) => b.id === doc.branchId) || INITIAL_BRANCHES[0]
+    const isShipmentGuide = doc.documentType === 'shipment_guide'
+    const officialGuideBranch = OFFICIAL_AGENCY_CONTACTS.find(agency => agency.id === doc.branchId)
 
     const fallback = {
       ...doc,
       branchName: doc.branchName || branch.name,
-      branchAddress: doc.branchAddress || branch.address,
-      branchPhone: doc.branchPhone || branch.phone,
+      branchAddress: isShipmentGuide ? officialGuideBranch?.address || branch.address : doc.branchAddress || branch.address,
+      branchPhone: isShipmentGuide ? officialGuideBranch?.phone || branch.phone : doc.branchPhone || branch.phone,
+      ...(isShipmentGuide && {
+        logoUrl: EXPRESO_PUNATA_LOGO_PATH,
+        guideAgencyAddresses: OFFICIAL_AGENCY_CONTACTS.map(agency => ({
+          name: agency.name,
+          address: agency.address,
+          phone: agency.phone,
+        })),
+        guideMobilePhones: [...OFFICIAL_MOBILE_PHONES],
+      }),
     }
 
     const { fetchSystemConfig } = await import('../configService.ts')
@@ -164,16 +175,10 @@ export class PrintEngineService {
       return {
         ...fallback,
         companyName: company?.tradeName || fallback.companyName,
-        logoUrl: company?.logoUrl || fallback.logoUrl,
+        logoUrl: doc.documentType === 'shipment_guide' ? EXPRESO_PUNATA_LOGO_PATH : company?.logoUrl || fallback.logoUrl,
         branchName: officialBranch?.name || fallback.branchName,
-        branchAddress: officialBranch?.address ?? fallback.branchAddress,
-        branchPhone: officialBranch?.phone ?? fallback.branchPhone,
-        ...(doc.documentType === 'shipment_guide' && {
-          guideAgencyAddresses: INITIAL_BRANCHES.map(agency => ({
-            name: branches?.[agency.id]?.name?.trim() || agency.name,
-            address: branches?.[agency.id]?.address?.trim() || '',
-          })).filter(agency => agency.address),
-        }),
+        branchAddress: doc.documentType === 'shipment_guide' ? officialGuideBranch?.address || fallback.branchAddress : officialBranch?.address ?? fallback.branchAddress,
+        branchPhone: doc.documentType === 'shipment_guide' ? officialGuideBranch?.phone || fallback.branchPhone : officialBranch?.phone ?? fallback.branchPhone,
         footerNotes: [...new Set([...(doc.footerNotes || []), company?.legalNotice, moduleNotice].filter((note): note is string => Boolean(note)))],
       }
     }

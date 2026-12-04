@@ -12,7 +12,7 @@ const harnessPath = path.join(outputDir, 'shipment-guide-harness.html')
 writeFileSync(harnessPath, `<!doctype html><html><body><script>window.addEventListener('error', event => window.auditError = event.message); window.addEventListener('unhandledrejection', event => window.auditError = String(event.reason));</script><script type="module">
 import jsPDF from 'jspdf'
 import QRCode from 'qrcode'
-import { generateShipmentGuidePdf } from '/src/services/pdfService.ts'
+import { containedImageSize, generateShipmentGuidePdf } from '/src/services/pdfService.ts'
 
 const textCalls = []
 const originalText = jsPDF.prototype.text
@@ -27,7 +27,6 @@ jsPDF.prototype.text = function (text, x, y, options, ...rest) {
   textCalls.push({ text: joined, x, y, leftX, widthMm, heightMm, align })
   return originalText.call(this, text, x, y, options, ...rest)
 }
-
 let qrPayload = ''
 const originalQr = QRCode.toDataURL
 QRCode.toDataURL = async function (value, ...args) { qrPayload = String(value); return originalQr.call(this, value, ...args) }
@@ -43,12 +42,17 @@ const shipment = {
   finalAmountCents: 4200, paymentTiming: 'origin_paid', paymentStatus: 'paid', paymentMethod: 'cash',
 }
 
-const pdfBlob = await generateShipmentGuidePdf(shipment, '70000099')
+const pdfBlob = await generateShipmentGuidePdf(shipment)
+const originalLogo = new Image()
+originalLogo.src = '/brand/expreso-punata-logo.webp'
+await originalLogo.decode()
 const bytes = new Uint8Array(await pdfBlob.arrayBuffer())
 window.auditResult = {
   pdfBase64: btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')),
   mimeType: pdfBlob.type,
   textCalls,
+  logoSize: containedImageSize(originalLogo.naturalWidth, originalLogo.naturalHeight, 20, 20),
+  logoSourceDimensions: { width: originalLogo.naturalWidth, height: originalLogo.naturalHeight },
   qrPayload,
 }
 </script></body></html>`)
@@ -80,11 +84,16 @@ try {
 
   const text = rawPdf
   for (const expected of [
-    'PUN-TEST-2026-0001', '70000099', 'Remitente de Prueba', '70000001', '10000001',
+    'PUN-TEST-2026-0001', 'Remitente de Prueba', '70000001', '10000001',
     'Punata', 'Destinataria Ficticia', '70000002', '20000002', 'Cochabamba',
+    'Calle Bolívar y Antofagasta.', '4577050', 'Av. República, esquina Guayaramerín.', '4569662',
+    '67401648', '68581654', '67402367',
     'Bs. 25,00', 'Bs. 5,00', 'Bs. 12,00', 'Bs. 42,00', 'PAGADO EN ORIGEN',
     'DOCUMENTO OPERATIVO INTERNO', 'NO CONSTITUYE FACTURA FISCAL',
   ]) assert.ok(text.includes(expected), `el PDF debe incluir ${expected}`)
+  assert.ok(Math.abs(result.logoSize.width / result.logoSize.height - result.logoSourceDimensions.width / result.logoSourceDimensions.height) < 0.000001, 'la colocación conserva la proporción original del logo')
+  assert.ok(rawPdf.includes(`/Width ${result.logoSourceDimensions.width}`) && rawPdf.includes(`/Height ${result.logoSourceDimensions.height}`), 'el PDF contiene la imagen original a su resolución fuente')
+  assert.ok((rawPdf.match(/\/Subtype \/Image\b/g) || []).length >= 2, 'el PDF incluye el logo y el QR')
   assert.ok(!text.includes('DOCUMENTO DE PRUEBA EN DESARROLLO'))
 
   const textBlocks = [...rawPdf.matchAll(/BT([\s\S]*?)ET/g)].map((match) => match[1]).filter((block) => block.includes('Tj'))
@@ -142,9 +151,11 @@ try {
     bytes: pdfBytes.length,
     pages: 1,
     pageFormat: 'A5 portrait',
-    textFieldsChecked: 15,
+    textFieldsChecked: 21,
     qrPayload: result.qrPayload,
     imageObjects: (pdfBytes.toString('latin1').match(/\/Subtype \/Image\b/g) || []).length,
+    logoSourceDimensions: result.logoSourceDimensions,
+    logoRenderedAspectRatio: Number((result.logoSize.width / result.logoSize.height).toFixed(6)),
     parsedTextPlacements: placements.length,
     overlapCount: overlaps.length,
     outOfBoundsTextCount: outOfBounds.length,

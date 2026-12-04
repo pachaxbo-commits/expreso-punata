@@ -41,6 +41,24 @@ test('preview renderer escapes custom text and synthetic content, keeps legal an
   assert.match(html, /data:image\/png;base64,/)
 })
 
+test('legacy ticket guide preview uses the original logo and official contacts in both copies', async () => {
+  const doc = createSyntheticShipmentTicket()
+  doc.logoUrl = '/brand/expreso-punata-logo.webp'
+  doc.guideAgencyAddresses = [
+    { name: 'Oficina Punata', address: 'Calle Bolívar y Antofagasta.', phone: '4577050' },
+    { name: 'Oficina Cochabamba', address: 'Av. República, esquina Guayaramerín.', phone: '4569662' },
+  ]
+  doc.guideMobilePhones = ['67401648', '68581654', '67402367']
+  const template = normalizeShipmentTicketTemplate({ ...DEFAULT_SHIPMENT_TICKET_TEMPLATE, secondCopyEnabled: true })
+  const html = await buildShipmentTicketTemplateHtml(doc, '80mm', template, { includeLogo: true })
+  assert.equal((html.match(/src="\/brand\/expreso-punata-logo\.webp"/g) || []).length, 2)
+  assert.equal((html.match(/Calle Bolívar y Antofagasta\./g) || []).length, 2)
+  assert.equal((html.match(/Av\. República, esquina Guayaramerín\./g) || []).length, 2)
+  assert.equal((html.match(/67401648 · 68581654 · 67402367/g) || []).length, 2)
+  assert.match(html, /DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL/)
+  assert.doesNotMatch(html, /72 horas|HORARIOS DE ATENCIÓN/)
+})
+
 test('preview honors field visibility, order, no-QR setting, and 80 mm paper', async () => {
   const template = normalizeShipmentTicketTemplate({
     ...DEFAULT_SHIPMENT_TICKET_TEMPLATE,

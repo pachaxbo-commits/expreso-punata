@@ -12,6 +12,13 @@ export const EXPRESO_PUNATA_COMPANY = {
   logoUrl: EXPRESO_PUNATA_LOGO_DATA_URL,
 }
 
+export const OFFICIAL_AGENCY_CONTACTS = [
+  { id: 'punata', name: 'Oficina Punata', address: 'Calle Bolívar y Antofagasta.', phone: '4577050' },
+  { id: 'cochabamba', name: 'Oficina Cochabamba', address: 'Av. República, esquina Guayaramerín.', phone: '4569662' },
+] as const
+
+export const OFFICIAL_MOBILE_PHONES = ['67401648', '68581654', '67402367'] as const
+
 export const INITIAL_BRANCHES: Branch[] = [
   {
     id: 'punata',
@@ -19,8 +26,8 @@ export const INITIAL_BRANCHES: Branch[] = [
     name: 'Agencia Central Punata',
     city: 'Punata',
     department: 'Cochabamba',
-    address: 'Av. Heroínas del Coronel esq. Sucre (Parada Punata)',
-    phone: '4-4571234 / 71798765',
+    address: 'Calle Bolívar y Antofagasta.',
+    phone: '4577050',
     isActive: true,
   },
   {
@@ -29,8 +36,8 @@ export const INITIAL_BRANCHES: Branch[] = [
     name: 'Agencia Cochabamba',
     city: 'Cochabamba',
     department: 'Cochabamba',
-    address: 'Av. Ayacucho esq. Heroínas #340',
-    phone: '4-4256789 / 72234567',
+    address: 'Av. República, esquina Guayaramerín.',
+    phone: '4569662',
     isActive: true,
   },
 ]

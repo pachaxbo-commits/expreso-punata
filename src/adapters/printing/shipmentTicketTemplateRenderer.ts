@@ -57,9 +57,10 @@ function renderField(id: ShipmentTicketFieldId, copy: ShipmentTicketCopy, doc: U
 
 function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, doc: UnifiedDocumentPayload, qrDataUrl: string, template: ShipmentTicketTemplate, includeLogo: boolean): string {
   const fields = copy.order.filter(id => copy.visibleFields.includes(id))
+  const agencyContacts = doc.guideAgencyAddresses || []
   return `<section class="ticket-copy ${copyKey}">
     <header class="institution">
-      ${includeLogo && doc.logoUrl?.startsWith('https://') ? `<img class="logo" src="${escapeHtml(doc.logoUrl)}" alt="Logo institucional">` : ''}
+      ${includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${escapeHtml(doc.logoUrl)}" alt="Logo institucional">` : ''}
       <div class="company">${escapeHtml(doc.companyName || 'EXPRESO PUNATA')}</div>
       <div>${escapeHtml(doc.branchName || doc.branchId)}</div>
       ${doc.branchAddress ? `<div>${escapeHtml(doc.branchAddress)}</div>` : ''}
@@ -73,6 +74,7 @@ function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, do
     ${fields.map(id => renderField(id, copy, doc, qrDataUrl, template)).join('')}
     <div class="separator bottom"></div>
     <footer>
+      ${agencyContacts.length ? `<div class="contacts">${agencyContacts.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
       <div class="legal">DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
       ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
       ${copy.footerText ? `<div class="custom-text">${escapeHtml(copy.footerText)}</div>` : ''}
@@ -120,6 +122,7 @@ export async function buildShipmentTicketTemplateHtml(
     .qr-field{text-align:center;margin:${lineGapPx(template.spacing) + 2}px 0}
     .qr-field img{width:29mm;height:29mm;object-fit:contain}
     footer{text-align:center;font-size:.84em;line-height:1.3}
+    .contacts{margin-bottom:${lineGapPx(template.spacing)}px;overflow-wrap:anywhere}
     .legal{font-weight:700}
     .custom-text{white-space:pre-wrap;margin-top:2px}
     @media screen{body{margin:0 auto;background:#fff}.ticket-copy{min-height:80mm;border:1px solid #ddd}}

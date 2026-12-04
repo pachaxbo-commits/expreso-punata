@@ -55,15 +55,15 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
     const agencies = doc.guideAgencyAddresses ?? []
     const synthetic = /^(?:EP-)?TEST-/i.test(doc.trackingCode || doc.documentNumber)
     return `${agencies.length ? `<div class="ticket-block block-agencies">${agencies.map(agency =>
-      `<div><b>${e(agency.name)}:</b> ${e(agency.address)}</div>`).join('')}</div>` : ''}
+      `<div><b>${e(agency.name)}:</b> ${e(agency.address)}${agency.phone ? ` · Tel. ${e(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(e).join(' · ')}</div>` : ''}</div>` : ''}
       <div class="ticket-block block-notice"><b>AVISOS OFICIALES</b>
       ${synthetic ? '<div>EJEMPLO SINTÉTICO — NO VÁLIDO COMO COMPROBANTE</div>' : ''}
-      <div>Conserve este comprobante</div><div>Documento operativo interno</div><div>No constituye una factura fiscal</div></div>`
+      <div>Conserve este comprobante</div><div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div></div>`
   }
   const renderCopy = (copy: DocumentPrintTemplate['copies'][number], index: number) => {
     const fields: TemplateFieldId[] = copy.order.filter(id => copy.visibleFields.includes(id))
     return `<section class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
-      ${options.includeLogo && copy.showLogo && doc.logoUrl?.startsWith('https://') ? `<img class="logo" src="${e(doc.logoUrl)}" alt="Logo institucional">` : ''}
+      ${options.includeLogo && (copy.showLogo || isGuide) && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${e(doc.logoUrl)}" alt="Logo institucional">` : ''}
       <header><strong class="company">${e(doc.companyName || 'EXPRESO PUNATA')}</strong><div>${e(doc.branchName || doc.branchId)}</div>${(doc.documentType === 'passenger_ticket' || (doc.documentType === 'shipment_guide' && index === 1)) ? `<b class="copy-label">${e(copy.label)}</b>` : ''}${!isGuide && copy.showBranchContact && (doc.branchAddress || doc.branchPhone) ? `<div class="institution-detail">${e(doc.branchAddress || '')}${doc.branchPhone ? ` · ${e(doc.branchPhone)}` : ''}</div>` : ''}</header>
       ${isGuide ? renderGuideFields(copy, fields) + renderGuideFooter() : `<div class="separator"></div>
       ${fields.map(id => id === 'qr' ? (qr ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>` : '') : `<div class="field" style="text-align:${copy.fieldStyles[id]?.alignment || (id === 'financials' ? 'right' : 'center')};${copy.fieldStyles[id]?.bold || ['title','number','tracking','financials'].includes(id) ? 'font-weight:700;' : ''}"><span>${e(labels.get(id) || id)}:</span> ${e(templateFieldValue(id, doc))}</div>`).join('')}`}
@@ -73,7 +73,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${e(doc.title)} · ${e(doc.documentNumber)}</title><style>
     @page{size:${width}mm auto;margin:${template.marginsMm}mm}*{box-sizing:border-box}body{width:${doc.documentType === 'shipment_guide' ? Math.min(width - 2 * template.marginsMm, width === 58 ? 48 : 72) : width}mm;margin:0 auto;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:${font};line-height:1.3;color:#111;padding-bottom:2mm}
     ${doc.documentType === 'shipment_guide' ? '.agency .field{margin:.55mm 0}.agency header{margin-bottom:1mm}.agency .separator{margin:1mm 0}' : ''}
-    .copy{width:100%;padding:0 1mm var(--copy-pad);break-inside:avoid}header{text-align:center;margin-bottom:2mm}.company{display:block;font-size:1.2em;letter-spacing:.1px}.institution-detail{font-size:.85em}.copy-label{display:block;font-size:1.05em;margin-top:1mm}.logo{display:block;max-width:34mm;max-height:14mm;margin:0 auto 1mm}.separator{border-top:${separator};margin:2mm 0}.field{margin:1.2mm 0;overflow-wrap:anywhere}.field span{font-weight:500}.qr{text-align:center;margin:2mm}.qr img{width:28mm;height:28mm;display:block;margin:auto}.qr small{font-size:.8em}.page-break{break-after:page;height:0}.continuous-gap{height:2mm;border-top:1px dashed #aaa;margin:2mm 0}
+    .copy{width:100%;padding:0 1mm var(--copy-pad);break-inside:avoid}header{text-align:center;margin-bottom:2mm}.company{display:block;font-size:1.2em;letter-spacing:.1px}.institution-detail{font-size:.85em}.copy-label{display:block;font-size:1.05em;margin-top:1mm}.logo{display:block;max-width:34mm;max-height:14mm;object-fit:contain;margin:0 auto 1mm}.separator{border-top:${separator};margin:2mm 0}.field{margin:1.2mm 0;overflow-wrap:anywhere}.field span{font-weight:500}.qr{text-align:center;margin:2mm}.qr img{width:28mm;height:28mm;display:block;margin:auto}.qr small{font-size:.8em}.page-break{break-after:page;height:0}.continuous-gap{height:2mm;border-top:1px dashed #aaa;margin:2mm 0}
     .thermal-guide{font-family:Arial,Helvetica,sans-serif;font-size:${template.fontSize === 'compact' ? '11px' : template.fontSize === 'large' ? '14px' : '12px'};line-height:1.25;color:#000}
     .thermal-guide header{border-bottom:1px solid #000;padding-bottom:1.3mm;margin-bottom:1.3mm}
     .thermal-guide .institution-detail,.thermal-guide .qr small{font-size:.94em}
