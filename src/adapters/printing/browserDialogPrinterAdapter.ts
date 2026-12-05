@@ -137,6 +137,7 @@ export async function buildDocumentHtml(
     .signature-slot { display: inline-block; width: 45%; border-top: 1px solid #000; padding-top: 3px; font-size: 10px; }
     .signature-preview { max-width: 120px; max-height: 45px; display: block; margin: 0 auto 3px auto; }
     .footer-notes { font-size: 9.5px; text-align: center; margin-top: 6px; color: #222; }
+    .agency-contacts { font-size: 9px; text-align: center; line-height: 1.35; margin-top: 3px; }
     .badge { display: inline-block; padding: 1.5px 5px; border: 1px solid #000; font-weight: bold; font-size: 10.5px; }
   </style>
 </head>
@@ -144,10 +145,11 @@ export async function buildDocumentHtml(
 
   <!-- ENCABEZADO INSTITUCIONAL OFICIAL (EXCLUSIVAMENTE EXPRESO PUNATA) -->
   <div class="header-box">
-    ${options.includeLogo && doc.logoUrl?.startsWith('https://') ? `<img alt="" src="${escapeHtml(doc.logoUrl)}" referrerpolicy="no-referrer" style="max-width: 38mm; max-height: 15mm;">` : ''}
+    ${options.includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img alt="" src="${escapeHtml(doc.logoUrl)}" referrerpolicy="no-referrer" style="max-width: 38mm; max-height: 15mm; object-fit: contain;">` : ''}
     <div class="company-title">${escapeHtml(doc.companyName || 'EXPRESO PUNATA')}</div>
     <div style="font-size: 10px; margin-top: 1px;">Agencia: ${escapeHtml(doc.branchName || doc.branchId)} ${doc.branchAddress ? '— ' + escapeHtml(doc.branchAddress) : ''}</div>
     ${doc.branchPhone ? `<div style="font-size: 10px;">Teléfono: ${escapeHtml(doc.branchPhone)}</div>` : ''}
+    ${doc.documentType === 'shipment_guide' && doc.guideAgencyAddresses?.length ? `<div class="agency-contacts">${doc.guideAgencyAddresses.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
     <div class="separator-solid"></div>
     <div class="doc-title uppercase">${escapeHtml(doc.title)}</div>
     ${doc.subtitle ? `<div style="font-size: 10.5px;">${escapeHtml(doc.subtitle)}</div>` : ''}
@@ -282,6 +284,7 @@ export async function buildDocumentHtml(
   <div class="footer-notes prevent-split">
     <div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
     <div>Expreso Punata — Cochabamba y Punata</div>
+    ${doc.documentType === 'shipment_guide' && (paperFormat === '58mm' || paperFormat === '80mm') ? '<div><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>' : ''}
     ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
   </div>
 

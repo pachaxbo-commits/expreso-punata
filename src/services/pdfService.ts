@@ -44,15 +44,47 @@ async function resolveSignatureDataUrl(deliv: Partial<ParcelDeliveryRecord> | nu
 
 import jsPDF from 'jspdf'
 import QRCode from 'qrcode'
+import { EXPRESO_PUNATA_LOGO_DATA_URL, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../domain/expresoPunataConfig.ts'
 import type { Shipment, CashShift, DispatchManifest, DriverSettlement, ParcelDeliveryRecord } from '../types/index.ts'
 import { formatCurrencyBob } from '../domain/parcelEngine.ts'
-import { fetchOfficialBranchPhone } from './branchContactService.ts'
+
+const PACKAGE_PLURALS: Record<string, string> = {
+  caja: 'cajas',
+  sobre: 'sobres',
+  bolsa: 'bolsas',
+  paquete: 'paquetes',
+  fardo: 'fardos',
+  bidon: 'bidones',
+  otro: 'otros',
+  pza: 'pzas',
+}
+
+function formatPackageQuantity(quantity: number, packaging?: string): string {
+  const unit = packaging || 'pza'
+  const pluralUnit = PACKAGE_PLURALS[unit.toLowerCase()]
+  return `${quantity} ${quantity === 1 || !pluralUnit ? unit : pluralUnit}`
+}
+
+export function containedImageSize(naturalWidth: number, naturalHeight: number, maxWidth: number, maxHeight: number): { width: number; height: number } {
+  if (![naturalWidth, naturalHeight, maxWidth, maxHeight].every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error('No se pudieron leer las dimensiones del logotipo institucional.')
+  }
+  const scale = Math.min(maxWidth / naturalWidth, maxHeight / naturalHeight)
+  return { width: naturalWidth * scale, height: naturalHeight * scale }
+}
+
+async function getImageDimensions(dataUrl: string): Promise<{ width: number; height: number }> {
+  const image = new Image()
+  image.src = dataUrl
+  await image.decode()
+  return { width: image.naturalWidth, height: image.naturalHeight }
+}
 
 /**
  * Genera la Guía Oficial de Encomienda de Expreso Punata en PDF con código QR integrado.
  * Formato de media página / A5 horizontal o ticket oficial para impresión en ventanilla.
  */
-export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone = 'No configurado'): Promise<Blob> {
+export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob> {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -75,16 +107,22 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
   doc.setFillColor(6, 78, 59)
   doc.rect(0, 5, 148, 24, 'F')
 
+  // Se usa el archivo institucional original cuadrado sin recortarlo ni deformarlo.
+  doc.setFillColor(255, 255, 255)
+  doc.roundedRect(8, 6.5, 23, 22, 1, 1, 'F')
+  const logoSourceSize = await getImageDimensions(EXPRESO_PUNATA_LOGO_DATA_URL)
+  const logoSize = containedImageSize(logoSourceSize.width, logoSourceSize.height, 20, 20)
+  doc.addImage(EXPRESO_PUNATA_LOGO_DATA_URL, 'WEBP', 9.5 + (20 - logoSize.width) / 2, 7 + (20 - logoSize.height) / 2, logoSize.width, logoSize.height)
+
   doc.setTextColor(250, 204, 21)
   doc.setFont('helvetica', 'bold')
-  doc.setFontSize(16)
-  doc.text('EXPRESO PUNATA', 10, 14)
+  doc.setFontSize(14)
+  doc.text('EXPRESO PUNATA', 35, 14)
 
-  doc.setFontSize(8)
+  doc.setFontSize(6.5)
   doc.setTextColor(255, 255, 255)
   doc.setFont('helvetica', 'normal')
-  doc.text('Transporte Interprovincial Punata - Cochabamba', 10, 20)
-  doc.text(`Teléfono de agencia: ${agencyPhone || 'No configurado'}`, 10, 25, { maxWidth: 72 })
+  doc.text('Transporte Interprovincial Punata - Cochabamba', 35, 19)
 
   // Recuadro de Guía
   doc.setFillColor(255, 255, 255)
@@ -97,6 +135,19 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
   doc.setTextColor(180, 83, 9)
   doc.text(shipment.trackingCode, 92, 21)
 
+  // Contactos oficiales, en líneas separadas para su lectura en papel A5.
+  doc.setTextColor(15, 23, 42)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(6.5)
+  const punataOffice = OFFICIAL_AGENCY_CONTACTS.find(agency => agency.id === 'punata')!
+  const cochabambaOffice = OFFICIAL_AGENCY_CONTACTS.find(agency => agency.id === 'cochabamba')!
+  doc.text(`${punataOffice.name}: ${punataOffice.address} · Tel. ${punataOffice.phone}`, 10, 33)
+  doc.text(`${cochabambaOffice.name}: ${cochabambaOffice.address} · Tel. ${cochabambaOffice.phone}`, 10, 37)
+  doc.text(`Celulares: ${OFFICIAL_MOBILE_PHONES.join(' · ')}`, 10, 41)
+  doc.setDrawColor(203, 213, 225)
+  doc.line(10, 43, 138, 43)
+  const contentY = (y: number) => y + 16
+
   // Metadatos de Fecha y Operador
   doc.setFontSize(7.5)
   doc.setTextColor(100, 116, 139)
@@ -104,119 +155,122 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
   const dateStr = shipment.createdAtIso
     ? new Date(shipment.createdAtIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })
     : new Date().toLocaleString('es-BO', { timeZone: 'America/La_Paz' })
-  doc.text(`Fecha/Hora: ${dateStr}`, 10, 31)
-  doc.text(`Operador: ${shipment.registeredByName || 'Ventanilla'} (${shipment.originCity})`, 80, 31)
+  doc.text(`Fecha/Hora: ${dateStr}`, 10, contentY(31))
+  doc.text(`Operador: ${shipment.registeredByName || 'Ventanilla'} (${shipment.originCity})`, 80, contentY(31))
 
   // Línea separadora
   doc.setDrawColor(203, 213, 225)
   doc.setLineWidth(0.4)
-  doc.line(10, 33, 138, 33)
+  doc.line(10, contentY(36), 138, contentY(36))
 
   // Recuadro Remitente y Destinatario
   doc.setFillColor(248, 250, 252)
-  doc.roundedRect(10, 35, 62, 38, 2, 2, 'FD')
-  doc.roundedRect(76, 35, 62, 38, 2, 2, 'FD')
+  doc.roundedRect(10, contentY(37), 62, 38, 2, 2, 'FD')
+  doc.roundedRect(76, contentY(37), 62, 38, 2, 2, 'FD')
 
   // Remitente
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8.5)
   doc.setTextColor(6, 78, 59)
-  doc.text('REMITENTE (ORIGEN)', 13, 40)
+  doc.text('REMITENTE (ORIGEN)', 13, contentY(40))
   doc.setFontSize(8)
   doc.setTextColor(15, 23, 42)
-  doc.text(`Nombre: ${shipment.sender.name}`, 13, 46, { maxWidth: 56 })
+  doc.text(`Nombre: ${shipment.sender.name}`, 13, contentY(46), { maxWidth: 56 })
   doc.setFont('helvetica', 'normal')
-  doc.text(`Teléfono: ${shipment.sender.phone}`, 13, 56)
+  doc.text(`Teléfono: ${shipment.sender.phone}`, 13, contentY(56))
   if (shipment.sender.docNumber) {
-    doc.text(`Doc: ${shipment.sender.docType || 'CI'} ${shipment.sender.docNumber}`, 13, 62)
+    doc.text(`Doc: ${shipment.sender.docType || 'CI'} ${shipment.sender.docNumber}`, 13, contentY(62))
   }
-  doc.text(`Agencia: ${shipment.originCity}`, 13, 68)
+  doc.text(`Agencia: ${shipment.originCity}`, 13, contentY(68))
 
   // Destinatario
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8.5)
   doc.setTextColor(6, 78, 59)
-  doc.text('DESTINATARIO (DESTINO)', 79, 40)
+  doc.text('DESTINATARIO (DESTINO)', 79, contentY(40))
   doc.setFontSize(8)
   doc.setTextColor(15, 23, 42)
-  doc.text(`Nombre: ${shipment.recipient.name}`, 79, 46, { maxWidth: 56 })
+  doc.text(`Nombre: ${shipment.recipient.name}`, 79, contentY(46), { maxWidth: 56 })
   doc.setFont('helvetica', 'normal')
-  doc.text(`Teléfono: ${shipment.recipient.phone}`, 79, 56)
+  doc.text(`Teléfono: ${shipment.recipient.phone}`, 79, contentY(56))
   if (shipment.recipient.docNumber) {
-    doc.text(`Doc: ${shipment.recipient.docType || 'CI'} ${shipment.recipient.docNumber}`, 79, 62)
+    doc.text(`Doc: ${shipment.recipient.docType || 'CI'} ${shipment.recipient.docNumber}`, 79, contentY(62))
   }
   const deliveryLabel = shipment.deliveryType === 'home'
     ? 'A Domicilio'
     : shipment.deliveryType === 'direct_driver' ? 'Entrega en Ruta' : 'En Agencia'
-  doc.text(`Modalidad: ${deliveryLabel}`, 79, 68)
+  doc.text(`Modalidad: ${deliveryLabel}`, 79, contentY(68))
   if (shipment.deliveryAddress) {
     doc.setFontSize(7)
-    doc.text(`Dir: ${shipment.deliveryAddress.substring(0, 38)}`, 79, 72)
+    doc.text(`Dir: ${shipment.deliveryAddress.substring(0, 38)}`, 79, contentY(72))
   }
 
   // Detalle de Carga y Contenido
   doc.setFillColor(241, 245, 249)
-  doc.rect(10, 75, 128, 6, 'F')
+  doc.rect(10, contentY(75), 128, 6, 'F')
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8)
   doc.setTextColor(15, 23, 42)
-  doc.text('DETALLE DEL CONTENIDO', 13, 79.5)
-  doc.text('BULTOS', 90, 79.5)
-  doc.text('PESO', 115, 79.5)
+  doc.text('DETALLE DEL CONTENIDO', 13, contentY(79.5))
+  doc.text('BULTOS', 90, contentY(79.5))
+  doc.text('PESO', 115, contentY(79.5))
 
-  let yPos = 85
+  let yPos = contentY(85)
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(7.5)
   for (const it of shipment.items.slice(0, 4)) {
     const desc = `${it.description} (${it.category || 'general'})`
     doc.text(desc.substring(0, 45), 13, yPos)
-    doc.text(`${it.quantity} ${it.packaging || 'pza'}`, 92, yPos)
+    doc.text(formatPackageQuantity(it.quantity, it.packaging), 92, yPos)
     doc.text(`${it.weightKg || 0} kg`, 117, yPos)
     yPos += 5
   }
 
   // Resumen de Totales y Liquidación
   doc.setDrawColor(203, 213, 225)
-  doc.line(10, 106, 138, 106)
+  doc.line(10, contentY(106), 138, contentY(106))
 
   // Código QR
-  doc.addImage(qrDataUrl, 'PNG', 12, 109, 32, 32)
+  doc.addImage(qrDataUrl, 'PNG', 12, contentY(109), 32, 32)
   doc.setFontSize(6.5)
   doc.setTextColor(100, 116, 139)
-  doc.text('Escanear para rastreo', 13, 144)
+  doc.text('Escanear para rastreo', 13, contentY(144))
 
   // Liquidación Financiera
   doc.setFillColor(254, 252, 232)
-  doc.roundedRect(48, 109, 90, 36, 2, 2, 'FD')
+  doc.roundedRect(48, contentY(109), 90, 36, 2, 2, 'FD')
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8.5)
   doc.setTextColor(6, 78, 59)
-  doc.text('LIQUIDACIÓN Y FORMA DE PAGO', 52, 114)
+  doc.text('LIQUIDACIÓN Y FORMA DE PAGO', 52, contentY(114))
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(7.5)
   doc.setTextColor(51, 65, 85)
-  doc.text('Tarifa Base:', 52, 120)
-  doc.text(formatCurrencyBob(shipment.shippingFeeCents, true), 115, 120)
+  doc.text('Tarifa Base:', 52, contentY(120))
+  doc.text(formatCurrencyBob(shipment.shippingFeeCents, true), 115, contentY(120))
 
   if (shipment.weightSurchargeCents > 0) {
-    doc.text('Recargo Exceso Peso:', 52, 124)
-    doc.text(formatCurrencyBob(shipment.weightSurchargeCents, true), 115, 124)
+    doc.text('Recargo Exceso Peso:', 52, contentY(124))
+    doc.text(formatCurrencyBob(shipment.weightSurchargeCents, true), 115, contentY(124))
   }
 
   if (shipment.homeDeliveryFeeCents > 0) {
-    doc.text('Recargo Entrega Domicilio:', 52, 128)
-    doc.text(formatCurrencyBob(shipment.homeDeliveryFeeCents, true), 115, 128)
+    doc.text('Recargo Entrega Domicilio:', 52, contentY(128))
+    doc.text(formatCurrencyBob(shipment.homeDeliveryFeeCents, true), 115, contentY(128))
   }
 
   // TOTAL
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(10.5)
   doc.setTextColor(15, 23, 42)
-  doc.text('TOTAL A COBRAR:', 52, 135)
+  const totalLabel = shipment.paymentStatus === 'paid'
+    ? 'TOTAL PAGADO:'
+    : shipment.paymentStatus === 'pending' ? 'TOTAL POR PAGAR:' : 'TOTAL A COBRAR:'
+  doc.text(totalLabel, 52, contentY(135))
   doc.setTextColor(180, 83, 9)
-  doc.text(formatCurrencyBob(shipment.finalAmountCents, true), 110, 135)
+  doc.text(formatCurrencyBob(shipment.finalAmountCents, true), 110, contentY(135))
 
   // Estado del Pago
   doc.setFontSize(8)
@@ -225,7 +279,7 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
     ? `PAGADO EN ORIGEN (${(shipment.paymentMethod || 'EFECTIVO').toUpperCase()})`
     : 'PENDIENTE DE COBRO EN ORIGEN'
   doc.setTextColor(isPaid ? 22 : 185, isPaid ? 101 : 28, isPaid ? 52 : 28)
-  doc.text(`Condición: ${payLabel}`, 52, 141)
+  doc.text(`Condición: ${payLabel}`, 52, contentY(141))
 
   // Términos y firmas
   doc.setFontSize(6.5)
@@ -234,20 +288,26 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
   doc.text(
     'Términos: El remitente declara que el paquete no contiene objetos ilícitos, explosivos ni perecederos no declarados.',
     10,
-    155
+    contentY(155)
   )
   doc.text(
     'Plazo máximo de recojo en almacén: 30 días calendario conforme a reglamento de Expreso Punata.',
     10,
-    159
+    contentY(159)
+  )
+  doc.text(
+    'IMPORTANTE: Recoja su encomienda a la brevedad posible.',
+    10,
+    contentY(164),
+    { maxWidth: 128 }
   )
 
   // Firmas
-  doc.line(18, 185, 60, 185)
-  doc.text('Firma Remitente / Ventanilla', 22, 189)
+  doc.line(18, contentY(185), 60, contentY(185))
+  doc.text('Firma Remitente / Ventanilla', 22, contentY(189))
 
-  doc.line(88, 185, 130, 185)
-  doc.text('Firma y Aclaración de Quien Recibe', 88, 189)
+  doc.line(88, contentY(185), 130, contentY(185))
+  doc.text('Firma y Aclaración de Quien Recibe', 88, contentY(189))
 
   return doc.output('blob')
 }
@@ -256,8 +316,7 @@ export async function generateShipmentGuidePdf(shipment: Shipment, agencyPhone =
  * Dispara la visualización e impresión del PDF en una nueva pestaña del navegador.
  */
 export async function printShipmentGuidePdf(shipment: Shipment): Promise<void> {
-  const agencyPhone = await fetchOfficialBranchPhone(shipment.originBranchId)
-  const blob = await generateShipmentGuidePdf(shipment, agencyPhone || 'No configurado')
+  const blob = await generateShipmentGuidePdf(shipment)
   const url = URL.createObjectURL(blob)
   window.open(url, '_blank')
 }

@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { buildDocumentTemplateHtml } from '../../src/adapters/printing/documentTemplateRenderer.ts'
 import { buildDocumentHtml } from '../../src/adapters/printing/browserDialogPrinterAdapter.ts'
-import { createDefaultDocumentTemplate, normalizeDocumentTemplate } from '../../src/services/printing/documentTemplates.ts'
+import { createDefaultDocumentTemplate, normalizeDocumentTemplate, shouldIncludeDocumentLogo } from '../../src/services/printing/documentTemplates.ts'
 import { DOCUMENT_PRINT_CATALOG } from '../../src/services/printing/printCatalog.ts'
 import { buildPassengerTicketPairHtml } from '../../src/services/passengerTicketPrintService.ts'
 import { buildEscPosTemplateDocument } from '../../src/adapters/printing/rawbtPrinterAdapter.ts'
 import type { DocumentPrintType, UnifiedDocumentPayload } from '../../src/types/printing.ts'
+import { EXPRESO_PUNATA_LOGO_DATA_URL, INITIAL_BRANCHES, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../../src/domain/expresoPunataConfig.ts'
 
 const sample = (documentType: DocumentPrintType): UnifiedDocumentPayload => ({
   documentType, title: 'COMPROBANTE DE PRUEBA', subtitle: 'Punata → Cochabamba', branchId: 'punata', branchName: 'Agencia Punata',
@@ -15,6 +17,21 @@ const sample = (documentType: DocumentPrintType): UnifiedDocumentPayload => ({
   sender: { name: 'Remitente de prueba' }, recipient: { name: 'Destinatario de prueba' }, items: [{ description: 'Bulto sintético', quantity: 2 }],
   financials: { subtotalBob: 20, totalBob: 20, amountCents: 2000, paymentTiming: 'origin_paid', paymentStatus: 'paid' },
   footerNotes: ['EJEMPLO SINTÉTICO'], metadata: { packageCount: 2 },
+})
+
+test('institutional contact data is official and the embedded logo matches the supplied original asset', () => {
+  assert.deepEqual(OFFICIAL_AGENCY_CONTACTS, [
+    { id: 'punata', name: 'Oficina Punata', address: 'Calle Bolívar y Antofagasta.', phone: '4577050' },
+    { id: 'cochabamba', name: 'Oficina Cochabamba', address: 'Av. República, esquina Guayaramerín.', phone: '4569662' },
+  ])
+  assert.deepEqual(OFFICIAL_MOBILE_PHONES, ['67401648', '68581654', '67402367'])
+  assert.equal(INITIAL_BRANCHES.find(branch => branch.id === 'punata')?.address, 'Calle Bolívar y Antofagasta.')
+  assert.equal(INITIAL_BRANCHES.find(branch => branch.id === 'punata')?.phone, '4577050')
+  assert.equal(INITIAL_BRANCHES.find(branch => branch.id === 'cochabamba')?.address, 'Av. República, esquina Guayaramerín.')
+  assert.equal(INITIAL_BRANCHES.find(branch => branch.id === 'cochabamba')?.phone, '4569662')
+  const sourceBytes = Buffer.from(EXPRESO_PUNATA_LOGO_DATA_URL.split(',')[1], 'base64')
+  const publicBytes = readFileSync(new URL('../../public/brand/expreso-punata-logo.webp', import.meta.url))
+  assert.deepEqual(sourceBytes, publicBytes)
 })
 
 test('catalog contains only actual thermal print paths and does not advertise reports as thermal', () => {
@@ -37,6 +54,46 @@ test('default shipment presentation is centered and the agency copy is compact a
   assert.ok(agencySection)
   assert.doesNotMatch(agencySection, /Dirección de prueba|Teléfono institucional/)
   assert.equal(await buildDocumentHtml(sample('shipment_guide'), '80mm', { documentTemplate: template }), html)
+})
+
+test('official logo is enabled for browser shipment guides at 58mm without enabling other 58mm documents or RawBT', async () => {
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'network_tcp'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '80mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'rawbt_intent'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '80mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'rawbt_intent'), false)
+  assert.equal(shouldIncludeDocumentLogo(true, 'shipment_guide', '80mm', 'browser_dialog'), true)
+
+  const doc = sample('shipment_guide')
+  doc.logoUrl = '/brand/expreso-punata-logo.webp'
+  const template = createDefaultDocumentTemplate('shipment_guide')
+  const includeLogo = shouldIncludeDocumentLogo(false, doc.documentType, '58mm', 'browser_dialog')
+  const html = await buildDocumentHtml(doc, '58mm', { documentTemplate: template, includeLogo, copyIndex: 0 })
+  assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
+  assert.match(html, /max-width:34mm;max-height:24mm;object-fit:contain;margin:0 auto 1mm/)
+  const html80 = await buildDocumentHtml(doc, '80mm', { documentTemplate: template, includeLogo: true, copyIndex: 0 })
+  assert.match(html80, /max-width:34mm;max-height:14mm;object-fit:contain;margin:0 auto 1mm/)
+
+  const duesReceipt = sample('member_due_receipt')
+  duesReceipt.logoUrl = '/brand/expreso-punata-logo.webp'
+  duesReceipt.title = 'RECIBO OFICIAL DE APORTE SOCIAL'
+  duesReceipt.documentNumber = 'REC-SOC-TEST-001'
+  duesReceipt.subtitle = 'Período: Noviembre 2026'
+  duesReceipt.recipient = { name: 'SOC-TEST-001 - Afiliado Ficticio' }
+  duesReceipt.items = [{ description: 'Cuota mensual ordinaria (Noviembre 2026)', quantity: 1, totalBob: 50 }]
+  duesReceipt.financials = { subtotalBob: 50, totalBob: 50, amountCents: 5000, paymentStatus: 'paid', paymentConditionLabel: 'APORTE MENSUAL CANCELADO' }
+  const duesTemplate = createDefaultDocumentTemplate('member_due_receipt')
+  for (const width of ['58mm', '80mm'] as const) {
+    const enabled = shouldIncludeDocumentLogo(false, 'member_due_receipt', width, 'browser_dialog')
+    const forcedLogoTemplate = { ...duesTemplate, paperFormat: width, copies: duesTemplate.copies.map(copy => ({ ...copy, showLogo: false })) as typeof duesTemplate.copies }
+    const receiptHtml = await buildDocumentHtml(duesReceipt, width, { documentTemplate: forcedLogoTemplate, includeLogo: enabled, includeQr: false, copyIndex: 0 })
+    assert.match(receiptHtml, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
+    assert.match(receiptHtml, /REC-SOC-TEST-001/)
+    assert.match(receiptHtml, /Bs 50\.00/)
+  }
 })
 
 test('field allowlist, required fields, financial alignment, 58/80 mm and optional omissions are safe', async () => {
@@ -123,20 +180,44 @@ test('guide blocks follow saved field order and omit disabled or empty content a
 
 test('guide prints both official addresses before a single notice in each copy', async () => {
   const doc = sample('shipment_guide')
-  doc.guideAgencyAddresses = [{ name: 'Agencia Punata', address: 'Dirección PUN' }, { name: 'Agencia Cochabamba', address: 'Dirección CBB' }]
+  doc.logoUrl = '/brand/expreso-punata-logo.webp'
+  doc.guideAgencyAddresses = [
+    { name: 'Oficina Punata', address: 'Calle Bolívar y Antofagasta.', phone: '4577050' },
+    { name: 'Oficina Cochabamba', address: 'Av. República, esquina Guayaramerín.', phone: '4569662' },
+  ]
+  doc.guideMobilePhones = ['67401648', '68581654', '67402367']
   doc.footerNotes = ['DOCUMENTO OPERATIVO INTERNO', 'DOCUMENTO OPERATIVO INTERNO']
   doc.items = [{ description: 'Cajas', quantity: 2 }]
   const template = createDefaultDocumentTemplate('shipment_guide')
   for (const width of ['58mm', '80mm'] as const) {
     for (const copyIndex of [0, 1] as const) {
-      const html = await buildDocumentHtml(doc, width, { documentTemplate: template, copyIndex })
+      const html = await buildDocumentHtml(doc, width, { documentTemplate: template, copyIndex, includeLogo: true })
       assert.doesNotMatch(html, /<header>[^]*?Dirección[^]*?<\/header>|Detalle \/ bultos|Condición de pago|PAGADO EN ORIGEN/)
+      assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp"/)
       assert.match(html, /Detalle<\/span>.*Cajas <b>\(2\)<\/b>/)
-      assert.match(html, /Dirección PUN.*Dirección CBB[^]*?block-notice[^]*?No constituye una factura fiscal<\/div><\/div>\s*<\/section>/)
+      assert.match(html, /Oficina Punata:<\/b> Calle Bolívar y Antofagasta\. · Tel\. 4577050/)
+      assert.match(html, /Oficina Cochabamba:<\/b> Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
+      assert.match(html, /Celulares:<\/b> 67401648 · 68581654 · 67402367/)
+      assert.match(html, /DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL/)
+      assert.match(html, /IMPORTANTE:<\/b> Recoja su encomienda a la brevedad posible\./)
+      assert.doesNotMatch(html, /72 horas|HORARIOS DE ATENCIÓN/)
       assert.equal((html.match(/AVISOS OFICIALES/g) || []).length, 1)
       assert.match(html, />Pagado</)
     }
   }
+  const genericHtml = await buildDocumentHtml(doc, 'letter', { includeLogo: true })
+  assert.match(genericHtml, /<img alt="" src="\/brand\/expreso-punata-logo\.webp"/)
+  assert.match(genericHtml, /Calle Bolívar y Antofagasta\. · Tel\. 4577050/)
+  assert.match(genericHtml, /Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
+  assert.match(genericHtml, /Celulares:<\/b> 67401648 · 68581654 · 67402367/)
+  assert.doesNotMatch(genericHtml, /Recoja su encomienda a la brevedad posible/)
+  const receiptHtml = await buildDocumentHtml(sample('payment_receipt'), 'letter')
+  assert.doesNotMatch(receiptHtml, /Recoja su encomienda a la brevedad posible/)
+  const rawbtText = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(doc, '80mm', template, { includeQr: false }).toBytes())
+  assert.doesNotMatch(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
+  assert.doesNotMatch(rawbtText, /Oficina Cochabamba: Av\. República, esquina Guayaramerín\./)
+  assert.doesNotMatch(rawbtText, /Tel: 4577050|Tel: 4569662/)
+  assert.doesNotMatch(rawbtText, /Celulares: 67401648/)
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Pagado</)
   doc.financials = { ...doc.financials!, paymentTiming: 'destination_cod', paymentStatus: 'pending' }
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Por pagar en destino</)

@@ -5112,7 +5112,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     joinedAt,
     retiredAt,
     status = 'active',
-    category = 'propietario_transporte',
+    category,
     vehiclePlate,
     assignedMobileNumber,
     monthlyFeeBob,
@@ -5163,6 +5163,9 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   const existingDoc = await memberRef.get()
   const isNew = !existingDoc.exists
   const existingBranchId = existingDoc.data()?.branchId || caller.primaryBranchId || 'punata'
+  const requestedCategory = category === undefined
+    ? (existingDoc.data()?.category || 'propietario_transporte')
+    : category
   if (isAffiliateAdmin && !(caller.allowedBranchIds || [caller.primaryBranchId]).includes(existingBranchId)) {
     throw new HttpsError('permission-denied', 'El afiliado pertenece a una sucursal no autorizada.')
   }
@@ -5181,7 +5184,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     joinedAt: joinedAt || existingDoc.data()?.joinedAt || nowIso.slice(0, 10),
     retiredAt: retiredAt === undefined ? (existingDoc.data()?.retiredAt || null) : retiredAt || null,
     status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingDoc.data()?.status || 'active'),
-    category: ['propietario_transporte', 'conductor', 'socio_general'].includes(category) ? category : 'propietario_transporte',
+    category: ['propietario_transporte', 'hijo_propietario', 'conductor', 'socio_general'].includes(requestedCategory) ? requestedCategory : 'propietario_transporte',
     vehiclePlate: vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null,
     assignedMobileNumber: assignedMobileNumber ? String(assignedMobileNumber).trim() : null,
     monthlyFeeBob: feeCents / 100,
@@ -5809,7 +5812,43 @@ export const getMemberAccountStatement = onCall({ cors: true }, async (request) 
     .orderBy('period', 'desc')
     .get()
 
-  const dues = duesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+  const branchScoped = isBranchScopedUnionLoanReader(caller)
+  const allowedBranches = branchScoped ? unionLoanAllowedBranches(caller) : null
+  const dues = await Promise.all(duesSnap.docs.map(async (dueDoc) => {
+    const due = dueDoc.data()
+    const paymentSnapshot = await dueDoc.ref.collection('payments').orderBy('paidAtIso', 'asc').get()
+    let paidBeforeCents = 0
+    const payments = paymentSnapshot.docs.map((paymentDoc) => {
+      const payment = paymentDoc.data()
+      const amountCents = Number.isSafeInteger(payment.amountCents) ? payment.amountCents : 0
+      paidBeforeCents += amountCents
+      const remainingBalanceCents = Math.max(0, (Number(due.amountCents) || 0) - paidBeforeCents)
+      const paymentBranchId = payment.branchId || due.branchId || ''
+      if (branchScoped && !allowedBranches.includes(paymentBranchId)) return null
+      return {
+        id: paymentDoc.id,
+        paymentId: payment.paymentId || paymentDoc.id,
+        dueId: payment.dueId || dueDoc.id,
+        memberId: payment.memberId || due.memberId || memberId,
+        memberNumber: payment.memberNumber || due.memberNumber || '',
+        memberName: payment.memberName || due.memberName || '',
+        period: payment.period || due.period || '',
+        periodLabel: payment.periodLabel || due.periodLabel || due.period || '',
+        receiptNumber: payment.receiptNumber || '',
+        amountCents,
+        amountBob: amountCents / 100,
+        paymentMethod: ['cash', 'qr', 'transfer'].includes(payment.paymentMethod) ? payment.paymentMethod : 'cash',
+        branchId: paymentBranchId,
+        collectedByUid: payment.collectedByUid || '',
+        collectedByName: payment.collectedByName || '',
+        paidAtIso: payment.paidAtIso || '',
+        remainingBalanceCents,
+        remainingBalanceBob: remainingBalanceCents / 100,
+        status: remainingBalanceCents === 0 ? 'paid' : 'partial',
+      }
+    }).filter(Boolean)
+    return { id: dueDoc.id, ...due, payments }
+  }))
   const childrenSnap = await db.collection('union_members').doc(memberId).collection('children').get()
   const children = childrenSnap.docs
     .map((childDoc) => ({ id: childDoc.id, ...childDoc.data() }))
