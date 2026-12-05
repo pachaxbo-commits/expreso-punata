@@ -48,6 +48,23 @@ import { EXPRESO_PUNATA_LOGO_DATA_URL, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE
 import type { Shipment, CashShift, DispatchManifest, DriverSettlement, ParcelDeliveryRecord } from '../types/index.ts'
 import { formatCurrencyBob } from '../domain/parcelEngine.ts'
 
+const PACKAGE_PLURALS: Record<string, string> = {
+  caja: 'cajas',
+  sobre: 'sobres',
+  bolsa: 'bolsas',
+  paquete: 'paquetes',
+  fardo: 'fardos',
+  bidon: 'bidones',
+  otro: 'otros',
+  pza: 'pzas',
+}
+
+function formatPackageQuantity(quantity: number, packaging?: string): string {
+  const unit = packaging || 'pza'
+  const pluralUnit = PACKAGE_PLURALS[unit.toLowerCase()]
+  return `${quantity} ${quantity === 1 || !pluralUnit ? unit : pluralUnit}`
+}
+
 export function containedImageSize(naturalWidth: number, naturalHeight: number, maxWidth: number, maxHeight: number): { width: number; height: number } {
   if (![naturalWidth, naturalHeight, maxWidth, maxHeight].every(value => Number.isFinite(value) && value > 0)) {
     throw new Error('No se pudieron leer las dimensiones del logotipo institucional.')
@@ -204,7 +221,7 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   for (const it of shipment.items.slice(0, 4)) {
     const desc = `${it.description} (${it.category || 'general'})`
     doc.text(desc.substring(0, 45), 13, yPos)
-    doc.text(`${it.quantity} ${it.packaging || 'pza'}`, 92, yPos)
+    doc.text(formatPackageQuantity(it.quantity, it.packaging), 92, yPos)
     doc.text(`${it.weightKg || 0} kg`, 117, yPos)
     yPos += 5
   }
@@ -248,7 +265,10 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(10.5)
   doc.setTextColor(15, 23, 42)
-  doc.text('TOTAL A COBRAR:', 52, contentY(135))
+  const totalLabel = shipment.paymentStatus === 'paid'
+    ? 'TOTAL PAGADO:'
+    : shipment.paymentStatus === 'pending' ? 'TOTAL POR PAGAR:' : 'TOTAL A COBRAR:'
+  doc.text(totalLabel, 52, contentY(135))
   doc.setTextColor(180, 83, 9)
   doc.text(formatCurrencyBob(shipment.finalAmountCents, true), 110, contentY(135))
 

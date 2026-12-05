@@ -43,12 +43,40 @@ const shipment = {
 }
 
 const pdfBlob = await generateShipmentGuidePdf(shipment)
+const generatedCases = []
+for (const testCase of [
+  { quantity: 1, packaging: 'caja', paymentStatus: 'paid', expected: '1 caja' },
+  { quantity: 2, packaging: 'caja', paymentStatus: 'paid', expected: '2 cajas' },
+  { quantity: 3, packaging: 'caja', paymentStatus: 'paid', expected: '3 cajas' },
+  { quantity: 2, packaging: 'sobre', paymentStatus: 'paid', expected: '2 sobres' },
+  { quantity: 2, packaging: 'bolsa', paymentStatus: 'paid', expected: '2 bolsas' },
+  { quantity: 2, packaging: 'paquete', paymentStatus: 'paid', expected: '2 paquetes' },
+  { quantity: 2, packaging: 'fardo', paymentStatus: 'paid', expected: '2 fardos' },
+  { quantity: 2, packaging: 'bidon', paymentStatus: 'paid', expected: '2 bidones' },
+  { quantity: 2, packaging: 'otro', paymentStatus: 'paid', expected: '2 otros' },
+  { quantity: 2, packaging: 'caja', paymentStatus: 'pending', expected: 'TOTAL POR PAGAR:' },
+  { quantity: 2, packaging: 'caja', paymentStatus: 'refunded', expected: 'TOTAL A COBRAR:' },
+  { quantity: 2, packaging: 'caja', paymentStatus: 'uncollectible', expected: 'TOTAL A COBRAR:' },
+]) {
+  const testShipment = {
+    ...structuredClone(shipment),
+    paymentStatus: testCase.paymentStatus,
+    items: [{ ...shipment.items[0], quantity: testCase.quantity, packaging: testCase.packaging }],
+  }
+  const testBlob = await generateShipmentGuidePdf(testShipment)
+  const testBytes = new Uint8Array(await testBlob.arrayBuffer())
+  generatedCases.push({
+    ...testCase,
+    pdfBase64: btoa(Array.from(testBytes, (byte) => String.fromCharCode(byte)).join('')),
+  })
+}
 const originalLogo = new Image()
 originalLogo.src = '/brand/expreso-punata-logo.webp'
 await originalLogo.decode()
 const bytes = new Uint8Array(await pdfBlob.arrayBuffer())
 window.auditResult = {
   pdfBase64: btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')),
+  generatedCases,
   mimeType: pdfBlob.type,
   textCalls,
   logoSize: containedImageSize(originalLogo.naturalWidth, originalLogo.naturalHeight, 20, 20),
@@ -88,9 +116,16 @@ try {
     'Punata', 'Destinataria Ficticia', '70000002', '20000002', 'Cochabamba',
     'Calle Bolívar y Antofagasta.', '4577050', 'Av. República, esquina Guayaramerín.', '4569662',
     '67401648', '68581654', '67402367',
-    'Bs. 25,00', 'Bs. 5,00', 'Bs. 12,00', 'Bs. 42,00', 'PAGADO EN ORIGEN',
+    'Bs. 25,00', 'Bs. 5,00', 'Bs. 12,00', 'Bs. 42,00', 'TOTAL PAGADO:', '2 cajas', 'PAGADO EN ORIGEN',
+    'Plazo máximo de recojo en almacén: 30 días calendario conforme a reglamento de Expreso Punata.',
     'DOCUMENTO OPERATIVO INTERNO', 'NO CONSTITUYE FACTURA FISCAL',
   ]) assert.ok(text.includes(expected), `el PDF debe incluir ${expected}`)
+  for (const testCase of result.generatedCases) {
+    const casePdf = Buffer.from(testCase.pdfBase64, 'base64').toString('latin1')
+    assert.ok(casePdf.includes(testCase.expected), `el caso ${testCase.quantity} ${testCase.packaging} / ${testCase.paymentStatus} debe incluir ${testCase.expected}`)
+    if (testCase.paymentStatus === 'pending') assert.ok(casePdf.includes('TOTAL POR PAGAR:'), 'el estado pending debe indicar TOTAL POR PAGAR')
+    if (testCase.paymentStatus === 'paid') assert.ok(casePdf.includes('TOTAL PAGADO:'), 'el estado paid debe indicar TOTAL PAGADO')
+  }
   assert.ok(Math.abs(result.logoSize.width / result.logoSize.height - result.logoSourceDimensions.width / result.logoSourceDimensions.height) < 0.000001, 'la colocación conserva la proporción original del logo')
   assert.ok(rawPdf.includes(`/Width ${result.logoSourceDimensions.width}`) && rawPdf.includes(`/Height ${result.logoSourceDimensions.height}`), 'el PDF contiene la imagen original a su resolución fuente')
   assert.ok((rawPdf.match(/\/Subtype \/Image\b/g) || []).length >= 2, 'el PDF incluye el logo y el QR')
@@ -152,6 +187,7 @@ try {
     pages: 1,
     pageFormat: 'A5 portrait',
     textFieldsChecked: 21,
+    packageAndPaymentCasesChecked: result.generatedCases.length,
     qrPayload: result.qrPayload,
     imageObjects: (pdfBytes.toString('latin1').match(/\/Subtype \/Image\b/g) || []).length,
     logoSourceDimensions: result.logoSourceDimensions,
