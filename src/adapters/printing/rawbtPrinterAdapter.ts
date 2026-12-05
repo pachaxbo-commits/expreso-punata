@@ -165,13 +165,6 @@ export function buildEscPosDocument(
   builder.line(`Agencia: ${doc.branchName || doc.branchId}`)
   if (doc.branchAddress) builder.line(doc.branchAddress)
   if (doc.branchPhone) builder.line(`Tel: ${doc.branchPhone}`)
-    if (doc.documentType === 'shipment_guide') {
-      for (const agency of doc.guideAgencyAddresses || []) {
-        builder.line(`${agency.name}: ${agency.address}`)
-        if (agency.phone) builder.line(`Tel: ${agency.phone}`)
-      }
-      if (doc.guideMobilePhones?.length) builder.line(`Celulares: ${doc.guideMobilePhones.join(' · ')}`)
-    }
   builder.separator('=', colWidth)
 
   builder.bold(true).line(doc.title.toUpperCase())
@@ -356,14 +349,6 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
     if (doc.branchName) builder.line(doc.branchName)
     if (copy.showBranchContact && doc.branchAddress) builder.line(doc.branchAddress)
     if (copy.showBranchContact && doc.branchPhone) builder.line(`Tel: ${doc.branchPhone}`)
-    if (doc.documentType === 'shipment_guide') {
-      builder.align('center')
-      for (const agency of doc.guideAgencyAddresses || []) {
-        builder.line(`${agency.name}: ${agency.address}`)
-        if (agency.phone) builder.line(`Tel: ${agency.phone}`)
-      }
-      if (doc.guideMobilePhones?.length) builder.line(`Celulares: ${doc.guideMobilePhones.join(' · ')}`)
-    }
     if ((doc.documentType === 'passenger_ticket') || (index === 1 && doc.documentType === 'shipment_guide')) builder.bold(true).line(copy.label).bold(false)
     builder.separator(template.separator === 'solid' ? '=' : '-', width)
     for (const id of copy.order.filter(field => copy.visibleFields.includes(field))) {

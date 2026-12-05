@@ -214,9 +214,10 @@ test('guide prints both official addresses before a single notice in each copy',
   const receiptHtml = await buildDocumentHtml(sample('payment_receipt'), 'letter')
   assert.doesNotMatch(receiptHtml, /Recoja su encomienda a la brevedad posible/)
   const rawbtText = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(doc, '80mm', template, { includeQr: false }).toBytes())
-  assert.match(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
-  assert.match(rawbtText, /Tel: 4577050/)
-  assert.match(rawbtText, /Celulares: 67401648/)
+  assert.doesNotMatch(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
+  assert.doesNotMatch(rawbtText, /Oficina Cochabamba: Av\. República, esquina Guayaramerín\./)
+  assert.doesNotMatch(rawbtText, /Tel: 4577050|Tel: 4569662/)
+  assert.doesNotMatch(rawbtText, /Celulares: 67401648/)
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Pagado</)
   doc.financials = { ...doc.financials!, paymentTiming: 'destination_cod', paymentStatus: 'pending' }
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Por pagar en destino</)
