@@ -295,6 +295,12 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
     10,
     contentY(159)
   )
+  doc.text(
+    'IMPORTANTE: Recoja su encomienda a la brevedad posible.',
+    10,
+    contentY(164),
+    { maxWidth: 128 }
+  )
 
   // Firmas
   doc.line(18, contentY(185), 60, contentY(185))

@@ -25,7 +25,9 @@ import type {
   UserProfile,
   DriverDirectoryEntry,
   UnionSportsEvent,
+  UnionDuePayment,
 } from '../../types/index.ts'
+import { getUnionMemberCategoryLabel, getUnionMemberCategoryOptions, type UnionMemberCategory } from './memberCategories.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { subscribeActiveCashShift } from '../../services/cashService.ts'
 import {
@@ -551,8 +553,9 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
               >
                 <option value="all">Todas las Categorías</option>
                 <option value="propietario_transporte">Propietario</option>
-                <option value="conductor">Conductor Afiliado</option>
-                <option value="socio_general">Afiliado General</option>
+                <option value="hijo_propietario">Hijo de propietario</option>
+                <option value="conductor">Chofer</option>
+                <option value="socio_general">General (histórico)</option>
               </select>
             </div>
           </div>
@@ -639,11 +642,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                           {m.status.toUpperCase()}
                         </span>
                         <span className="text-[10px] bg-slate-100 text-slate-700 font-medium px-2 py-0.5 rounded-full">
-                          {m.category === 'propietario_transporte'
-                            ? 'Propietario'
-                            : m.category === 'conductor'
-                            ? 'Conductor'
-                            : 'General'}
+                          {getUnionMemberCategoryLabel(m.category)}
                         </span>
                       </div>
 
@@ -887,7 +886,6 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           activeShift={effectiveShift}
           onClose={() => setIsCollectModalOpen(false)}
           onSuccess={(receipt) => {
-            setIsCollectModalOpen(false)
             setDues((current) => current.map((due) => due.id === selectedDueToCollect.id
               ? { ...due, balanceCents: receipt.remainingBalanceCents, balanceBob: receipt.remainingBalanceCents / 100,
                 paidAmountCents: (due.paidAmountCents || 0) + receipt.amountCents,
@@ -909,6 +907,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         <AccountStatementModal
           isOpen={isStatementModalOpen}
           statement={statementData}
+          operatorName={currentUser.fullName}
           loans={statementLoans}
           fines={statementFines}
           sportsEvents={statementSportsEvents}
@@ -1024,7 +1023,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
   const [birthDate, setBirthDate] = useState(editingMember?.birthDate || '')
   const [joinedAt, setJoinedAt] = useState(editingMember?.joinedAt || new Date().toISOString().slice(0, 10))
   const [retiredAt, setRetiredAt] = useState(editingMember?.retiredAt || '')
-  const [category, setCategory] = useState<'propietario_transporte' | 'conductor' | 'socio_general'>(
+  const [category, setCategory] = useState<UnionMemberCategory>(
     editingMember?.category || 'propietario_transporte'
   )
   const [vehiclePlate, setVehiclePlate] = useState(editingMember?.vehiclePlate || '')
@@ -1214,9 +1213,9 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                 onChange={(e) => setCategory(e.target.value as typeof category)}
                 className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               >
-                <option value="propietario_transporte">Propietario</option>
-                <option value="conductor">Conductor</option>
-                <option value="socio_general">General</option>
+                {getUnionMemberCategoryOptions(editingMember?.category).map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
               </select>
             </div>
 
@@ -1328,6 +1327,8 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
   const [notes, setNotes] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [printing, setPrinting] = useState(false)
+  const [printErrorMessage, setPrintErrorMessage] = useState<string | null>(null)
   const [completedResult, setCompletedResult] = useState<CollectMemberDueResult | null>(null)
 
   if (!isOpen) return null
@@ -1383,13 +1384,22 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
 
   const handlePrintReceipt = async () => {
     if (!completedResult) return
-    const doc = printEngine.buildFromMemberPayment(
-      completedResult,
-      { memberNumber: due.memberNumber, fullName: due.memberName },
-      currentBranch.id,
-      currentUser.fullName
-    )
-    await printEngine.printDocument(doc)
+    setPrinting(true)
+    setPrintErrorMessage(null)
+    try {
+      const doc = printEngine.buildFromMemberPayment(
+        completedResult,
+        { memberNumber: due.memberNumber, fullName: due.memberName },
+        currentBranch.id,
+        currentUser.fullName
+      )
+      const result = await printEngine.printDocument(doc)
+      if (!result.success) throw new Error(result.errorMessage || result.message || 'La impresora no confirmó el recibo.')
+    } catch (err: unknown) {
+      setPrintErrorMessage(readableError(err, 'No se pudo imprimir. Puede intentarlo nuevamente sin volver a cobrar.'))
+    } finally {
+      setPrinting(false)
+    }
   }
 
   return (
@@ -1441,14 +1451,17 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
               </p>
             </div>
 
+            {printErrorMessage && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{printErrorMessage}</p>}
+
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
               <button
                 type="button"
                 onClick={handlePrintReceipt}
-                className="w-full py-2.5 bg-[#064e3b] hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition"
+                disabled={printing}
+                className="w-full py-2.5 bg-[#064e3b] hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-60"
               >
                 <Printer className="w-4 h-4 text-[#facc15]" />
-                <span>Imprimir Recibo de Aporte (80mm / 58mm)</span>
+                <span>{printing ? 'Enviando a imprimir…' : printErrorMessage ? 'Reintentar impresión' : 'Imprimir Recibo de Aporte (80mm / 58mm)'}</span>
               </button>
             </div>
 
@@ -1697,6 +1710,7 @@ const AddChildModal: React.FC<AddChildModalProps> = ({ member, child, onClose, o
 interface AccountStatementModalProps {
   isOpen: boolean
   statement: MemberAccountStatementResult | null
+  operatorName: string
   loans: UnionLoan[]
   fines: UnionFine[]
   sportsEvents: UnionSportsEvent[]
@@ -1716,6 +1730,7 @@ interface AccountStatementModalProps {
 const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
   isOpen,
   statement,
+  operatorName,
   loans,
   fines,
   sportsEvents,
@@ -1731,7 +1746,47 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
   onSetDriverLink,
   onClose,
 }) => {
+  const [printingPaymentId, setPrintingPaymentId] = useState<string | null>(null)
+  const [paymentPrintError, setPaymentPrintError] = useState<string | null>(null)
   if (!isOpen) return null
+
+  const handleReprintPayment = async (due: UnionMonthlyDue, payment: UnionDuePayment) => {
+    if (!statement) return
+    setPrintingPaymentId(payment.paymentId)
+    setPaymentPrintError(null)
+    try {
+      const result: CollectMemberDueResult = {
+        success: true,
+        receiptNumber: payment.receiptNumber,
+        paymentId: payment.paymentId,
+        dueId: payment.dueId || due.id,
+        memberNumber: payment.memberNumber || due.memberNumber,
+        memberName: payment.memberName || due.memberName,
+        period: payment.period || due.period,
+        periodLabel: payment.periodLabel || due.periodLabel,
+        amountCents: payment.amountCents,
+        amountBob: payment.amountBob,
+        remainingBalanceCents: payment.remainingBalanceCents,
+        remainingBalanceBob: payment.remainingBalanceBob,
+        status: payment.status,
+        paymentMethod: payment.paymentMethod,
+        paidAtIso: payment.paidAtIso,
+        collectedByName: payment.collectedByName,
+      }
+      const doc = printEngine.buildFromMemberPayment(
+        result,
+        statement.member,
+        payment.branchId || statement.member.branchId || 'punata',
+        payment.collectedByName || operatorName,
+      )
+      const printResult = await printEngine.printDocument(doc)
+      if (!printResult.success) throw new Error(printResult.errorMessage || printResult.message || 'La impresora no confirmó el recibo.')
+    } catch (error: unknown) {
+      setPaymentPrintError(readableError(error, 'No se pudo reimprimir el recibo. Intente nuevamente.'))
+    } finally {
+      setPrintingPaymentId(null)
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/70 p-4 backdrop-blur-sm">
@@ -1923,33 +1978,61 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
                   </p>
                 ) : (
                   statement.dues.map((d) => (
-                    <div key={d.id} className="p-3 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="font-bold text-slate-800 block">
-                          {d.periodLabel || d.period}
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          Vence: {d.dueDate} • {d.dueNumber}
-                        </span>
-                      </div>
-
-                      <div className="text-right">
-                        <span
-                          className={`font-bold font-mono ${
-                            d.status === 'paid' ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          {d.status === 'paid'
-                            ? `PAGADO (Bs ${(d.amountBob || ((d.amountCents ?? 0) / 100)).toFixed(2)})`
-                            : `DEBE: Bs ${(d.balanceBob || ((d.balanceCents ?? 0) / 100)).toFixed(2)}`}
-                        </span>
-                        {d.paidAtIso && (
-                          <span className="text-[10px] text-slate-400 block">
-                            Cancelado el {new Date(d.paidAtIso).toLocaleDateString('es-BO')}
+                    <article key={d.id} className="p-3 text-xs">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <span className="font-bold text-slate-800 block">
+                            {d.periodLabel || d.period}
                           </span>
-                        )}
+                          <span className="text-[11px] text-slate-400">
+                            Vence: {d.dueDate} • {d.dueNumber}
+                          </span>
+                        </div>
+
+                        <div className="text-right">
+                          <span
+                            className={`font-bold font-mono ${
+                              d.status === 'paid' ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {d.status === 'paid'
+                              ? `PAGADO (Bs ${(d.amountBob || ((d.amountCents ?? 0) / 100)).toFixed(2)})`
+                              : `DEBE: Bs ${(d.balanceBob || ((d.balanceCents ?? 0) / 100)).toFixed(2)}`}
+                          </span>
+                          {d.paidAtIso && (
+                            <span className="text-[10px] text-slate-400 block">
+                              Cancelado el {new Date(d.paidAtIso).toLocaleDateString('es-BO')}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                      {d.payments && d.payments.length > 0 && (
+                        <div className="mt-2 space-y-2 border-t border-slate-100 pt-2">
+                          {d.payments.map((payment) => (
+                            <div key={payment.paymentId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2">
+                              <div className="min-w-0">
+                                <strong className="block break-all text-[11px] text-slate-800">{payment.receiptNumber || 'Recibo sin número histórico'}</strong>
+                                <span className="text-[10px] text-slate-500">
+                                  {payment.paidAtIso ? new Date(payment.paidAtIso).toLocaleString('es-BO') : 'Fecha no registrada'} · {payment.paymentMethod.toUpperCase()} · Bs {payment.amountBob.toFixed(2)}
+                                </span>
+                              </div>
+                              {payment.receiptNumber && payment.amountCents > 0 && payment.paidAtIso && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleReprintPayment(d, payment)}
+                                  disabled={printingPaymentId !== null}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  {printingPaymentId === payment.paymentId ? 'Imprimiendo…' : 'Reimprimir'}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {paymentPrintError && <p role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-[10px] font-semibold text-red-800">{paymentPrintError}</p>}
+                        </div>
+                      )}
+                    </article>
                   ))
                 )}
               </div>

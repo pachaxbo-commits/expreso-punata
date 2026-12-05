@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { buildDocumentTemplateHtml } from '../../src/adapters/printing/documentTemplateRenderer.ts'
 import { buildDocumentHtml } from '../../src/adapters/printing/browserDialogPrinterAdapter.ts'
-import { createDefaultDocumentTemplate, normalizeDocumentTemplate } from '../../src/services/printing/documentTemplates.ts'
+import { createDefaultDocumentTemplate, normalizeDocumentTemplate, shouldIncludeDocumentLogo } from '../../src/services/printing/documentTemplates.ts'
 import { DOCUMENT_PRINT_CATALOG } from '../../src/services/printing/printCatalog.ts'
 import { buildPassengerTicketPairHtml } from '../../src/services/passengerTicketPrintService.ts'
 import { buildEscPosTemplateDocument } from '../../src/adapters/printing/rawbtPrinterAdapter.ts'
@@ -54,6 +54,46 @@ test('default shipment presentation is centered and the agency copy is compact a
   assert.ok(agencySection)
   assert.doesNotMatch(agencySection, /Dirección de prueba|Teléfono institucional/)
   assert.equal(await buildDocumentHtml(sample('shipment_guide'), '80mm', { documentTemplate: template }), html)
+})
+
+test('official logo is enabled for browser shipment guides at 58mm without enabling other 58mm documents or RawBT', async () => {
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'network_tcp'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '80mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'rawbt_intent'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '80mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'rawbt_intent'), false)
+  assert.equal(shouldIncludeDocumentLogo(true, 'shipment_guide', '80mm', 'browser_dialog'), true)
+
+  const doc = sample('shipment_guide')
+  doc.logoUrl = '/brand/expreso-punata-logo.webp'
+  const template = createDefaultDocumentTemplate('shipment_guide')
+  const includeLogo = shouldIncludeDocumentLogo(false, doc.documentType, '58mm', 'browser_dialog')
+  const html = await buildDocumentHtml(doc, '58mm', { documentTemplate: template, includeLogo, copyIndex: 0 })
+  assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
+  assert.match(html, /max-width:34mm;max-height:24mm;object-fit:contain;margin:0 auto 1mm/)
+  const html80 = await buildDocumentHtml(doc, '80mm', { documentTemplate: template, includeLogo: true, copyIndex: 0 })
+  assert.match(html80, /max-width:34mm;max-height:14mm;object-fit:contain;margin:0 auto 1mm/)
+
+  const duesReceipt = sample('member_due_receipt')
+  duesReceipt.logoUrl = '/brand/expreso-punata-logo.webp'
+  duesReceipt.title = 'RECIBO OFICIAL DE APORTE SOCIAL'
+  duesReceipt.documentNumber = 'REC-SOC-TEST-001'
+  duesReceipt.subtitle = 'Período: Noviembre 2026'
+  duesReceipt.recipient = { name: 'SOC-TEST-001 - Afiliado Ficticio' }
+  duesReceipt.items = [{ description: 'Cuota mensual ordinaria (Noviembre 2026)', quantity: 1, totalBob: 50 }]
+  duesReceipt.financials = { subtotalBob: 50, totalBob: 50, amountCents: 5000, paymentStatus: 'paid', paymentConditionLabel: 'APORTE MENSUAL CANCELADO' }
+  const duesTemplate = createDefaultDocumentTemplate('member_due_receipt')
+  for (const width of ['58mm', '80mm'] as const) {
+    const enabled = shouldIncludeDocumentLogo(false, 'member_due_receipt', width, 'browser_dialog')
+    const forcedLogoTemplate = { ...duesTemplate, paperFormat: width, copies: duesTemplate.copies.map(copy => ({ ...copy, showLogo: false })) as typeof duesTemplate.copies }
+    const receiptHtml = await buildDocumentHtml(duesReceipt, width, { documentTemplate: forcedLogoTemplate, includeLogo: enabled, includeQr: false, copyIndex: 0 })
+    assert.match(receiptHtml, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
+    assert.match(receiptHtml, /REC-SOC-TEST-001/)
+    assert.match(receiptHtml, /Bs 50\.00/)
+  }
 })
 
 test('field allowlist, required fields, financial alignment, 58/80 mm and optional omissions are safe', async () => {
@@ -159,6 +199,7 @@ test('guide prints both official addresses before a single notice in each copy',
       assert.match(html, /Oficina Cochabamba:<\/b> Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
       assert.match(html, /Celulares:<\/b> 67401648 · 68581654 · 67402367/)
       assert.match(html, /DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL/)
+      assert.match(html, /IMPORTANTE:<\/b> Recoja su encomienda a la brevedad posible\./)
       assert.doesNotMatch(html, /72 horas|HORARIOS DE ATENCIÓN/)
       assert.equal((html.match(/AVISOS OFICIALES/g) || []).length, 1)
       assert.match(html, />Pagado</)
@@ -169,6 +210,9 @@ test('guide prints both official addresses before a single notice in each copy',
   assert.match(genericHtml, /Calle Bolívar y Antofagasta\. · Tel\. 4577050/)
   assert.match(genericHtml, /Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
   assert.match(genericHtml, /Celulares:<\/b> 67401648 · 68581654 · 67402367/)
+  assert.doesNotMatch(genericHtml, /Recoja su encomienda a la brevedad posible/)
+  const receiptHtml = await buildDocumentHtml(sample('payment_receipt'), 'letter')
+  assert.doesNotMatch(receiptHtml, /Recoja su encomienda a la brevedad posible/)
   const rawbtText = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(doc, '80mm', template, { includeQr: false }).toBytes())
   assert.match(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
   assert.match(rawbtText, /Tel: 4577050/)

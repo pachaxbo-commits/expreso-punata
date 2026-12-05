@@ -1,4 +1,21 @@
-import type { DocumentPrintType, PaperFormat, UnifiedDocumentPayload } from '../../types/printing.ts'
+import type { DocumentPrintType, PaperFormat, PrinterConnectionType, UnifiedDocumentPayload } from '../../types/printing.ts'
+
+export function shouldIncludeDocumentLogo(
+  supportsLogo: boolean,
+  documentType: DocumentPrintType,
+  paperFormat: PaperFormat,
+  connectionType: PrinterConnectionType,
+): boolean {
+  return supportsLogo || (
+    documentType === 'shipment_guide' &&
+    paperFormat === '58mm' &&
+    (connectionType === 'browser_dialog' || connectionType === 'network_tcp')
+  ) || (
+    documentType === 'member_due_receipt' &&
+    (paperFormat === '58mm' || paperFormat === '80mm') &&
+    (connectionType === 'browser_dialog' || connectionType === 'network_tcp')
+  )
+}
 
 export type TemplateFieldId = 'title' | 'subtitle' | 'number' | 'tracking' | 'timestamp' | 'branch' | 'sender' | 'senderPhone' | 'recipient' | 'recipientPhone' | 'route' | 'items' | 'financials' | 'payment' | 'operator' | 'driver' | 'dispatch' | 'signatures' | 'footer' | 'qr' | 'passenger' | 'travelDate' | 'vehicle' | 'quantity' | 'fare' | 'settlement' | 'paymentVerification'
 export interface DocumentTemplateCopy {
@@ -47,7 +64,7 @@ const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
   driver_settlement: [...COMMON, 'driver', 'items', 'financials', 'payment', 'signatures'],
   financial_report: [...COMMON, 'items', 'financials'],
   discrepancy_act: [...COMMON, 'tracking', 'sender', 'recipient', 'items', 'signatures'],
-  member_due_receipt: [...COMMON, 'sender', 'financials', 'payment'],
+  member_due_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
   worker_payroll_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
   general_expense_voucher: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
   commission_voucher: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],

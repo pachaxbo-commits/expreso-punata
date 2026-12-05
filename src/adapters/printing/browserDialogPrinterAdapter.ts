@@ -284,6 +284,7 @@ export async function buildDocumentHtml(
   <div class="footer-notes prevent-split">
     <div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
     <div>Expreso Punata — Cochabamba y Punata</div>
+    ${doc.documentType === 'shipment_guide' && (paperFormat === '58mm' || paperFormat === '80mm') ? '<div><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>' : ''}
     ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
   </div>
 

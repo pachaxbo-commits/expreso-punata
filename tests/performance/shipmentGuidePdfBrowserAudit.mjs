@@ -118,6 +118,7 @@ try {
     '67401648', '68581654', '67402367',
     'Bs. 25,00', 'Bs. 5,00', 'Bs. 12,00', 'Bs. 42,00', 'TOTAL PAGADO:', '2 cajas', 'PAGADO EN ORIGEN',
     'Plazo máximo de recojo en almacén: 30 días calendario conforme a reglamento de Expreso Punata.',
+    'IMPORTANTE: Recoja su encomienda a la brevedad posible.',
     'DOCUMENTO OPERATIVO INTERNO', 'NO CONSTITUYE FACTURA FISCAL',
   ]) assert.ok(text.includes(expected), `el PDF debe incluir ${expected}`)
   for (const testCase of result.generatedCases) {

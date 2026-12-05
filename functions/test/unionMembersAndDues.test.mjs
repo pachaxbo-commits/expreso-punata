@@ -342,14 +342,23 @@ test('7. EXTRACTO DE CUENTA: getMemberAccountStatement calcula saldo, pagos e hi
   await generateMonthlyDues.run({ auth: { uid: 'tesorero-1' }, data: { period: '2026-10', dueDate: '2026-10-15' } })
   await generateMonthlyDues.run({ auth: { uid: 'tesorero-1' }, data: { period: '2026-11', dueDate: '2026-11-15' } })
 
-  // Pagar completamente octubre (5000 cts)
-  await collectMemberDue.run({
+  // Registrar un pago parcial y otro que cancela octubre (5000 cts en total)
+  const payment = await collectMemberDue.run({
     auth: { uid: 'tesorero-1' },
     data: {
       dueId: 'm-stmt_2026-10',
-      amountCents: 5000,
+      amountCents: 2000,
       paymentMethod: 'qr',
       idempotencyKey: 'pay-stmt-oct-11111',
+    },
+  })
+  const finalPayment = await collectMemberDue.run({
+    auth: { uid: 'tesorero-1' },
+    data: {
+      dueId: 'm-stmt_2026-10',
+      amountCents: 3000,
+      paymentMethod: 'transfer',
+      idempotencyKey: 'pay-stmt-oct-22222',
     },
   })
 
@@ -365,6 +374,22 @@ test('7. EXTRACTO DE CUENTA: getMemberAccountStatement calcula saldo, pagos e hi
   assert.equal(stmt.summary.totalPaidCents, 5000)
   assert.equal(stmt.summary.totalBalanceCents, 5000)
   assert.equal(stmt.summary.isUpToDate, false) // Porque noviembre sigue pendiente
+  const paidOctober = stmt.dues.find((due) => due.id === 'm-stmt_2026-10')
+  assert.equal(paidOctober.payments.length, 2)
+  assert.equal(paidOctober.payments[0].receiptNumber, payment.receiptNumber)
+  assert.equal(paidOctober.payments[0].amountCents, 2000)
+  assert.equal(paidOctober.payments[0].remainingBalanceCents, 3000)
+  assert.equal(paidOctober.payments[0].status, 'partial')
+  assert.equal(paidOctober.payments[1].receiptNumber, finalPayment.receiptNumber)
+  assert.equal(paidOctober.payments[1].amountCents, 3000)
+  assert.equal(paidOctober.payments[1].remainingBalanceCents, 0)
+  assert.equal(paidOctober.payments[1].status, 'paid')
+  const statementAgain = await getMemberAccountStatement.run({
+    auth: { uid: 'tesorero-1' },
+    data: { memberId: 'm-stmt' },
+  })
+  assert.deepEqual(statementAgain.dues.find((due) => due.id === paidOctober.id).payments.map((entry) => entry.receiptNumber), [payment.receiptNumber, finalPayment.receiptNumber])
+  assert.equal(statementAgain.summary.totalPaidCents, stmt.summary.totalPaidCents)
 })
 
 test('8. generateMonthlyDues: Omite socios sin cuota configurada (sin fallback ficticio) y emite warnings', async () => {
@@ -477,6 +502,26 @@ test('11. getMemberAccountStatement: Secretaría consulta su sucursal y conducto
     data: { memberId: 'm-sec-view' },
   })
   assert.equal(statement.member.fullName, 'Socio Vista')
+
+  await db.collection('union_dues').doc('m-sec-view_2026-11').set({
+    id: 'm-sec-view_2026-11', memberId: 'm-sec-view', memberNumber: 'SOC-300', memberName: 'Socio Vista',
+    period: '2026-11', periodLabel: 'Noviembre 2026', branchId: 'punata', amountCents: 5000,
+    paidAmountCents: 1000, balanceCents: 4000, status: 'partial',
+  })
+  await db.collection('union_dues').doc('m-sec-view_2026-11').collection('payments').doc('pay-punata').set({
+    paymentId: 'pay-punata', dueId: 'm-sec-view_2026-11', memberId: 'm-sec-view', memberNumber: 'SOC-300',
+    memberName: 'Socio Vista', period: '2026-11', periodLabel: 'Noviembre 2026', receiptNumber: 'REC-SOC-2026-SEC01',
+    amountCents: 1000, paymentMethod: 'qr', branchId: 'punata', collectedByUid: 'sec-1',
+    collectedByName: 'Usuario Test secretaria', paidAtIso: '2026-11-20T10:00:00.000Z',
+  })
+  await db.collection('union_dues').doc('m-sec-view_2026-11').collection('payments').doc('pay-other-branch').set({
+    paymentId: 'pay-other-branch', dueId: 'm-sec-view_2026-11', memberId: 'm-sec-view', memberNumber: 'SOC-300',
+    memberName: 'Socio Vista', period: '2026-11', periodLabel: 'Noviembre 2026', receiptNumber: 'REC-SOC-2026-OTHER',
+    amountCents: 500, paymentMethod: 'qr', branchId: 'cochabamba', collectedByUid: 'otro-operador',
+    collectedByName: 'Operador de otra sucursal', paidAtIso: '2026-11-19T10:00:00.000Z',
+  })
+  const scopedStatement = await getMemberAccountStatement.run({ auth: { uid: 'sec-1' }, data: { memberId: 'm-sec-view' } })
+  assert.deepEqual(scopedStatement.dues[0].payments.map((payment) => payment.receiptNumber), ['REC-SOC-2026-SEC01'])
 
   await assert.rejects(async () => {
     await getMemberAccountStatement.run({
@@ -834,4 +879,46 @@ test('18. Simulación integral: afiliados, hijos, conductores y padrón conserva
   assert.deepEqual((await vehicleRef.get()).data(), originalVehicle)
   assert.deepEqual((await manifestRef.get()).data(), originalManifest)
   assert.deepEqual((await db.collection('users').doc(driverA).get()).data().fullName, 'Chofer A Integración')
+})
+
+test('19. manageUnionMember acepta categorías solicitadas y conserva la categoría histórica al editar', async () => {
+  await createTestUser('admin-categorias', 'afiliado_admin', 'punata')
+  const categories = [
+    ['SOC-CAT-OWNER', 'propietario_transporte'],
+    ['SOC-CAT-CHILD', 'hijo_propietario'],
+    ['SOC-CAT-DRIVER', 'conductor'],
+  ]
+
+  for (const [memberNumber, category] of categories) {
+    const memberId = `member-${memberNumber.toLowerCase()}`
+    await manageUnionMember.run({
+      auth: { uid: 'admin-categorias' },
+      data: { id: memberId, memberNumber, fullName: `Persona ${category}`, category, monthlyFeeBob: 50 },
+    })
+    const saved = await db.collection('union_members').doc(memberId).get()
+    assert.equal(saved.data().category, category)
+    await manageUnionMember.run({
+      auth: { uid: 'admin-categorias' },
+      data: { id: memberId, memberNumber, fullName: `Persona ${category} editada`, monthlyFeeCents: 5500 },
+    })
+    const edited = await db.collection('union_members').doc(memberId).get()
+    assert.equal(edited.data().category, category, 'Una edición que omite categoría debe conservarla')
+    assert.equal(edited.data().monthlyFeeCents, 5500)
+  }
+
+  const legacyRef = db.collection('union_members').doc('member-soc-cat-legacy')
+  await legacyRef.set({
+    id: legacyRef.id, memberNumber: 'SOC-CAT-LEGACY', fullName: 'Persona General Histórica',
+    status: 'active', category: 'socio_general', monthlyFeeBob: 50, branchId: 'punata',
+  })
+  await manageUnionMember.run({
+    auth: { uid: 'admin-categorias' },
+    data: {
+      id: legacyRef.id, memberNumber: 'SOC-CAT-LEGACY', fullName: 'Persona General Histórica Editada',
+      monthlyFeeBob: 50,
+    },
+  })
+  const legacySaved = await legacyRef.get()
+  assert.equal(legacySaved.data().category, 'socio_general')
+  assert.equal(legacySaved.data().fullName, 'Persona General Histórica Editada')
 })

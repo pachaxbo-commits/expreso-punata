@@ -76,6 +76,7 @@ function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, do
     <footer>
       ${agencyContacts.length ? `<div class="contacts">${agencyContacts.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
       <div class="legal">DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
+      <div class="pickup-notice"><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>
       ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
       ${copy.footerText ? `<div class="custom-text">${escapeHtml(copy.footerText)}</div>` : ''}
     </footer>
@@ -124,6 +125,7 @@ export async function buildShipmentTicketTemplateHtml(
     footer{text-align:center;font-size:.84em;line-height:1.3}
     .contacts{margin-bottom:${lineGapPx(template.spacing)}px;overflow-wrap:anywhere}
     .legal{font-weight:700}
+    .pickup-notice{font-weight:700;margin-top:1mm;overflow-wrap:anywhere}
     .custom-text{white-space:pre-wrap;margin-top:2px}
     @media screen{body{margin:0 auto;background:#fff}.ticket-copy{min-height:80mm;border:1px solid #ddd}}
   </style></head><body>${customer}${agency ? agency.replace('class="ticket-copy agency"', `class="ticket-copy agency ${agencyClass}"`) : ''}</body></html>`

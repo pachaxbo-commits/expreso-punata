@@ -635,7 +635,7 @@ export interface UnionMember {
   joinedAt: string
   retiredAt?: string
   status: 'active' | 'inactive' | 'suspended' | 'honorary' | 'retired'
-  category: 'propietario_transporte' | 'conductor' | 'socio_general'
+  category: 'propietario_transporte' | 'hijo_propietario' | 'conductor' | 'socio_general'
   vehiclePlate?: string
   assignedMobileNumber?: string
   primaryDriverUid?: string | null
@@ -731,8 +731,31 @@ export interface UnionMonthlyDue {
   paidAtIso?: string | null
   paidShiftId?: string | null
   paymentsCount?: number
+  payments?: UnionDuePayment[]
   notes?: string
   createdAtIso?: string
+}
+
+export interface UnionDuePayment {
+  id: string
+  paymentId: string
+  dueId: string
+  memberId: string
+  memberNumber: string
+  memberName: string
+  period: string
+  periodLabel: string
+  receiptNumber: string
+  amountCents: number
+  amountBob: number
+  paymentMethod: 'cash' | 'qr' | 'transfer'
+  branchId: string
+  collectedByUid: string
+  collectedByName: string
+  paidAtIso: string
+  remainingBalanceCents: number
+  remainingBalanceBob: number
+  status: 'paid' | 'partial'
 }
 
 // =========================================================================

@@ -19,7 +19,7 @@ import { reportObservedError } from '../../firebase/observedCallable.ts'
 import { loadShipmentTicketTemplate } from './ticketTemplateService.ts'
 import type { ShipmentTicketTemplate } from './ticketTemplates.ts'
 import { loadDocumentPrintTemplate } from './documentTemplateService.ts'
-import { createDefaultDocumentTemplate, type DocumentPrintTemplate } from './documentTemplates.ts'
+import { createDefaultDocumentTemplate, shouldIncludeDocumentLogo, type DocumentPrintTemplate } from './documentTemplates.ts'
 
 type MovementPrintInput = Pick<FinancialMovement, 'branchId' | 'type' | 'amountCents' | 'paymentMethod'> & Partial<FinancialMovement>
 type ShiftPrintInput = Pick<CashShift, 'id' | 'branchId' | 'operatorName' | 'initialCashCents' | 'expectedCashCents'> & Partial<Omit<CashShift, 'breakdown'>> & { breakdown: Partial<CashShift['breakdown']> }
@@ -74,7 +74,12 @@ export class PrintEngineService {
       fontSize: effectivePrinter.capabilities.fontSize,
       marginsMm: effectivePrinter.capabilities.marginsMm,
       includeQr: effectivePrinter.capabilities.supportsQrCode,
-      includeLogo: effectivePrinter.capabilities.supportsLogo,
+      includeLogo: shouldIncludeDocumentLogo(
+        effectivePrinter.capabilities.supportsLogo,
+        doc.documentType,
+        paperFormat,
+        effectivePrinter.connectionType,
+      ),
       cutPaper: effectivePrinter.cutPaperOnFinish,
       kickDrawer: effectivePrinter.kickDrawerOnReceipt,
     }
@@ -94,13 +99,16 @@ export class PrintEngineService {
         try {
           const saved = await loadDocumentPrintTemplate(doc.documentType)
           if (saved.template) options.documentTemplate = saved.template
+          else if (doc.documentType === 'member_due_receipt') options.documentTemplate = createDefaultDocumentTemplate('member_due_receipt')
           else if (doc.documentType === 'shipment_guide') {
             const legacy = await loadShipmentTicketTemplate()
             if (legacy.template) options.ticketTemplate = legacy.template
           }
         } catch {
           // If Fase 3 Functions is not deployed yet, preserve the previously versioned guide template when available.
-          if (doc.documentType === 'shipment_guide') {
+          if (doc.documentType === 'member_due_receipt') {
+            options.documentTemplate = createDefaultDocumentTemplate('member_due_receipt')
+          } else if (doc.documentType === 'shipment_guide') {
             try {
               const legacy = await loadShipmentTicketTemplate()
               if (legacy.template) options.ticketTemplate = legacy.template
@@ -108,6 +116,13 @@ export class PrintEngineService {
           }
         }
       }
+      const outputPaperFormat = options.documentTemplate?.paperFormat || options.ticketTemplate?.paperFormat || paperFormat
+      options.includeLogo = shouldIncludeDocumentLogo(
+        effectivePrinter.capabilities.supportsLogo,
+        doc.documentType,
+        outputPaperFormat,
+        effectivePrinter.connectionType,
+      )
       let result: PrintResult
       if (effectivePrinter.connectionType === 'virtual_pdf') result = await this.downloadVirtualPdf(doc, paperFormat)
       else {
@@ -175,7 +190,9 @@ export class PrintEngineService {
       return {
         ...fallback,
         companyName: company?.tradeName || fallback.companyName,
-        logoUrl: doc.documentType === 'shipment_guide' ? EXPRESO_PUNATA_LOGO_PATH : company?.logoUrl || fallback.logoUrl,
+        logoUrl: doc.documentType === 'shipment_guide' || doc.documentType === 'member_due_receipt'
+          ? EXPRESO_PUNATA_LOGO_PATH
+          : company?.logoUrl || fallback.logoUrl,
         branchName: officialBranch?.name || fallback.branchName,
         branchAddress: doc.documentType === 'shipment_guide' ? officialGuideBranch?.address || fallback.branchAddress : officialBranch?.address ?? fallback.branchAddress,
         branchPhone: doc.documentType === 'shipment_guide' ? officialGuideBranch?.phone || fallback.branchPhone : officialBranch?.phone ?? fallback.branchPhone,
@@ -322,7 +339,13 @@ export class PrintEngineService {
     documentTemplate?: DocumentPrintTemplate,
     presentationOptions: { includeLogo?: boolean; includeQr?: boolean; copyIndex?: 0 | 1 } = {},
   ): Promise<string> {
-    return await buildDocumentHtml(await this.withOfficialPresentation(doc), paperFormat, { includeLogo: presentationOptions.includeLogo ?? true, includeQr: presentationOptions.includeQr, copyIndex: presentationOptions.copyIndex, ticketTemplate, documentTemplate })
+    const includeLogo = shouldIncludeDocumentLogo(
+      presentationOptions.includeLogo ?? true,
+      doc.documentType,
+      paperFormat,
+      'browser_dialog',
+    )
+    return await buildDocumentHtml(await this.withOfficialPresentation(doc), paperFormat, { includeLogo, includeQr: presentationOptions.includeQr, copyIndex: presentationOptions.copyIndex, ticketTemplate, documentTemplate })
   }
 
   /**
@@ -640,11 +663,12 @@ export class PrintEngineService {
     const amountBob = paymentResult.amountBob || (paymentResult.amountCents / 100) || 0
 
     return {
-      documentType: 'payment_receipt',
+      documentType: 'member_due_receipt',
       title: 'RECIBO OFICIAL DE APORTE SOCIAL',
       subtitle: `Período: ${paymentResult.periodLabel || paymentResult.period}`,
       branchId,
       branchName: branch.name,
+      logoUrl: EXPRESO_PUNATA_LOGO_PATH,
       branchAddress: branch.address,
       branchPhone: branch.phone,
       documentNumber: paymentResult.receiptNumber,

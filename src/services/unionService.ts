@@ -37,7 +37,7 @@ export interface ManageUnionMemberInput {
   joinedAt?: string
   retiredAt?: string
   status?: 'active' | 'inactive' | 'suspended' | 'honorary' | 'retired'
-  category?: 'propietario_transporte' | 'conductor' | 'socio_general'
+  category?: UnionMember['category']
   vehiclePlate?: string
   assignedMobileNumber?: string
   monthlyFeeBob?: number

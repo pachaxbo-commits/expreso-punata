@@ -85,6 +85,19 @@ test('2. MOTOR DE IMPRESIÓN: Generación de HTML térmico con identidad oficial
   assert.ok(html58.includes('EXPRESO PUNATA'))
 })
 
+test('recibo de mensualidad usa tipo propio y logotipo oficial sin alterar otros recibos', () => {
+  const receipt = printEngine.buildFromMemberPayment({
+    success: true, receiptNumber: 'REC-SOC-TEST-001', paymentId: 'pay-test-001', dueId: 'due-test-001',
+    memberNumber: 'SOC-TEST-001', memberName: 'Afiliado Ficticio', period: '2026-11', periodLabel: 'Noviembre 2026',
+    amountCents: 5000, amountBob: 50, remainingBalanceCents: 0, remainingBalanceBob: 0,
+    status: 'paid', paymentMethod: 'cash', paidAtIso: '2026-12-04T12:00:00.000Z', collectedByName: 'Operador Ficticio',
+  }, { memberNumber: 'SOC-TEST-001', fullName: 'Afiliado Ficticio' }, 'punata', 'Operador Ficticio')
+  assert.equal(receipt.documentType, 'member_due_receipt')
+  assert.equal(receipt.logoUrl, '/brand/expreso-punata-logo.webp')
+  assert.equal(receipt.documentNumber, 'REC-SOC-TEST-001')
+  assert.equal(receipt.financials?.amountCents, 5000)
+})
+
 test('3. MOTOR DE IMPRESIÓN: Matriz exhaustiva de condiciones de pago', () => {
   // 1. Origen pagado
   assert.equal(
