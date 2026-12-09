@@ -5,6 +5,7 @@ export function shouldIncludeDocumentLogo(
   documentType: DocumentPrintType,
   paperFormat: PaperFormat,
   connectionType: PrinterConnectionType,
+  isUnionFinePaymentReceipt = false,
 ): boolean {
   return supportsLogo || (
     documentType === 'shipment_guide' &&
@@ -12,6 +13,10 @@ export function shouldIncludeDocumentLogo(
     (connectionType === 'browser_dialog' || connectionType === 'network_tcp')
   ) || (
     documentType === 'member_due_receipt' &&
+    (paperFormat === '58mm' || paperFormat === '80mm') &&
+    (connectionType === 'browser_dialog' || connectionType === 'network_tcp')
+  ) || (
+    isUnionFinePaymentReceipt &&
     (paperFormat === '58mm' || paperFormat === '80mm') &&
     (connectionType === 'browser_dialog' || connectionType === 'network_tcp')
   )
@@ -145,7 +150,13 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'route': return val(doc.subtitle || [meta.origin, meta.destination].filter(Boolean).join(' → '))
     case 'items': return doc.items?.length ? doc.items.map(item => `${item.quantity} × ${item.description}`).join(' · ') : val(meta.description || meta.packageCount && `${meta.packageCount} bultos`)
     case 'financials': return doc.financials ? `Bs ${Number(doc.financials.totalBob ?? Number(doc.financials.amountCents || 0) / 100).toFixed(2)}` : val(meta.totalLabel || meta.amountBob && `Bs ${Number(meta.amountBob).toFixed(2)}`)
-    case 'payment': return resolvePaymentConditionLabel(doc.financials)
+    case 'payment': {
+      const condition = resolvePaymentConditionLabel(doc.financials)
+      const isUnionReceipt = doc.documentType === 'member_due_receipt' || doc.metadata?.unionFinePaymentReceipt === true
+      const method = doc.financials?.paymentMethod
+      const methodLabel = method === 'cash' ? 'Efectivo' : method === 'qr' ? 'Pago QR' : method === 'transfer' ? 'Transferencia' : method === 'check' ? 'Cheque' : ''
+      return isUnionReceipt && methodLabel ? `${condition} · Método: ${methodLabel}` : condition
+    }
     case 'operator': return val(doc.operatorName)
     case 'driver': return val(doc.dispatch?.driverName || meta.driverName || doc.signatures?.driverSignatureName || doc.recipient?.name)
     case 'dispatch': return doc.dispatch ? `${doc.dispatch.originBranchName} → ${doc.dispatch.destinationBranchName} · ${doc.dispatch.totalPackages} bultos · ${doc.dispatch.totalWeightKg} kg` : val(meta.dispatchSummary)

@@ -32,6 +32,35 @@ type ExpensePrintInput = Partial<GeneralExpenseResult> & { amountCents: number; 
 const printPaymentMethod = (value?: string): 'cash' | 'qr' | 'transfer' | 'check' =>
   value === 'qr' || value === 'transfer' || value === 'check' ? value : 'cash'
 
+export function getUnionFinePaymentBalanceAfter(fine: Pick<UnionFine, 'amountCents' | 'payments'>, payment: UnionFinePayment): number | null {
+  if (!Number.isSafeInteger(fine.amountCents) || fine.amountCents < 0) return null
+  const paymentIndex = fine.payments.findIndex((item) => item.id === payment.id || (!payment.id && item.receiptNumber === payment.receiptNumber))
+  if (paymentIndex < 0) return null
+  let paidThroughPayment = 0
+  for (const item of fine.payments.slice(0, paymentIndex + 1)) {
+    if (!Number.isSafeInteger(item.amountCents) || item.amountCents <= 0) return null
+    paidThroughPayment += item.amountCents
+    if (!Number.isSafeInteger(paidThroughPayment)) return null
+  }
+  if (paidThroughPayment > fine.amountCents) return null
+  return fine.amountCents - paidThroughPayment
+}
+
+function ensureUnionFineReceiptFields(template: DocumentPrintTemplate): DocumentPrintTemplate {
+  const required = ['recipient', 'items', 'financials', 'payment', 'operator', 'footer'] as const
+  return {
+    ...template,
+    copies: template.copies.map((copy) => {
+      const visibleFields = [...new Set([...copy.visibleFields, ...required])]
+      return { ...copy, visibleFields, order: [...copy.order, ...required.filter((field) => !copy.order.includes(field))] }
+    }) as DocumentPrintTemplate['copies'],
+  }
+}
+
+function applyPrinterPaperToUnionReceipt(template: DocumentPrintTemplate, paperFormat: PaperFormat): DocumentPrintTemplate {
+  return paperFormat === '58mm' || paperFormat === '80mm' ? { ...template, paperFormat } : template
+}
+
 export class PrintEngineService {
   private static instance: PrintEngineService
   private browserGuidePrinting = false
@@ -61,6 +90,7 @@ export class PrintEngineService {
     if (browserGuide) this.browserGuidePrinting = true
 
     const paperFormat: PaperFormat = effectivePrinter.paperFormat || '80mm'
+    const isUnionFinePaymentReceipt = doc.metadata?.unionFinePaymentReceipt === true
     const options: {
       fontSize: 'compact' | 'normal' | 'large'
       marginsMm: number
@@ -79,6 +109,7 @@ export class PrintEngineService {
         doc.documentType,
         paperFormat,
         effectivePrinter.connectionType,
+        isUnionFinePaymentReceipt,
       ),
       cutPaper: effectivePrinter.cutPaperOnFinish,
       kickDrawer: effectivePrinter.kickDrawerOnReceipt,
@@ -98,16 +129,22 @@ export class PrintEngineService {
       } else if (effectivePrinter.connectionType === 'browser_dialog' || effectivePrinter.connectionType === 'rawbt_intent') {
         try {
           const saved = await loadDocumentPrintTemplate(doc.documentType)
-          if (saved.template) options.documentTemplate = saved.template
-          else if (doc.documentType === 'member_due_receipt') options.documentTemplate = createDefaultDocumentTemplate('member_due_receipt')
+          if (saved.template) {
+            let template = isUnionFinePaymentReceipt ? ensureUnionFineReceiptFields(saved.template) : saved.template
+            if (isUnionFinePaymentReceipt || doc.documentType === 'member_due_receipt') template = applyPrinterPaperToUnionReceipt(template, paperFormat)
+            options.documentTemplate = template
+          } else if (isUnionFinePaymentReceipt) options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('payment_receipt'), paperFormat)
+          else if (doc.documentType === 'member_due_receipt') options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('member_due_receipt'), paperFormat)
           else if (doc.documentType === 'shipment_guide') {
             const legacy = await loadShipmentTicketTemplate()
             if (legacy.template) options.ticketTemplate = legacy.template
           }
         } catch {
           // If Fase 3 Functions is not deployed yet, preserve the previously versioned guide template when available.
-          if (doc.documentType === 'member_due_receipt') {
-            options.documentTemplate = createDefaultDocumentTemplate('member_due_receipt')
+          if (isUnionFinePaymentReceipt) {
+            options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('payment_receipt'), paperFormat)
+          } else if (doc.documentType === 'member_due_receipt') {
+            options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('member_due_receipt'), paperFormat)
           } else if (doc.documentType === 'shipment_guide') {
             try {
               const legacy = await loadShipmentTicketTemplate()
@@ -122,6 +159,7 @@ export class PrintEngineService {
         doc.documentType,
         outputPaperFormat,
         effectivePrinter.connectionType,
+        isUnionFinePaymentReceipt,
       )
       let result: PrintResult
       if (effectivePrinter.connectionType === 'virtual_pdf') result = await this.downloadVirtualPdf(doc, paperFormat)
@@ -190,7 +228,7 @@ export class PrintEngineService {
       return {
         ...fallback,
         companyName: company?.tradeName || fallback.companyName,
-        logoUrl: doc.documentType === 'shipment_guide' || doc.documentType === 'member_due_receipt'
+        logoUrl: doc.documentType === 'shipment_guide' || doc.documentType === 'member_due_receipt' || doc.metadata?.unionFinePaymentReceipt === true
           ? EXPRESO_PUNATA_LOGO_PATH
           : company?.logoUrl || fallback.logoUrl,
         branchName: officialBranch?.name || fallback.branchName,
@@ -344,6 +382,7 @@ export class PrintEngineService {
       doc.documentType,
       paperFormat,
       'browser_dialog',
+      doc.metadata?.unionFinePaymentReceipt === true,
     )
     return await buildDocumentHtml(await this.withOfficialPresentation(doc), paperFormat, { includeLogo, includeQr: presentationOptions.includeQr, copyIndex: presentationOptions.copyIndex, ticketTemplate, documentTemplate })
   }
@@ -726,14 +765,17 @@ export class PrintEngineService {
   public buildFromUnionFinePayment(paymentResult: FinePrintResult, fine: Pick<UnionFine, 'category' | 'reason' | 'memberNumber' | 'memberName'>, branchId: string, operatorName: string): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((item) => item.id === branchId) || INITIAL_BRANCHES[0]
     const amountBob = paymentResult.payment.amountCents / 100
+    const categoryLabel = fine.category === 'deportes' ? 'Deportes' : fine.category === 'transporte' ? 'Transporte' : fine.category === 'conflictos' ? 'Conflictos' : 'Otros'
     return {
-      documentType: 'payment_receipt', title: 'COMPROBANTE DE PAGO DE MULTA', subtitle: `${fine.category} · ${fine.reason}`,
+      documentType: 'payment_receipt', title: 'COMPROBANTE DE PAGO DE MULTA', subtitle: `${categoryLabel} · ${fine.reason}`,
       branchId, branchName: branch.name, branchAddress: branch.address, branchPhone: branch.phone,
+      logoUrl: EXPRESO_PUNATA_LOGO_PATH,
       documentNumber: paymentResult.payment.receiptNumber, timestampIso: paymentResult.payment.paidAtIso || new Date().toISOString(), operatorName: paymentResult.payment.collectedByName || operatorName,
-      recipient: { name: `${fine.memberNumber} - ${fine.memberName}` },
-      items: [{ description: `${fine.category}: ${fine.reason}`, quantity: 1, totalBob: amountBob }],
+      recipient: { name: `${paymentResult.payment.memberNumber || fine.memberNumber} - ${paymentResult.payment.memberName || fine.memberName}` },
+      items: [{ description: `${categoryLabel}: ${fine.reason}`, quantity: 1, totalBob: amountBob }],
       financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.payment.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE MULTA' : 'MULTA CANCELADA' },
       footerNotes: [`Saldo restante: Bs ${(paymentResult.balanceCents / 100).toFixed(2)}`, `Motivo: ${fine.reason}`],
+      metadata: { unionFinePaymentReceipt: true },
     }
   }
 

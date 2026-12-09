@@ -66,6 +66,9 @@ test('official logo is enabled for browser shipment guides at 58mm without enabl
   assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '80mm', 'browser_dialog'), false)
   assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'rawbt_intent'), false)
   assert.equal(shouldIncludeDocumentLogo(true, 'shipment_guide', '80mm', 'browser_dialog'), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog', true), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '80mm', 'browser_dialog', true), true)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'rawbt_intent', true), false)
 
   const doc = sample('shipment_guide')
   doc.logoUrl = '/brand/expreso-punata-logo.webp'
@@ -84,15 +87,43 @@ test('official logo is enabled for browser shipment guides at 58mm without enabl
   duesReceipt.subtitle = 'Período: Noviembre 2026'
   duesReceipt.recipient = { name: 'SOC-TEST-001 - Afiliado Ficticio' }
   duesReceipt.items = [{ description: 'Cuota mensual ordinaria (Noviembre 2026)', quantity: 1, totalBob: 50 }]
-  duesReceipt.financials = { subtotalBob: 50, totalBob: 50, amountCents: 5000, paymentStatus: 'paid', paymentConditionLabel: 'APORTE MENSUAL CANCELADO' }
+  duesReceipt.financials = { subtotalBob: 50, totalBob: 50, amountCents: 5000, paymentMethod: 'cash', paymentStatus: 'paid', paymentConditionLabel: 'APORTE MENSUAL CANCELADO' }
   const duesTemplate = createDefaultDocumentTemplate('member_due_receipt')
   for (const width of ['58mm', '80mm'] as const) {
     const enabled = shouldIncludeDocumentLogo(false, 'member_due_receipt', width, 'browser_dialog')
     const forcedLogoTemplate = { ...duesTemplate, paperFormat: width, copies: duesTemplate.copies.map(copy => ({ ...copy, showLogo: false })) as typeof duesTemplate.copies }
     const receiptHtml = await buildDocumentHtml(duesReceipt, width, { documentTemplate: forcedLogoTemplate, includeLogo: enabled, includeQr: false, copyIndex: 0 })
-    assert.match(receiptHtml, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
+    assert.match(receiptHtml, /<img class="logo" src="\/brand\/expreso-punata-logo-thermal\.png" alt="Logo institucional">/)
     assert.match(receiptHtml, /REC-SOC-TEST-001/)
     assert.match(receiptHtml, /Bs 50\.00/)
+    assert.match(receiptHtml, /Método: Efectivo/)
+  }
+})
+
+test('payment receipts for sports, transport and conflicts show the thermal logo and full payment details at 58mm and 80mm', async () => {
+  const template = createDefaultDocumentTemplate('payment_receipt')
+  const fineReceipt = sample('payment_receipt')
+  fineReceipt.title = 'COMPROBANTE DE PAGO DE MULTA'
+  fineReceipt.subtitle = 'Deportes · Inasistencia ficticia'
+  fineReceipt.documentNumber = 'REC-MUL-2026-00001'
+  fineReceipt.logoUrl = '/brand/expreso-punata-logo.webp'
+  fineReceipt.recipient = { name: 'SOC-TEST-001 - Afiliado Ficticio' }
+  fineReceipt.items = [{ description: 'Deportes: Inasistencia ficticia', quantity: 1, totalBob: 15 }]
+  fineReceipt.financials = { subtotalBob: 15, totalBob: 15, amountCents: 1500, paymentMethod: 'qr', paymentStatus: 'pending', paymentConditionLabel: 'PAGO PARCIAL DE MULTA' }
+  fineReceipt.footerNotes = ['Saldo restante: Bs 5.00']
+  fineReceipt.metadata = { unionFinePaymentReceipt: true }
+
+  for (const width of ['58mm', '80mm'] as const) {
+    const html = await buildDocumentTemplateHtml(fineReceipt, width, { ...template, paperFormat: width }, { includeLogo: true, includeQr: false })
+    assert.match(html, new RegExp(`<img class="logo" src="/brand/expreso-punata-logo-thermal\\.png"`))
+    assert.match(html, /REC-MUL-2026-00001/)
+    assert.match(html, /SOC-TEST-001 - Afiliado Ficticio/)
+    assert.match(html, /Deportes: Inasistencia ficticia/)
+    assert.match(html, /Bs 15\.00/)
+    assert.match(html, /Saldo restante: Bs 5\.00/)
+    assert.match(html, /Método: Pago QR/)
+    assert.match(html, new RegExp(`size:${width} auto`))
+    assert.doesNotMatch(html, /expreso-punata-logo\.webp/)
   }
 })
 

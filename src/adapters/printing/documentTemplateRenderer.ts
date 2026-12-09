@@ -18,6 +18,9 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   const font = template.fontSize === 'compact' ? '10.5px' : template.fontSize === 'large' ? '13px' : '12px'
   const separator = template.separator === 'none' ? 'none' : template.separator === 'solid' ? '1px solid #555' : '1px dashed #777'
   const isGuide = doc.documentType === 'shipment_guide'
+  const isUnionFinePaymentReceipt = doc.metadata?.unionFinePaymentReceipt === true
+  const isUnionPaymentReceipt = doc.documentType === 'member_due_receipt' || isUnionFinePaymentReceipt
+  const renderedLogoUrl = isUnionPaymentReceipt ? '/brand/expreso-punata-logo-thermal.png' : doc.logoUrl
   const logoMaxHeight = isGuide && width === 58 ? '24mm' : '14mm'
   const requiredGuideFields = new Set(getRequiredTemplateFields('shipment_guide'))
   const renderGuideFields = (copy: DocumentPrintTemplate['copies'][number], fields: TemplateFieldId[]) => {
@@ -64,7 +67,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   const renderCopy = (copy: DocumentPrintTemplate['copies'][number], index: number) => {
     const fields: TemplateFieldId[] = copy.order.filter(id => copy.visibleFields.includes(id))
     return `<section class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
-      ${options.includeLogo && (copy.showLogo || isGuide || doc.documentType === 'member_due_receipt') && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${e(doc.logoUrl)}" alt="Logo institucional">` : ''}
+      ${options.includeLogo && (copy.showLogo || isGuide || isUnionPaymentReceipt) && (renderedLogoUrl?.startsWith('https://') || renderedLogoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${e(renderedLogoUrl)}" alt="Logo institucional">` : ''}
       <header><strong class="company">${e(doc.companyName || 'EXPRESO PUNATA')}</strong><div>${e(doc.branchName || doc.branchId)}</div>${(doc.documentType === 'passenger_ticket' || (doc.documentType === 'shipment_guide' && index === 1)) ? `<b class="copy-label">${e(copy.label)}</b>` : ''}${!isGuide && copy.showBranchContact && (doc.branchAddress || doc.branchPhone) ? `<div class="institution-detail">${e(doc.branchAddress || '')}${doc.branchPhone ? ` · ${e(doc.branchPhone)}` : ''}</div>` : ''}</header>
       ${isGuide ? renderGuideFields(copy, fields) + renderGuideFooter() : `<div class="separator"></div>
       ${fields.map(id => id === 'qr' ? (qr ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>` : '') : `<div class="field" style="text-align:${copy.fieldStyles[id]?.alignment || (id === 'financials' ? 'right' : 'center')};${copy.fieldStyles[id]?.bold || ['title','number','tracking','financials'].includes(id) ? 'font-weight:700;' : ''}"><span>${e(labels.get(id) || id)}:</span> ${e(templateFieldValue(id, doc))}</div>`).join('')}`}
