@@ -7,6 +7,8 @@ const escapeHtml = (value: unknown): string => String(value ?? '')
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 
+const THERMAL_GUIDE_LOGO_PATH = '/brand/expreso-punata-logo-thermal.png'
+
 const formatDate = (value?: string) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })
   : 'No registrado'
@@ -60,7 +62,7 @@ function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, do
   const agencyContacts = doc.guideAgencyAddresses || []
   return `<section class="ticket-copy ${copyKey}">
     <header class="institution">
-      ${includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${escapeHtml(doc.logoUrl)}" alt="Logo institucional">` : ''}
+      ${includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${THERMAL_GUIDE_LOGO_PATH}" alt="Logo institucional">` : ''}
       <div class="company">${escapeHtml(doc.companyName || 'EXPRESO PUNATA')}</div>
       <div>${escapeHtml(doc.branchName || doc.branchId)}</div>
       ${doc.branchAddress ? `<div>${escapeHtml(doc.branchAddress)}</div>` : ''}
@@ -98,6 +100,8 @@ export async function buildShipmentTicketTemplateHtml(
     }
   }
   const paperWidth = paperFormat === '58mm' ? 58 : 80
+  const logoMaxWidth = paperWidth === 58 ? '44mm' : '58mm'
+  const logoMaxHeight = paperWidth === 58 ? '23mm' : '30mm'
   const customer = renderCopy('customer', template.customer, doc, qrDataUrl, template, options.includeLogo !== false)
   const agency = template.secondCopyEnabled
     ? renderCopy('agency', template.agency, doc, qrDataUrl, template, options.includeLogo !== false)
@@ -113,7 +117,7 @@ export async function buildShipmentTicketTemplateHtml(
     .continuous{border-top:1px dashed #555}
     .institution{text-align:center;margin-bottom:${lineGapPx(template.spacing)}px}
     .company{font-weight:800;font-size:1.25em;letter-spacing:.2px}
-    .logo{display:block;max-width:35mm;max-height:14mm;object-fit:contain;margin:0 auto 2px}
+    .logo{display:block;max-width:${logoMaxWidth};max-height:${logoMaxHeight};object-fit:contain;margin:0 auto 2px}
     .guide-title{text-align:center;font-weight:700;margin-top:4px}
     .tracking{text-align:center;font-size:1.08em;font-weight:800;margin-top:3px}
     .route{text-align:center;margin-top:3px}
