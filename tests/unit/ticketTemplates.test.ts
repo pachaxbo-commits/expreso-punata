@@ -41,7 +41,7 @@ test('preview renderer escapes custom text and synthetic content, keeps legal an
   assert.match(html, /data:image\/png;base64,/)
 })
 
-test('legacy ticket guide preview uses the original logo and official contacts in both copies', async () => {
+test('ticket guide preview uses the thermal logo and official contacts in both copies', async () => {
   const doc = createSyntheticShipmentTicket()
   doc.logoUrl = '/brand/expreso-punata-logo.webp'
   doc.guideAgencyAddresses = [
@@ -53,7 +53,7 @@ test('legacy ticket guide preview uses the original logo and official contacts i
   for (const width of ['58mm', '80mm'] as const) {
     const html = await buildShipmentTicketTemplateHtml(doc, width, template, { includeLogo: true })
     assert.match(html, new RegExp(`@page\\{size:${width} auto`))
-    assert.equal((html.match(/src="\/brand\/expreso-punata-logo\.webp"/g) || []).length, 2)
+    assert.equal((html.match(/src="\/brand\/expreso-punata-logo-thermal\.png"/g) || []).length, 2)
     assert.equal((html.match(/Calle Bolívar y Antofagasta\./g) || []).length, 2)
     assert.equal((html.match(/Av\. República, esquina Guayaramerín\./g) || []).length, 2)
     assert.equal((html.match(/67401648 · 68581654 · 67402367/g) || []).length, 2)
@@ -61,6 +61,21 @@ test('legacy ticket guide preview uses the original logo and official contacts i
     assert.match(html, /DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL/)
     assert.doesNotMatch(html, /72 horas|HORARIOS DE ATENCIÓN/)
   }
+})
+
+test('thermal shipment logo is enlarged proportionally for 58 mm and 80 mm paper', async () => {
+  const doc = createSyntheticShipmentTicket()
+  doc.logoUrl = '/brand/expreso-punata-logo.webp'
+  const template = normalizeShipmentTicketTemplate({ ...DEFAULT_SHIPMENT_TICKET_TEMPLATE, secondCopyEnabled: false })
+
+  const html58 = await buildShipmentTicketTemplateHtml(doc, '58mm', template, { includeLogo: true })
+  assert.match(html58, /max-width:44mm;max-height:23mm;object-fit:contain/)
+  assert.match(html58, /src="\/brand\/expreso-punata-logo-thermal\.png"/)
+  assert.doesNotMatch(html58, /src="\/brand\/expreso-punata-logo\.webp"/)
+
+  const html80 = await buildShipmentTicketTemplateHtml(doc, '80mm', template, { includeLogo: true })
+  assert.match(html80, /max-width:58mm;max-height:30mm;object-fit:contain/)
+  assert.match(html80, /src="\/brand\/expreso-punata-logo-thermal\.png"/)
 })
 
 test('preview honors field visibility, order, no-QR setting, and 80 mm paper', async () => {
