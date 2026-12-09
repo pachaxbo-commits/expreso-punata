@@ -270,6 +270,8 @@ export interface UnionFinePayment {
   paidAtIso: string
   collectedByUid: string
   collectedByName: string
+  memberNumber?: string
+  memberName?: string
   notes?: string | null
 }
 

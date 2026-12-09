@@ -159,7 +159,9 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(frame => frame.contentDocument?.body?.innerText.includes('RECIBO OFICIAL DE APORTE SOCIAL')))
   const firstPrintHtml = await page.locator('iframe').evaluateAll(frames => frames.map(frame => frame.contentDocument?.documentElement?.innerHTML || '').find(html => html.includes('RECIBO OFICIAL DE APORTE SOCIAL')) || '')
   assert.match(firstPrintHtml, /RECIBO OFICIAL DE APORTE SOCIAL/)
-  assert.match(firstPrintHtml, /expreso-punata-logo\.webp/)
+  assert.match(firstPrintHtml, /expreso-punata-logo-thermal\.png/)
+  const paymentMethodLabel = originalPayment.paymentMethod === 'cash' ? 'Efectivo' : originalPayment.paymentMethod === 'qr' ? 'Pago QR' : 'Transferencia'
+  assert.match(firstPrintHtml, new RegExp(`Método: ${paymentMethodLabel}`))
   assert.match(firstPrintHtml, /size:80mm auto/)
   paymentSnapshot = await db.collection('union_dues').doc(dueId).collection('payments').get()
   assert.equal(paymentSnapshot.size, 1, 'Imprimir no debe registrar un segundo cobro')
@@ -182,6 +184,11 @@ try {
   assert.equal(await page.getByLabel(`Chofer vinculado · ${childName}`).inputValue(), driver.uid)
   assert.equal((await firstChild.ref.get()).data().phone, '70009988')
   await page.getByText(duesPeriodLabel, { exact: true }).waitFor()
+  await page.evaluate(() => {
+    const key = 'pachax:printers:expreso-punata:punata'
+    const profiles = JSON.parse(localStorage.getItem(key) || '[]')
+    localStorage.setItem(key, JSON.stringify(profiles.map(profile => ({ ...profile, isDefault: profile.paperFormat === '58mm' }))))
+  })
   await page.getByRole('button', { name: 'Reimprimir', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Reimprimir', exact: true }).click()
   await page.waitForFunction((number) => [...document.querySelectorAll('iframe')].some(frame => {
@@ -191,8 +198,8 @@ try {
   const historicalPrintHtml = await page.locator('iframe').evaluateAll(frames => frames.map(frame => frame.contentDocument?.documentElement?.innerHTML || '').find(html => html.includes('RECIBO OFICIAL DE APORTE SOCIAL')) || '')
   const historicalPrintText = await page.locator('iframe').evaluateAll(frames => frames.find(frame => frame.contentDocument?.body?.innerText.includes('RECIBO OFICIAL DE APORTE SOCIAL'))?.contentDocument?.body?.innerText || '')
   assert.match(historicalPrintHtml, new RegExp(receiptNumber?.trim() || 'REC-SOC-'))
-  assert.match(historicalPrintHtml, /expreso-punata-logo\.webp/)
-  assert.match(historicalPrintHtml, /size:(58|80)mm auto/)
+  assert.match(historicalPrintHtml, /expreso-punata-logo-thermal\.png/)
+  assert.match(historicalPrintHtml, /size:58mm auto/)
   assert.match(historicalPrintText, new RegExp(`Bs\\s*${(originalPayment.amountCents / 100).toFixed(2).replace('.', '\\.')}`))
   paymentSnapshot = await db.collection('union_dues').doc(dueId).collection('payments').get()
   assert.equal(paymentSnapshot.size, 1, 'La reimpresión histórica no debe crear otro cobro')

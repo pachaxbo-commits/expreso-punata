@@ -11,12 +11,13 @@ import {
   buildEscPosDocument,
   EscPosBuilder,
 } from '../../src/adapters/printing/rawbtPrinterAdapter.ts'
-import { printEngine } from '../../src/services/printing/printEngineService.ts'
+import { getUnionFinePaymentBalanceAfter, printEngine } from '../../src/services/printing/printEngineService.ts'
 import {
   resolvePaymentConditionLabel,
   type UnifiedDocumentPayload,
 } from '../../src/types/printing.ts'
 import type { DispatchManifest } from '../../src/types/index.ts'
+import type { UnionFinePayment } from '../../src/services/unionService.ts'
 
 test('1. MOTOR DE IMPRESIÓN: Perfiles predeterminados por sucursal', () => {
   const punataProfiles = getDefaultPrinterProfiles('punata')
@@ -530,4 +531,15 @@ test('recibos de préstamo y multa usan los centavos del pago confirmado por bac
   assert.equal(fineReceipt.financials?.amountCents, 1500)
   assert.equal(fineReceipt.financials?.totalBob, 15)
   assert.equal(fineReceipt.financials?.paymentMethod, 'qr')
+  assert.equal(fineReceipt.documentNumber, 'MUL-001')
+  assert.equal(fineReceipt.metadata?.unionFinePaymentReceipt, true)
+
+  const historicPayments: UnionFinePayment[] = [
+    { id: 'fine-pay-1', fineId: 'fine-1', receiptNumber: 'MUL-001', amountCents: 1500, amountBob: 15, paymentMethod: 'qr', shiftId: 'shift-1', branchId: 'punata', paidAtIso: '2026-11-28T12:00:00.000Z', collectedByUid: 'cashier-1', collectedByName: 'Tesorería' },
+    { id: 'fine-pay-2', fineId: 'fine-1', receiptNumber: 'MUL-002', amountCents: 3500, amountBob: 35, paymentMethod: 'cash', shiftId: 'shift-1', branchId: 'punata', paidAtIso: '2026-11-29T12:00:00.000Z', collectedByUid: 'cashier-1', collectedByName: 'Tesorería' },
+  ]
+  const fineHistory = { amountCents: 5000, payments: historicPayments }
+  assert.equal(getUnionFinePaymentBalanceAfter(fineHistory, historicPayments[0]), 3500)
+  assert.equal(getUnionFinePaymentBalanceAfter(fineHistory, historicPayments[1]), 0)
+  assert.equal(getUnionFinePaymentBalanceAfter(fineHistory, { ...historicPayments[0], id: 'missing' }), null)
 })
