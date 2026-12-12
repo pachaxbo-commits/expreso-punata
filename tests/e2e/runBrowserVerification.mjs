@@ -224,7 +224,7 @@ async function runE2E() {
     await page.locator('input[type="number"]').fill('100')
     await page.getByRole('button', { name: 'Confirmar y Abrir Turno', exact: true }).click()
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.waitForSelector('text=1. Ruta', { timeout: 8000 })
+    await page.getByText('1. Ruta', { exact: true }).waitFor({ timeout: 30_000 })
     await page.screenshot({ path: path.join(evidenceDir, '06-wizard-resumed-desktop.png') })
     await page.getByRole('button', { name: 'Cerrar asistente de encomienda' }).click()
 

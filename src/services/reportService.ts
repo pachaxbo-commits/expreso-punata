@@ -479,8 +479,9 @@ export function exportReportToPdf(params: {
   tableRows: (string | number)[][]
   filename: string
 }) {
+  const wideTable = params.tableHeaders.length > 8
   const doc = new jsPDF({
-    orientation: 'portrait',
+    orientation: wideTable ? 'landscape' : 'portrait',
     unit: 'mm',
     format: 'a4',
   })
@@ -573,6 +574,8 @@ export function exportReportToPdf(params: {
     head: [params.tableHeaders],
     body: params.tableRows,
     theme: 'striped',
+    horizontalPageBreak: wideTable,
+    horizontalPageBreakRepeat: wideTable ? 0 : undefined,
     headStyles: {
       fillColor: [30, 58, 138],
       textColor: [255, 255, 255],

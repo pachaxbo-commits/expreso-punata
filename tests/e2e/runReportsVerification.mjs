@@ -98,7 +98,11 @@ try {
         const content = label === 'Excel (.xlsx)'
           ? JSON.stringify(XLSX.utils.sheet_to_json(XLSX.readFile(file).Sheets.Registros, { header: 1 }))
           : fs.readFileSync(file, label === 'PDF' ? 'latin1' : 'utf8')
-        assert.ok(content.includes(marker), `${name}: ${label} omitió ${marker}`)
+        // jsPDF puede distribuir una celda larga en varios operadores de texto.
+        const text = label === 'PDF'
+          ? [...content.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)].map(match => match[1]).join('')
+          : content
+        assert.ok(text.includes(marker), `${name}: ${label} omitió ${marker}`)
       }
     }
     console.log('Formatos descargados:', name)

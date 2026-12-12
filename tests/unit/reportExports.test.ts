@@ -55,3 +55,24 @@ test('CSV conserva la agencia del cobro y las filas filtradas con importes en ce
     '"CBB-TEST";"Cochabamba";"Punata";"Punata";"5800"',
   ])
 })
+
+
+test('PDF de tabla ancha conserva la referencia y el último dato en sus páginas', () => {
+  const filename = join(tmpdir(), `expreso-report-wide-${Date.now()}.pdf`)
+  try {
+    const headers = Array.from({ length: 24 }, (_, index) => `Columna ${index + 1}`)
+    const rows = [[
+      'REF-EXP-71',
+      ...Array.from({ length: 22 }, (_, index) => `Dato largo de la columna ${index + 2} con detalle`),
+      'FIN-EXP-71',
+    ]]
+    exportReportToPdf({ title: 'Prueba de columnas', tableHeaders: headers, tableRows: rows, filename: filename.slice(0, -4) })
+    const raw = readFileSync(filename, 'latin1')
+    const printed = [...raw.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)].map(match => match[1]).join('')
+    assert.ok(printed.includes('REF-EXP-71'))
+    assert.ok(printed.includes('FIN-EXP-71'))
+    assert.ok((raw.match(/\/Type \/Page\b/g) || []).length > 1)
+  } finally {
+    try { unlinkSync(filename) } catch { /* Archivo único del test. */ }
+  }
+})
