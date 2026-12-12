@@ -212,7 +212,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   }, [applyDatePreset, isSecretaria])
 
   // Carga de reporte desde backend
+  const reportRequest = React.useRef(0)
   const loadReport = useCallback(async () => {
+    const request = ++reportRequest.current
+    setReportData(null)
     setLoading(true)
     setErrorMsg(null)
     try {
@@ -236,12 +239,13 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       }
 
       const res = await fetchSystemReport(params)
-      setReportData(res)
+      if (request === reportRequest.current) setReportData(res)
     } catch (err: unknown) {
+      if (request !== reportRequest.current) return
       console.error('Error cargando reporte:', err)
       setErrorMsg(readableError(err, 'Error al obtener datos del reporte.'))
     } finally {
-      setLoading(false)
+      if (request === reportRequest.current) setLoading(false)
     }
   }, [
     activeTab,
@@ -336,7 +340,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     if (!reportData) return
     const dateRangeStr =
       startDate && endDate ? `${startDate} al ${endDate}` : `Período: ${period || 'Actual'}`
-    const branchLabel = `${getBranchLabel(selectedBranch)} · Estado: ${statusFilter} · Categoría: ${categoryFilter} · Condición de pago: ${paymentConditionFilter} · Método: ${paymentMethodFilter}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
+    const branchLabel = `${getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))} · Estado: ${statusFilter} · Categoría: ${categoryFilter} · Condición de pago: ${paymentConditionFilter} · Método: ${paymentMethodFilter}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
 
     if (GENERIC_REPORTS.includes(activeTab)) {
       const records = genericReportRecords(reportData)
@@ -561,7 +565,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const metadata: (string | number)[][] = [
         ['Reporte', GENERIC_REPORT_LABELS[activeTab] || activeTab],
         ['Período', startDate && endDate ? `${startDate} a ${endDate}` : period],
-        ['Agencia', getBranchLabel(selectedBranch)],
+        ['Agencia', getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))],
         ['Afiliado ID', memberIdFilter || 'Todos'],
         ['Estado', statusFilter],
         ['Categoría', categoryFilter],

@@ -8394,6 +8394,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let passengerTicketIncomeCents = 0
     let passengerTicketPayoutCents = 0
     let expensesCents = 0
+    let refundsCents = 0
 
     for (const m of movements) {
       const amt = m.amountCents || Math.round((Number(m.amountBob) || 0) * 100) || 0
@@ -8405,6 +8406,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       else if (m.type === 'loan_repayment') loanRepaymentsCents += amt
       else if (m.type === 'driver_remittance') driverRemittancesCents += amt
       else if (['expense', 'general_expense', 'worker_payroll'].includes(m.type)) expensesCents += amt
+      else if (m.type === 'refund') refundsCents += amt
     }
 
     // 3. Custodia pendiente de conductores
@@ -8503,8 +8505,10 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           passengerTicketPayoutBob: passengerTicketPayoutCents / 100,
           expensesCents,
           expensesBob: expensesCents / 100,
-          netOperatingCents: (commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - expensesCents,
-          netOperatingBob: ((commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - expensesCents) / 100,
+          refundsCents,
+          refundsBob: refundsCents / 100,
+          netOperatingCents: (commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - (expensesCents + refundsCents),
+          netOperatingBob: ((commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - (expensesCents + refundsCents)) / 100,
         },
         ...(regional ? {} : { drivers: {
           totalPendingCustodyCents: totalPendingDriverCustodyCents,

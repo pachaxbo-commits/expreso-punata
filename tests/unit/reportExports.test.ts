@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { exportReportToPdf, exportToXlsx } from '../../src/services/reportService.ts'
+import { buildReportCsv, exportReportToPdf, exportToXlsx } from '../../src/services/reportService.ts'
 
 const nodeRequire = createRequire(import.meta.url)
 const XLSXNode = nodeRequire('xlsx')
@@ -44,4 +44,14 @@ test('Exportación PDF mantiene membrete, período, filtros y páginas legibles 
   } finally {
     try { unlinkSync(filename) } catch { /* El test elimina únicamente el archivo PDF que acaba de generar. */ }
   }
+})
+
+
+test('CSV conserva la agencia del cobro y las filas filtradas con importes en centavos', () => {
+  const headers = ['Guía', 'Origen', 'Destino', 'Agencia recaudadora', 'Importe en centavos']
+  const rows = [['CBB-TEST', 'Cochabamba', 'Punata', 'Punata', 5800]]
+  assert.deepEqual(buildReportCsv(headers, rows).slice(1).split('\r\n'), [
+    '"Guía";"Origen";"Destino";"Agencia recaudadora";"Importe en centavos"',
+    '"CBB-TEST";"Cochabamba";"Punata";"Punata";"5800"',
+  ])
 })

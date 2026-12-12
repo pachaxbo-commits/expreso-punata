@@ -416,7 +416,7 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
                               <td className="p-2.5 text-[11px] text-slate-600">
                                 {r.ruleApplied?.type === 'percentage'
                                   ? `${r.ruleApplied.value}%`
-                                  : r.ruleApplied ? `Bs. ${r.ruleApplied.value.toFixed(2)}` : '—'}
+                                  : typeof r.ruleApplied?.value === 'number' ? `Bs. ${r.ruleApplied.value.toFixed(2)}` : '—'}
                               </td>
                               <td className="p-2.5 font-bold font-mono text-slate-800">
                                 Bs. {(r.commissionAmountCents / 100).toFixed(2)}
@@ -577,7 +577,7 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">Manifiesto y conductor</label>
                 <select required value={selectedManifestId} onChange={(e) => { setSelectedManifestId(e.target.value); setAccrueShipmentId('') }} className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold">
                   <option value="">Seleccione un manifiesto</option>
-                  {manifests.filter((manifest) => manifest.status !== 'cancelled' && manifest.driverUid).map((manifest) => <option key={manifest.id} value={manifest.id}>{manifest.manifestNumber} · {manifest.driverName} · {manifest.shipmentSummaries.length} encomienda(s)</option>)}
+                  {manifests.filter((manifest) => manifest.status !== 'cancelled' && manifest.driverUid).map((manifest) => <option key={manifest.id} value={manifest.id}>{manifest.manifestNumber} · {manifest.driverName} · {(manifest.shipmentSummaries || []).length} encomienda(s)</option>)}
                 </select>
               </div>
 
@@ -585,7 +585,7 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">Encomienda elegible</label>
                 <select required value={accrueShipmentId} onChange={(e) => setAccrueShipmentId(e.target.value)} disabled={!selectedManifest} className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold">
                   <option value="">Seleccione por código público</option>
-                  {selectedManifest?.shipmentSummaries.map((summary) => <option key={summary.shipmentId} value={summary.shipmentId}>{summary.trackingCode} · {summary.recipientName} · Bs {(summary.finalAmountCents / 100).toFixed(2)}</option>)}
+                  {selectedManifest?.shipmentSummaries?.map((summary) => <option key={summary.shipmentId} value={summary.shipmentId}>{summary.trackingCode} · {summary.recipientName} · Bs {(summary.finalAmountCents / 100).toFixed(2)}</option>)}
                 </select>
               </div>
               <p className="rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900">

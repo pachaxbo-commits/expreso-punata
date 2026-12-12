@@ -439,20 +439,21 @@ export function exportToXlsx(
   XLSX.writeFile(wb, `${filename}.xlsx`)
 }
 
-export function exportToCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+export function buildReportCsv(headers: string[], rows: (string | number)[][]) {
   const escapeCell = (val: string | number) => {
     if (val === null || val === undefined) return '""'
     const str = String(val).replace(/"/g, '""')
     return `"${str}"`
   }
 
-  const csvContent =
-    '\uFEFF' +
+  return '\uFEFF' +
     [headers.map(escapeCell).join(';')]
       .concat(rows.map((row) => row.map(escapeCell).join(';')))
       .join('\r\n')
+}
 
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+export function exportToCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const blob = new Blob([buildReportCsv(headers, rows)], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.setAttribute('href', url)

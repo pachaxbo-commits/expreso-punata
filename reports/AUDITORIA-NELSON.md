@@ -129,3 +129,21 @@ El borrador permite simular fuera del emulador y presenta ese entorno como «Pro
 - El E2E de plantillas pasó después de ajustar las aserciones a las direcciones institucionales aprobadas y al texto que imprime el motor. El recorrido verificó edición, guardado, restauración, vista previa 58/80 mm, diseño en móvil y envío de impresión sintética sin altas de guías ni movimientos. La muestra de multas mostró Deportes, Transporte y Conflictos con su saldo.
 - La segunda ejecución general de Functions aprobó 208 de 209 pruebas. La prueba fallida de diagnósticos cruzó el límite del minuto contra el que cuenta el servidor. Se fijó el reloj de esa prueba y se ejecutaron 52 regresiones enfocadas de Soporte, cuotas, extracto, reportes y plantillas. Las 52 pasaron. Los logs originales y de reintento están en .runtime/audit.
 - El recorrido logístico ampliado pasó en ambos sentidos. Se emitió CBB202600001 con registro y cobro en Cochabamba, aviso y recepción en Punata, conductor y custodia enlazados a su manifiesto. Con tres turnos concurrentes, el cobro de Bs 18 dejó Bs 68 en Cochabamba y conservó Bs 115 y Bs 20 en los turnos separados de Punata.
+
+## IX. Cierre de revisión en PR #78
+
+### Comisiones y manifiestos
+
+La pantalla publicada cargaba en paralelo la suscripción de manifiestos y la callable getDriverCommissionOverview. En Production, sendas consultas de solo lectura a manifests con filtro de agencia de origen o destino y orden descendente por createdAt devolvieron HTTP 400, FAILED_PRECONDITION por índice. Ambas ramas corresponden a la consulta OR de la suscripción. Los logs consultados de getDriverCommissionOverview no mostraron excepciones de consulta. Una lectura con proyección y límite encontró dos manifiestos, cero cuentas de comisión y cero asientos ordenados por createdAtIso. El diagnóstico identifica una falla de la dependencia de manifiestos. La validación interactiva requiere un operador autenticado y los índices activos.
+
+La PR declara los dos índices y conserva la consulta de manifiestos para el devengo. Antes de publicar, verificar los dos índices en estado READY y comprobar la pantalla con los perfiles autorizados. El emulador permite comprobar permisos y flujo; el error de índice se reprodujo contra Firestore Production con una lectura. La vista tolera manifiestos históricos sin resumen de bultos y reglas de comisión sin valor numérico, sin sustituir ni recalcular saldos.
+
+### Reportes y descargas
+
+El consolidado descontaba egresos pero omitía devoluciones, a diferencia de Caja. La regresión compara un COD de Bs 70 menos una devolución de Bs 12 con Caja y Consolidado. Ambos deben devolver Bs 58 por agencia recaudadora. Se invalida el resultado anterior al cambiar filtros y se ignoran respuestas desplazadas por otra consulta. PDF y archivo tabular usan la agencia efectiva del reporte. Las pruebas de exportación cubren Excel, PDF paginado y serialización CSV. Queda pendiente confrontar cada sección, cada formato y sus páginas con una misma muestra de origen a fin, incluidos los límites de lectura.
+
+### Soporte y compatibilidad
+
+El procedimiento autorizado está en docs/PROCEDIMIENTO_ACCESO_SOPORTE.md. Parte de una identidad técnica individual aprobada, ya inscrita en MFA, y requiere un operador de identidad autorizado y una referencia de aprobación. La auditoría no aprovisionó identidad ni modificó permisos. La limpieza y restauración siguen acotadas al emulador en main.
+
+La simulación de integración Git con #72 reportó conflictos en impresión, incluidos documentTemplates.ts, printEngineService.ts y pruebas de plantillas. La simulación con #73 reportó conflictos en reglas, validación de perfiles, Centro de Soporte, impresión y pruebas. Resolverlos solo si se decide avanzar con esas PR por separado. La PR #78 se mantiene en borrador mientras se completa la verificación de publicación.

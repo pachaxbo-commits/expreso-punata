@@ -1,5 +1,8 @@
 {
   "indexes": [
+    { "collectionGroup": "manifests", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "originBranchId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }] },
+    { "collectionGroup": "manifests", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "destinationBranchId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }] },
+
     { "collectionGroup": "driver_commission_records", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "originBranchId", "order": "ASCENDING" }, { "fieldPath": "createdAtIso", "order": "DESCENDING" }] },
     { "collectionGroup": "shipments", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "originBranchId", "order": "ASCENDING" }, { "fieldPath": "createdAtIso", "order": "ASCENDING" }] },
     { "collectionGroup": "shipments", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "deliveryRecord.branchId", "order": "ASCENDING" }, { "fieldPath": "deliveredAtIso", "order": "ASCENDING" }] },
