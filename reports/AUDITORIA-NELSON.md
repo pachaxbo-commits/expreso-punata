@@ -120,3 +120,9 @@ La PR #73 sigue en borrador en 31cac1d. Su diferencia con el ancestro común aba
 ### Diferencia de Soporte en el borrador #73
 
 El borrador permite simular fuera del emulador y presenta ese entorno como «Production · solo vista previa». La simulación escribe un plan técnico, copias de los documentos incluidos y un evento de auditoría. La ejecución y la restauración mantienen el bloqueo de emulador. Antes de integrar el borrador, revisar la autorización de la simulación, la retención de sus copias y la compatibilidad del inventario con mensualidades, multas, configuración e impresión. La auditoría comprobó esta diferencia en Git y no invocó el flujo.
+
+### Resultados adicionales verificados
+
+- El recorrido autenticado de navegador pasó. La prueba interceptó getMemberAccountStatement con HTTP 500, confirmó el error y el botón Reintentar dentro del extracto, quitó la intercepción y cargó la respuesta real del emulador. También comprobó las cuotas visibles de Secretaría Punata y el padrón de ambas agencias en sus respectivos perfiles.
+- El reintento del E2E de tutoriales pasó con los perfiles sintéticos incorporados en esa suite, incluidos Secretaría y Directiva y los casos previstos de escritorio y móvil. El primer intento detectó que Mi cuenta carecía de ancla durante carga o error. El ancla ahora sigue al panel visible. La suite no cubre un recorrido completo de Encargado en ambos tamaños.
+- En el inventario de Firestore se compararon los 22 índices compuestos desplegados con los 22 del repositorio. Coincidieron colección, alcance, campos y orden. El arreglo de Afiliados evita los índices adicionales que pedían sus consultas.
