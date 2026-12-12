@@ -149,3 +149,11 @@ El procedimiento autorizado está en docs/PROCEDIMIENTO_ACCESO_SOPORTE.md. Parte
 La simulación de integración Git con #72 reportó conflictos en impresión, incluidos documentTemplates.ts, printEngineService.ts y pruebas de plantillas. La simulación con #73 reportó conflictos en reglas, validación de perfiles, Centro de Soporte, impresión y pruebas. Resolverlos solo si se decide avanzar con esas PR por separado. La PR #78 se mantiene en borrador mientras se completa la verificación de publicación.
 
 En el reporte de encomiendas, el PDF ahora distingue contraentrega pagada de un cobro pendiente. CSV y Excel conservan el estado de pago. En PDF de Caja y Encomiendas, una agencia histórica ausente figura como «Sin agencia registrada».
+
+### Pruebas de cierre y decisión de publicación
+
+Pasaron compilación, ESLint, 119 unitarias, 209 pruebas de Functions y 38 pruebas de reglas Firestore/Storage. Pasaron los recorridos de caja, logística, custodia y entrega, la recuperación del extracto en navegador, el editor de plantillas y el recorrido de tutoriales. El recorrido de cierre agrega Encargado y Directiva a la comprobación de controles en escritorio y móvil. Caja comprobó el filtro de operador con dos movimientos de Cochabamba de operadores distintos.
+
+El recorrido de reportes abrió las secciones principales y contrastó un COD sintético de Bs 70,17 de Cochabamba con la pantalla, el archivo CSV, el libro Excel y el PDF. Pasó la prueba. Queda abierta la comparación integral de cada módulo y combinación de filtros en todos los formatos.
+
+La PR #78 está en borrador. Production continúa READY en b04a014e. Los índices de manifiestos se incluyen en Git y todavía no están desplegados. La verificación interactiva autenticada de los módulos con los cambios aplicados se realizará después de una publicación autorizada. Las decisiones de Nelson sobre Despachos, formularios, constancias deportivas y continuidad visible de Comisiones se mantienen separadas de esos controles técnicos.
