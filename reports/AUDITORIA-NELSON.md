@@ -157,3 +157,33 @@ Pasaron compilación, ESLint, 119 unitarias, 209 pruebas de Functions y 38 prueb
 El recorrido de reportes abrió las secciones principales y contrastó un COD sintético de Bs 70,17 de Cochabamba con la pantalla, el archivo CSV, el libro Excel y el PDF. Pasó la prueba. Queda abierta la comparación integral de cada módulo y combinación de filtros en todos los formatos.
 
 La PR #78 está en borrador. Production continúa READY en b04a014e. Los índices de manifiestos se incluyen en Git y todavía no están desplegados. La verificación interactiva autenticada de los módulos con los cambios aplicados se realizará después de una publicación autorizada. Las decisiones de Nelson sobre Despachos, formularios, constancias deportivas y continuidad visible de Comisiones se mantienen separadas de esos controles técnicos.
+
+## X. Cierre de publicación · PR #78
+
+### Inventario de exportaciones
+
+|Pantalla|PDF|CSV|Excel|Alcance del detalle|
+|---|---|---|---|---|
+|Tablero Consolidado|Sí|Sí|Sí|Indicadores de logística, caja, afiliados y patrimonio.|
+|Encomiendas y Logística|Sí|Sí|Sí|Guías, ruta, condición y estado de pago. La recaudación por agencia se verifica en Caja.|
+|Caja y Finanzas|Sí|Sí|Sí|Movimientos financieros de la consulta, incluidos operador, agencia y método.|
+|Conductores y Custodia|Sí|Sí|Sí|Viajes y datos de custodia disponibles para el perfil.|
+|Socios y Mensualidades|Sí|Sí|Sí|Detalle exportable de deudores. El PDF incluye indicadores del período.|
+|Personal y Gastos|Sí|Sí|Sí|Pagos de personal y egresos.|
+|Bienes Fijos e Inventario|Sí|Sí|Sí|Bienes fijos con valor y estado.|
+|Afiliados y obligaciones|Sí|Sí|Sí|Padrón y obligaciones según filtros.|
+|Préstamos|Sí|Sí|Sí|Préstamos, cuotas y pagos disponibles.|
+|Multas y sanciones|Sí|Sí|Sí|Multas y pagos disponibles.|
+|Deportes y asistencia|Sí|Sí|Sí|Jornadas y asistentes de la página.|
+|Patrimonio y documentos|Sí|Sí|Sí|Detalle combinado. Excel ofrece hojas adicionales por tipo.|
+|Comisiones de conductores|Sí|Sí|Sí|Asientos por agencia financiera o, en su ausencia, por origen registrado.|
+|Almacén logístico|Sí|Sí|Sí|Insumos y movimientos.|
+|Incidencias de encomiendas|Sí|Sí|Sí|Novedades operativas.|
+|Pasajes|Comprobantes operativos|—|—|El módulo tiene comprobantes de pasaje y el consolidado muestra indicadores; no hay una pestaña de exportación dedicada.|
+|Reporte del día de Secretaría|Impresión operativa|—|—|Consulta diaria con el ámbito propio del perfil.|
+
+Las descargas del Centro de Reportes consignan la página del detalle. Las consultas limitadas por el servidor se señalan en pantalla y en la descarga. Se añadió navegación entre páginas. Se corrigió el ámbito regional de Comisiones, préstamos, multas y documentos patrimoniales y la cantidad de páginas de Patrimonio cuando hay dos tipos de detalle.
+
+### Índices y acceso
+
+La comparación previa encontró 22 índices remotos y 24 declarados. Los dos faltantes eran de manifests. La comparación no encontró índices remotos ausentes en el archivo. Se ejecutó el procedimiento documentado, con firebase deploy --project expreso-punata-dev --only firestore:indexes. No se promovió código, reglas ni Functions con ese comando.

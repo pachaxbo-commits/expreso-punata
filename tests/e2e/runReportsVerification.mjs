@@ -58,6 +58,42 @@ try {
   assert.match(pdf, /70[.,]17/)
   await pickBranch.selectOption('all')
 
+  for (const name of [...sections.map(([name]) => name), 'Afiliados y obligaciones', 'Préstamos', 'Multas y sanciones', 'Deportes y asistencia', 'Patrimonio y documentos', 'Comisiones de conductores', 'Almacén logístico', 'Incidencias de encomiendas']) {
+    const reportResponse = page.waitForResponse(response =>
+      response.url().endsWith('/getSystemReport') && response.request().method() === 'POST')
+    await page.getByRole('button', { name, exact: true }).click()
+    await reportResponse
+    for (const label of ['PDF', 'CSV', 'Excel (.xlsx)']) {
+      const file = await download(label)
+      assert.ok(fs.statSync(file).size > 0, `${name}: ${label}`)
+    }
+    console.log('Formatos descargados:', name)
+  }
+
+  const batch = legacyDb.batch()
+  for (let index = 0; index < 500; index++) {
+    const timestamp = new Date(Date.parse(date) - index - 1)
+    batch.set(legacyDb.collection('financial_movements').doc(`page-boundary-${index}`), {
+      branchId: 'cochabamba', type: 'cod_income', paymentMethod: 'cash', amountCents: 101,
+      operatorName: index === 499 ? 'Operadora segunda pagina' : 'Produccion sintetica',
+      ...(index % 2 === 0 ? { timestamp } : { createdAtIso: timestamp.toISOString() }),
+    })
+  }
+  await batch.commit()
+  await page.getByRole('button', { name: 'Caja y Finanzas', exact: true }).click()
+  await pickBranch.selectOption('cochabamba')
+  await page.getByRole('button', { name: 'Página siguiente', exact: true }).click()
+  await page.getByText('Operadora segunda pagina', { exact: true }).waitFor()
+  const nextCsv = fs.readFileSync(await download('CSV'), 'utf8')
+  assert.match(nextCsv, /page-boundary-499/)
+  assert.doesNotMatch(nextCsv, /report-export-cod-cochabamba/)
+  assert.match(nextCsv, /"2 de 2"/)
+  const nextExcel = XLSX.readFile(await download('Excel (.xlsx)'))
+  assert.equal(XLSX.utils.sheet_to_json(nextExcel.Sheets.Registros, { header: 1 })[1][0], 'page-boundary-499')
+  const nextPdf = fs.readFileSync(await download('PDF'), 'latin1')
+  assert.match(nextPdf, /Operadora segunda pagina/)
+  await pickBranch.selectOption('all')
+
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Tablero Consolidado', exact: true }).click()
   await page.getByText('Total Facturado Encomiendas').waitFor()

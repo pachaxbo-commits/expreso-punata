@@ -534,6 +534,20 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   })
   assert.equal(directivaDashboard.dashboard.custodyDataAvailable, true)
   assert.equal(directivaDashboard.dashboard.drivers.totalPendingCustodyCents, 12400)
+  await db.collection('driver_commission_records').doc('REPORT-COMMISSION-PUNATA').set({
+    driverUid: 'driver-report-punata', originBranchId: 'cochabamba', financialBranchId: 'punata',
+    commissionAmountCents: 1000, paidAmountCents: 200, createdAtIso: nowIso,
+  })
+  const punataCommissions = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.deepEqual(punataCommissions.records.map(record => record.id), ['REPORT-COMMISSION-PUNATA'])
+  assert.equal(punataCommissions.summary.totalPendingCents, 800)
+  const cochabambaCommissions = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', branchId: 'cochabamba', startDate: day, endDate: day },
+  })
+  assert.ok(cochabambaCommissions.records.every(record => record.id !== 'REPORT-COMMISSION-PUNATA'))
+
   const directivaCommissions = await getSystemReport.run({
     auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', startDate: day, endDate: day },
   })

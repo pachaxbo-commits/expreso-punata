@@ -7173,8 +7173,8 @@ async function readReportDocuments(query) {
   }
 }
 
-async function getShipmentsForReport(startIso, endIso) {
-  const collection = db.collection('shipments')
+async function getDatedReportRecords(collectionName, startIso, endIso) {
+  const collection = db.collection(collectionName)
   const snapshots = await Promise.all([
     readReportDocuments(collection.where('createdAt', '>=', new Date(startIso)).where('createdAt', '<=', new Date(endIso))),
     readReportDocuments(collection.where('createdAt', '>=', startIso).where('createdAt', '<=', endIso)),
@@ -7396,9 +7396,9 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
 
   let cachedScopedMemberIds = null
   const getScopedMemberIds = async () => {
-    if (!isBranchScopedManager) return null
+    if (!effectiveBranchId || effectiveBranchId === 'all') return null
     if (!cachedScopedMemberIds) {
-      const scopedMembers = await db.collection('union_members').where('branchId', '==', effectiveBranchId).limit(5000).get()
+      const scopedMembers = await readReportDocuments(db.collection('union_members').where('branchId', '==', effectiveBranchId))
       cachedScopedMemberIds = new Set(scopedMembers.docs.map((doc) => doc.id))
     }
     return cachedScopedMemberIds
@@ -7428,7 +7428,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         (!status || status === 'all' || member.status === status) &&
         (!category || category === 'all' || member.category === category) &&
         inDateRange(member.createdAtIso || member.registeredAtIso) &&
-        (!isBranchScopedManager || member.branchId === effectiveBranchId)
+        (!effectiveBranchId || effectiveBranchId === 'all' || member.branchId === effectiveBranchId)
       )
       if (memberId) members = members.filter((member) => member.id === memberId)
       const scopedMemberIds = await getScopedMemberIds()
@@ -7583,7 +7583,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       let assetRecords = assets.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
       let documentRecords = documents.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
       if (effectiveBranchId && effectiveBranchId !== 'all') assetRecords = assetRecords.filter((record) => record.branchId === effectiveBranchId)
-      if (isBranchScopedManager) documentRecords = documentRecords.filter((record) => record.branchId === effectiveBranchId)
+      if (effectiveBranchId && effectiveBranchId !== 'all') documentRecords = documentRecords.filter((record) => record.branchId === effectiveBranchId)
       if (startDate) assetRecords = assetRecords.filter((record) => record.acquisitionDate && record.acquisitionDate >= startDate)
       if (endDate) assetRecords = assetRecords.filter((record) => record.acquisitionDate && record.acquisitionDate <= endDate)
       if (category !== 'all') assetRecords = assetRecords.filter((record) => record.category === category)
@@ -7599,7 +7599,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         summary: { assetCount: assetRecords.length, totalQuantity, totalValueCents, documentCount: documentRecords.length, documentSheets: sheets,
           assetsByLocation: assetRecords.reduce((acc, record) => { const key = record.physicalLocation || 'sin_ubicacion'; acc[key] = (acc[key] || 0) + (record.quantity || 1); return acc }, {}) },
         records: assetRecords.slice((safePage - 1) * safePageSize, safePage * safePageSize), documents: documentRecords.slice((safePage - 1) * safePageSize, safePage * safePageSize),
-        pagination: { page: safePage, pageSize: safePageSize, totalRecords: assetRecords.length + documentRecords.length, totalPages: Math.ceil((assetRecords.length + documentRecords.length) / safePageSize) },
+        pagination: { page: safePage, pageSize: safePageSize, totalRecords: assetRecords.length + documentRecords.length, totalPages: Math.ceil(Math.max(assetRecords.length, documentRecords.length) / safePageSize) },
         truncated: assets.size >= 500 || documents.size >= 500 }
     }
   }
@@ -7608,7 +7608,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE B1: ENCOMIENDAS Y LOGÍSTICA
   // =========================================================================
   if (reportType === 'shipments') {
-    let docs = await getShipmentsForReport(startIso, endIso)
+    let docs = await getDatedReportRecords('shipments', startIso, endIso)
 
     // Filtrado en memoria para criterios combinados
     if (effectiveBranchId && effectiveBranchId !== 'all') {
@@ -8371,7 +8371,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   if (reportType === 'consolidated_dashboard') {
     // 1. Encomiendas hoy y mes
     const regional = Boolean(effectiveBranchId && effectiveBranchId !== 'all')
-    let shipments = await getShipmentsForReport(startIso, endIso)
+    let shipments = await getDatedReportRecords('shipments', startIso, endIso)
     if (effectiveBranchId && effectiveBranchId !== 'all') shipments = shipments.filter(s => s.originBranchId === effectiveBranchId || s.destinationBranchId === effectiveBranchId)
 
     let totalBilledCents = 0
@@ -8555,17 +8555,39 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE: COMISIONES DE CONDUCTORES (FASE 5A)
   // =========================================================================
   if (reportType === 'commissions' || reportType === 'driver_commissions') {
-    const q = db.collection('driver_commission_records')
-      .where('createdAtIso', '>=', startIso)
-      .where('createdAtIso', '<=', endIso)
-      .orderBy('createdAtIso', 'desc')
-      .limit(5000)
+    const branch = effectiveBranchId !== 'all' ? effectiveBranchId : undefined
+    const collection = db.collection('driver_commission_records')
+    const snapshots = branch
+      ? await Promise.all(['financialBranchId', 'originBranchId'].map(field => readReportDocuments(collection.where(field, '==', branch))))
+      : []
+    const allRecords = new Map()
+    for (const { docs } of snapshots) {
+      for (const doc of docs) {
+        const record = { ...doc.data(), id: doc.id }
+        if (!branch || (record.financialBranchId || record.originBranchId) === branch) allRecords.set(doc.id, record)
+      }
+    }
+    const records = branch ? [...allRecords.values()].filter(record => {
+      const date = record.createdAtIso || record.createdAt?.toDate?.()?.toISOString() || record.createdAt
+      return typeof date === 'string' && date >= startIso && date <= endIso
+    }).sort((a, b) => financialMovementDateKey(b).localeCompare(financialMovementDateKey(a)) || a.id.localeCompare(b.id)) : await getDatedReportRecords('driver_commission_records', startIso, endIso)
 
-    const snap = await q.get()
-    const records = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-
-    const accountsSnap = await db.collection('driver_commission_accounts').limit(5000).get()
-    const accounts = accountsSnap.docs.map(d => d.data())
+    let accounts
+    if (branch) {
+      const byDriver = new Map()
+      for (const record of allRecords.values()) {
+        if (!record.driverUid) continue
+        const account = byDriver.get(record.driverUid) || { driverUid: record.driverUid, driverName: record.driverName || 'Conductor', accruedCents: 0, paidCents: 0, pendingCents: 0 }
+        account.accruedCents += Number(record.commissionAmountCents) || 0
+        account.paidCents += Number(record.paidAmountCents) || 0
+        account.pendingCents = account.accruedCents - account.paidCents
+        byDriver.set(record.driverUid, account)
+      }
+      accounts = [...byDriver.values()]
+    } else {
+      const { docs } = await readReportDocuments(db.collection('driver_commission_accounts'))
+      accounts = docs.map(doc => doc.data())
+    }
 
     let totalAccruedCents = 0
     let totalPaidCents = 0
@@ -8580,6 +8602,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     return {
       success: true,
       reportType: 'commissions',
+      branchId: effectiveBranchId,
       dateRange: { startIso, endIso },
       summary: {
         totalRecords: records.length,
@@ -8594,7 +8617,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       accounts,
       records: records.slice((safePage - 1) * safePageSize, safePage * safePageSize),
       pagination: { page: safePage, pageSize: safePageSize, totalRecords: records.length, totalPages: Math.ceil(records.length / safePageSize) },
-      truncated: accountsSnap.size >= 5000 || snap.size >= 5000,
+
     }
   }
 
