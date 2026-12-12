@@ -112,7 +112,7 @@ try {
   await page.getByTestId('document-template-editor').waitFor()
   for (const category of ['Deportes', 'Transporte', 'Conflictos']) {
     await page.getByLabel('Categoría de la vista previa').selectOption(category)
-    await receiptPreview.getByText(category, { exact: true }).first().waitFor()
+    await receiptPreview.getByText('Multa de ' + category, { exact: false }).first().waitFor()
     await receiptPreview.getByText('Saldo restante: Bs 15.00', { exact: false }).first().waitFor()
   }
   await page.getByLabel('Ancho').selectOption('58mm')
