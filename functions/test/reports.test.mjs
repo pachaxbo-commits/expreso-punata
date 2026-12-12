@@ -436,14 +436,21 @@ test('9. Reporte Consolidado Ejecutivo: Resume cross-module', async () => {
   await createTestUser('admin-1', 'afiliado_admin')
 
   const now = new Date().toISOString()
-  await db.collection('financial_movements').doc('regional-cod').set({ branchId: 'cochabamba', type: 'cod_income', amountCents: 7000, createdAtIso: now })
-  await db.collection('financial_movements').doc('regional-refund').set({ branchId: 'cochabamba', type: 'refund', amountCents: 1200, createdAtIso: now })
+  await db.collection('financial_movements').doc('regional-cod').set({ branchId: 'cochabamba', type: 'cod_income', operatorUid: 'operator-cod', amountCents: 7000, createdAtIso: now })
+  await db.collection('financial_movements').doc('regional-refund').set({ branchId: 'cochabamba', type: 'refund', operatorUid: 'operator-refund', amountCents: 1200, createdAtIso: now })
   const data = { branchId: 'cochabamba', startDate: '2020-01-01', endDate: '2099-12-31' }
   const regional = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: { ...data, reportType: 'consolidated_dashboard' } })
   const cash = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: { ...data, reportType: 'cash_financial' } })
   assert.equal(regional.dashboard.finances.refundsCents, 1200)
   assert.equal(regional.dashboard.finances.netOperatingCents, 5800)
   assert.equal(regional.dashboard.finances.netOperatingCents, cash.summary.netOperatingCents)
+
+
+  const operatorCash = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: {
+    ...data, reportType: 'cash_financial', operatorUid: 'operator-cod',
+  } })
+  assert.deepEqual(operatorCash.records.map(record => record.id), ['regional-cod'])
+  assert.equal(operatorCash.summary.netOperatingCents, 7000)
 
   const res = await getSystemReport.run({
     auth: { uid: 'admin-1' },
