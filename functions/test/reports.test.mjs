@@ -476,7 +476,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(now)
   await db.collection('manifests').doc('MAN-REPORT-PUNATA').set({
     driverUid: 'driver-report-punata', driverName: 'Conductor Punata', status: 'received',
-    createdAtIso: nowIso, originBranchId: 'punata', destinationBranchId: 'cochabamba', shipmentSummaries: [{ id: 'P1' }],
+    createdAt: now, originBranchId: 'punata', destinationBranchId: 'cochabamba', shipmentSummaries: [{ id: 'P1' }],
   })
   await db.collection('manifests').doc('MAN-REPORT-COCHABAMBA').set({
     driverUid: 'driver-report-cochabamba', driverName: 'Conductor Cochabamba', status: 'received',

@@ -7976,13 +7976,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE B3: CONDUCTORES Y CUSTODIA
   // =========================================================================
   if (reportType === 'drivers') {
-    let manifestsQuery = db.collection('manifests')
-      .where('createdAtIso', '>=', startIso)
-      .where('createdAtIso', '<=', endIso)
-      .orderBy('createdAtIso', 'desc').limit(5000)
-
-    const manSnap = await manifestsQuery.get()
-    let manifests = manSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    let manifests = (await getDatedReportRecords('manifests', startIso, endIso))
+      .map(manifest => ({ ...manifest, createdAtIso: manifest.createdAtIso || manifest.createdAt }))
 
     const effectiveDriverUid = role === 'conductor' ? callerUid : driverUid
     if (effectiveDriverUid) {
@@ -8075,7 +8070,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       driverSummaries,
       records: manifests.slice((safePage - 1) * safePageSize, safePage * safePageSize),
       pagination: { page: safePage, pageSize: safePageSize, totalRecords: manifests.length, totalPages: Math.ceil(manifests.length / safePageSize) },
-      truncated: manSnap.size >= 5000 || custodyTruncated,
+      truncated: custodyTruncated,
     }
   }
 
