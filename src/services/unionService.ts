@@ -648,8 +648,8 @@ export function subscribeUnionDues(
         const dues = snapshot.docs.map(dueDoc => ({ ...dueDoc.data(), id: dueDoc.id })) as UnionMonthlyDue[]
         onData(dues.sort((a, b) => String(a.memberNumber ?? '').localeCompare(String(b.memberNumber ?? ''), 'es')))
       }
-    }, (err) => { console.warn('[unionService] Error al suscribir a cuotas:', err); onError?.(err) })
+    }, err => { if (!cancelled) onError?.(err) })
     if (cancelled) unsubscribe()
-  })().catch((err) => onError?.(err as Error))
+  })().catch(err => { if (!cancelled) onError?.(err as Error) })
   return () => { cancelled = true; unsubscribe() }
 }

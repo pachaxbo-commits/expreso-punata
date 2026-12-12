@@ -116,3 +116,7 @@ La PR #73 sigue en borrador en 31cac1d. Su diferencia con el ancestro común aba
 - El escenario integral de navegador cubrió Secretaría de Punata. Aún falta el recorrido completo de emisión en sentido Cochabamba → Punata y el cruce sistemático de roles, períodos y agencias. Las pruebas de reportes ejercitaron ambas direcciones con documentos fuente.
 - El primer E2E de Centro de Plantillas quedó esperando la dirección de prueba dentro de la vista previa. Quedaron pendientes la equivalencia completa PDF/Excel/CSV, la prueba física 58/80 mm en Rongta, el autocorte y el conjunto completo de escenarios de red, roles cambiantes y datos históricos.
 - El manifiesto local de índices y el inventario remoto se consultaron en modo de lectura. Las reglas activas de Firestore y del bucket operativo coincidieron con las del checkout en la comparación de textos.
+
+### Diferencia de Soporte en el borrador #73
+
+El borrador permite simular fuera del emulador y presenta ese entorno como «Production · solo vista previa». La simulación escribe un plan técnico, copias de los documentos incluidos y un evento de auditoría. La ejecución y la restauración mantienen el bloqueo de emulador. Antes de integrar el borrador, revisar la autorización de la simulación, la retención de sus copias y la compatibilidad del inventario con mensualidades, multas, configuración e impresión. La auditoría comprobó esta diferencia en Git y no invocó el flujo.
