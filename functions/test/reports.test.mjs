@@ -533,6 +533,21 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   assert.equal(managerDashboard.dashboard.custodyDataAvailable, false)
   assert.equal(Object.hasOwn(managerDashboard.dashboard, 'drivers'), false)
 
+  await db.collection('union_fines').doc('REPORT-FINE-HISTORIC').set({
+    memberId: 'REPORT-MEMBER-PUNATA', amountCents: 350, status: 'pending', createdAt: now,
+  })
+  const regionalFines = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'fines', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.ok(regionalFines.records.some(record => record.id === 'REPORT-FINE-HISTORIC'))
+
+  const regionalDues = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'dues', branchId: 'punata' },
+  })
+  assert.deepEqual(regionalDues.records.map(record => record.id), ['REPORT-DUE-PUNATA'])
+  assert.equal(regionalDues.summary.membersCount.total, 1)
+  assert.equal(regionalDues.summary.totalOutstandingCents, 300)
+
   const directivaDashboard = await getSystemReport.run({
     auth: { uid: 'report-directiva' }, data: { reportType: 'consolidated_dashboard', startDate: day, endDate: day },
   })

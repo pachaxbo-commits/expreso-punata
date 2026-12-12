@@ -7408,12 +7408,13 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   const safePage = Math.max(1, parseInt(page, 10) || 1)
   const safePageSize = Math.min(500, Math.max(10, parseInt(pageSize, 10) || 100))
 
-  // Reportes asociativos: conjuntos acotados para evitar lecturas ilimitadas.
+  // Reportes asociativos: la paginación de presentación se aplica después de los filtros.
   // Los saldos de deuda se presentan por separado del efectivo realmente cobrado.
   if (['members', 'loans', 'fines', 'sports', 'physical_inventory'].includes(reportType)) {
-    const boundedRead = async (collection, orderField = 'createdAtIso') => {
-      const snapshot = await db.collection(collection).orderBy(orderField, 'desc').limit(500).get()
-      return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+    const readAssociativeReportRecords = async (collection) => {
+      const { docs } = await readReportDocuments(db.collection(collection))
+      return docs.map(doc => ({ ...doc.data(), id: doc.id }))
+        .sort((a, b) => financialMovementDateKey(b).localeCompare(financialMovementDateKey(a)) || a.id.localeCompare(b.id))
     }
     const inDateRange = (value) => {
       if (!value) return true
@@ -7424,18 +7425,18 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     const byStatus = (record) => status === 'all' || !status || record.status === status
 
     if (reportType === 'members') {
-      let members = (await boundedRead('union_members')).filter((member) =>
+      let members = (await readAssociativeReportRecords('union_members')).filter((member) =>
         (!status || status === 'all' || member.status === status) &&
         (!category || category === 'all' || member.category === category) &&
-        inDateRange(member.createdAtIso || member.registeredAtIso) &&
+        inDateRange(member.createdAtIso || member.registeredAtIso || member.createdAt) &&
         (!effectiveBranchId || effectiveBranchId === 'all' || member.branchId === effectiveBranchId)
       )
       if (memberId) members = members.filter((member) => member.id === memberId)
       const scopedMemberIds = await getScopedMemberIds()
       const belongsToVisibleMember = (record) => !scopedMemberIds || scopedMemberIds.has(record.memberId)
-      const allDues = (await boundedRead('union_dues')).filter(byMember).filter(belongsToVisibleMember)
-      const allLoans = (await boundedRead('union_loans')).filter(byMember).filter(belongsToVisibleMember)
-      const allFines = (await boundedRead('union_fines')).filter(byMember).filter(belongsToVisibleMember)
+      const allDues = (await readAssociativeReportRecords('union_dues')).filter(byMember).filter(belongsToVisibleMember)
+      const allLoans = (await readAssociativeReportRecords('union_loans')).filter(byMember).filter(belongsToVisibleMember)
+      const allFines = (await readAssociativeReportRecords('union_fines')).filter(byMember).filter(belongsToVisibleMember)
       const records = members.map((member) => {
         const dues = allDues.filter((item) => item.memberId === member.id)
         const loans = allLoans.filter((item) => item.memberId === member.id)
@@ -7466,16 +7467,15 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           finesPendingCents: records.reduce((sum, member) => sum + member.finesPendingCents, 0),
         }, records: records.slice((safePage - 1) * safePageSize, safePage * safePageSize),
         pagination: { page: safePage, pageSize: safePageSize, totalRecords: records.length, totalPages: Math.ceil(records.length / safePageSize) },
-        truncated: members.length >= 500,
       }
     }
 
     if (reportType === 'loans' || reportType === 'fines') {
       const collection = reportType === 'loans' ? 'union_loans' : 'union_fines'
       const scopedMemberIds = await getScopedMemberIds()
-      let records = (await boundedRead(collection)).filter(byMember).filter(byStatus)
+      let records = (await readAssociativeReportRecords(collection)).filter(byMember).filter(byStatus)
       if (scopedMemberIds) records = records.filter((record) => scopedMemberIds.has(record.memberId))
-      records = records.filter((record) => inDateRange(record.createdAtIso || record.date || record.grantDate))
+      records = records.filter((record) => inDateRange(record.createdAtIso || record.date || record.grantDate || record.createdAt))
       if (category !== 'all' && reportType === 'fines') records = records.filter((record) => record.category === category)
       const pageStart = (safePage - 1) * safePageSize
       const pageRecords = records.slice(pageStart, safePage * safePageSize)
@@ -7521,7 +7521,6 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           isOperatingIncome: false,
         }, records: detailedRecords,
         pagination: { page: safePage, pageSize: safePageSize, totalRecords: records.length, totalPages: Math.ceil(records.length / safePageSize) },
-        truncated: records.length >= 500,
       }
     }
 
@@ -7562,7 +7561,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         acc.sanctioned += event.sanctionedCount; return acc
       }, { events: 0, participants: 0, present: 0, late: 0, absent: 0, exempt: 0, exemptionRequests: 0, authorizedExemptions: 0, sanctioned: 0 })
       const scopedMemberIds = await getScopedMemberIds()
-      const sportsFines = (await boundedRead('union_fines')).filter((fine) => fine.category === 'deportes' && inDateRange(fine.date || fine.createdAtIso) &&
+      const sportsFines = (await readAssociativeReportRecords('union_fines')).filter((fine) => fine.category === 'deportes' && inDateRange(fine.date || fine.createdAtIso) &&
         (!scopedMemberIds || scopedMemberIds.has(fine.memberId)))
       summary.sanctionRecords = sportsFines.length
       summary.sanctionsAmountCents = sportsFines.reduce((sum, fine) => sum + (fine.amountCents || 0), 0)
@@ -7574,7 +7573,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         records: pageEvents.map((event) => { const record = { ...event }; delete record.attendanceRecords; return record }),
         attendanceRecords: pageEvents.flatMap((event) => event.attendanceRecords),
         pagination: { page: safePage, pageSize: safePageSize, totalRecords: events.length, totalPages: Math.ceil(events.length / safePageSize) },
-        truncated: sportsSnapshot.size >= 50 || participantsTruncated || sportsFines.length >= 500 }
+        truncated: sportsSnapshot.size >= 50 || participantsTruncated }
     }
 
     if (reportType === 'physical_inventory') {
@@ -8088,9 +8087,10 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     if (period) {
       duesQuery = duesQuery.where('period', '==', period)
     }
-    duesQuery = duesQuery.limit(5000)
-    const duesSnap = await duesQuery.get()
-    let dues = duesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    const { docs: dueDocs } = await readReportDocuments(duesQuery)
+    const memberScope = await getScopedMemberIds()
+    const inAgency = record => !memberScope || (record.branchId ? record.branchId === effectiveBranchId : memberScope.has(record.memberId))
+    let dues = dueDocs.map(d => ({ ...d.data(), id: d.id })).filter(inAgency)
 
     if (memberId) {
       dues = dues.filter(d => d.memberId === memberId)
@@ -8099,8 +8099,9 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       dues = dues.filter(d => d.status === status)
     }
 
-    const membersSnap = await db.collection('union_members').limit(5000).get()
-    const members = membersSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    const memberQuery = memberScope ? db.collection('union_members').where('branchId', '==', effectiveBranchId) : db.collection('union_members')
+    const { docs: memberDocs } = await readReportDocuments(memberQuery)
+    const members = memberDocs.map(d => ({ ...d.data(), id: d.id }))
 
     const membersCount = {
       total: members.length,
@@ -8157,6 +8158,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     return {
       success: true,
       reportType,
+      branchId: effectiveBranchId,
       period: period || 'all',
       summary: {
         membersCount,
@@ -8174,7 +8176,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       debtors: Object.values(debtorsMap).sort((a, b) => b.totalDebtCents - a.totalDebtCents),
       records: dues.slice((safePage - 1) * safePageSize, safePage * safePageSize),
       pagination: { page: safePage, pageSize: safePageSize, totalRecords: dues.length, totalPages: Math.ceil(dues.length / safePageSize) },
-      truncated: duesSnap.size >= 5000 || membersSnap.size >= 5000,
+
     }
   }
 
