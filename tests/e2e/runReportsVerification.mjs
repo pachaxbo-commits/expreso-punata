@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { openLegacyLocalBrowser } from './legacyLocalHarness.mjs'
+import XLSX from 'xlsx'
+import { legacyDb, openLegacyLocalBrowser } from './legacyLocalHarness.mjs'
 
 const harness = await openLegacyLocalBrowser({ port: 4174, role: 'directiva_admin' })
 const { page } = harness
@@ -28,6 +29,35 @@ try {
     await page.screenshot({ path: path.join(evidenceDir, screenshot), fullPage: true })
     console.log('Reporte verificado:', name)
   }
+  const movementId = 'report-export-cod-cochabamba'
+  const date = new Date().toISOString()
+  await legacyDb.collection('financial_movements').doc(movementId).set({
+    type: 'cod_income', branchId: 'cochabamba', amountCents: 7017, paymentMethod: 'cash',
+    operatorName: 'Operadora de conciliación', createdAtIso: date,
+  })
+  await page.getByRole('button', { name: 'Caja y Finanzas', exact: true }).click()
+  const pickBranch = page.locator('select').filter({ has: page.locator('option[value="cochabamba"]') }).filter({ has: page.locator('option[value="all"]') })
+  await pickBranch.selectOption('cochabamba')
+  await page.getByText('Operadora de conciliación', { exact: true }).waitFor()
+
+  async function download(label) {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: label, exact: true }).click(),
+    ])
+    return file.path()
+  }
+  const csv = fs.readFileSync(await download('CSV'), 'utf8')
+  assert.match(csv, new RegExp(movementId))
+  assert.match(csv, /"cochabamba";"cod_income";"70.17";"7017"/)
+  const workbook = XLSX.readFile(await download('Excel (.xlsx)'))
+  const workbookRows = XLSX.utils.sheet_to_json(workbook.Sheets.Registros, { header: 1 })
+  assert.deepEqual(workbookRows.find(row => row[0] === movementId)?.slice(1, 5), ['cochabamba', 'cod_income', '70.17', 7017])
+  const pdf = fs.readFileSync(await download('PDF'), 'latin1')
+  assert.match(pdf, /Cochabamba/)
+  assert.match(pdf, /70[.,]17/)
+  await pickBranch.selectOption('all')
+
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Tablero Consolidado', exact: true }).click()
   await page.getByText('Total Facturado Encomiendas').waitFor()
