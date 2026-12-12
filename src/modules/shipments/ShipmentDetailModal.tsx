@@ -1,3 +1,4 @@
+import { getDefaultPrinter } from '../../services/printing/printerProfiles'
 import { readableError } from '../../utils/readableError.ts'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useEffect, useState } from 'react'
@@ -256,7 +257,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   const handlePrintThermal = async () => {
     try {
       const docPayload = printEngine.buildFromShipment(shipment, currentUser.fullName)
-      const result = await printEngine.printDocument(docPayload)
+      const result = await printEngine.printDocument(docPayload, getDefaultPrinter(currentBranchId))
       if (!result.success) alert(result.message)
     } catch (err) {
       console.error('Error al imprimir guía térmica:', err)

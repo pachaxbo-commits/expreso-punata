@@ -161,3 +161,22 @@ test('collectMemberDue requires Secretary QR and transfer payments to use the au
   assert.deepEqual(new Set(movements.docs.map((doc) => doc.data().paymentMethod)), new Set(['qr', 'transfer']))
   assert.ok(movements.docs.every((doc) => doc.data().branchId === 'punata'))
 })
+
+test('dos confirmaciones parciales con el mismo saldo observado registran un solo ingreso', async () => {
+  const suffix = crypto.randomUUID()
+  const { uid, dueId, shiftId } = await createSecretaryFixture(suffix)
+  const input = { dueId, shiftId, branchId: 'punata', amountCents: 1000, expectedBalanceCents: 5000, paymentMethod: 'cash' }
+  const submit = idempotencyKey => collectMemberDue.run({ auth: { uid }, data: { ...input, idempotencyKey } })
+  const keys = [crypto.randomUUID(), crypto.randomUUID()]
+  const results = await Promise.allSettled(keys.map(submit))
+  const success = results.findIndex(result => result.status === 'fulfilled')
+  assert.notEqual(success, -1)
+  assert.equal(results[1 - success].reason.code, 'failed-precondition')
+  const replay = await submit(keys[success])
+  assert.equal(replay.receiptNumber, results[success].value.receiptNumber)
+  assert.equal(replay.branchId, 'punata')
+  assert.equal((await db.collection('union_dues').doc(dueId).get()).data().balanceCents, 4000)
+  const movements = await db.collection('financial_movements').where('dueId', '==', dueId).get()
+  assert.equal(movements.size, 1)
+  assert.equal(movements.docs[0].data().amountCents, 1000)
+})

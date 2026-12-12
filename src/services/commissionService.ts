@@ -17,21 +17,27 @@ export async function fetchDriverCommissionAccount(
   return snap.data() as DriverCommissionAccount
 }
 
+type CommissionOverview = { accounts: DriverCommissionAccount[]; records: DriverCommissionRecord[] }
+
+async function fetchCommissionOverview(): Promise<CommissionOverview> {
+  const call = httpsCallable<Record<string, never>, CommissionOverview>(functions, 'getDriverCommissionOverview', { timeout: 15000 })
+  const { data } = await call({})
+  if (!Array.isArray(data?.accounts) || !Array.isArray(data?.records)) {
+    throw new Error('La consulta de comisiones devolvió una respuesta incompleta.')
+  }
+  return data
+}
+
 export async function fetchAllDriverCommissionAccounts(): Promise<DriverCommissionAccount[]> {
-  const fn = httpsCallable(functions, 'getDriverCommissionOverview')
-  const res = await fn({})
-  return (res.data as { accounts: DriverCommissionAccount[] }).accounts || []
+  return (await fetchCommissionOverview()).accounts
 }
 
 export async function fetchDriverCommissionRecords(
   driverUid: string,
   maxRecords = 50
 ): Promise<DriverCommissionRecord[]> {
-  const fn = httpsCallable(functions, 'getDriverCommissionOverview')
-  const res = await fn({})
-  return ((res.data as { records: DriverCommissionRecord[] }).records || [])
-    .filter((record) => record.driverUid === driverUid)
-    .slice(0, maxRecords)
+  const { records } = await fetchCommissionOverview()
+  return records.filter(record => record.driverUid === driverUid).slice(0, maxRecords)
 }
 
 export async function accrueDriverCommission(params: {

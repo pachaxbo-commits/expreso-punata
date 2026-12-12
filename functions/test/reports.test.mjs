@@ -129,7 +129,7 @@ test('3. Reporte B1: Encomiendas con métricas de bultos, peso, facturado, cobra
     totalPackages: 2,
     totalWeightKg: 10,
     items: [{ quantity: 2 }],
-    createdAt: yesterdayIso,
+    createdAt: new Date(yesterdayIso),
     deliveredAt: nowIso,
   })
 
@@ -248,7 +248,7 @@ test('4A. Reporte B2: conserva fechas históricas mixtas, deduplica y clasifica 
   const date = new Date(new Date(nowIso).getTime() + 60_000)
   const movements = [
     ['overlap', { type: 'shipment_income', amountCents: 6000, branchId: 'punata', timestamp: nowIso, createdAtIso: nowIso }],
-    ['timestamp_iso_only', { type: 'contribution_income', amountCents: 5000, branchId: 'punata', timestamp: nowIso }],
+    ['timestamp_native_only', { type: 'contribution_income', amountCents: 5000, branchId: 'punata', timestamp: new Date(nowIso) }],
     ['created_at_iso_only', { type: 'driver_remittance', amountCents: 4000, branchId: 'punata', createdAtIso: nowIso }],
     ['timestamp_native_with_iso_fallback', { type: 'fine_income', amountCents: 3000, branchId: 'punata', timestamp: date, createdAtIso: nowIso }],
     ['loan_recovery', { type: 'loan_repayment', amountCents: 2500, branchId: 'punata', createdAtIso: nowIso }],
@@ -496,9 +496,16 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
     auth: managerAuth, data: { reportType: 'commissions', startDate: day, endDate: day },
   }), { code: 'permission-denied' })
 
+  await db.collection('union_sports_events').doc('away').set({ date: day, branchId: 'cochabamba' })
   const managerDashboard = await getSystemReport.run({
     auth: managerAuth, data: { reportType: 'consolidated_dashboard', branchId: 'all', startDate: day, endDate: day },
   })
+  assert.equal(managerDashboard.dashboard.sports.eventCount, 0)
+  const regionalDashboard = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'consolidated_dashboard', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.equal(regionalDashboard.dashboard.members.totalCount, 1)
+  assert.equal(regionalDashboard.dashboard.members.duesPendingCents, 300)
   assert.equal(managerDashboard.branchId, 'punata')
   assert.equal(managerDashboard.dashboard.members.totalCount, 1)
   assert.equal(managerDashboard.dashboard.members.duesPendingCents, 300)

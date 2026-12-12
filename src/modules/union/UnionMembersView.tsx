@@ -1,3 +1,4 @@
+import { getDefaultPrinter } from '../../services/printing/printerProfiles'
 import { isOperationalAdmin, hasOperationalRole } from '../auth/operationalRoles'
 import React, { useState, useEffect, useMemo } from 'react'
 import {
@@ -112,7 +113,13 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentPeriodStr)
   const [dues, setDues] = useState<UnionMonthlyDue[]>([])
   const [loadingDues, setLoadingDues] = useState(false)
-  const [duesError, setDuesError] = useState(false)
+  const [duesError, setDuesError] = useState('')
+  const [duesSearch, setDuesSearch] = useState('')
+  const [duesStatus, setDuesStatus] = useState('')
+  const visibleDues = dues.filter(due =>
+    (!duesStatus || due.status === duesStatus) &&
+    `${due.memberNumber ?? ''} ${due.memberName ?? ''}`.toLocaleLowerCase('es-BO').includes(duesSearch.trim().toLocaleLowerCase('es-BO')))
+  const [duesAttempt, setDuesAttempt] = useState(0)
 
   // Filtros de búsqueda
   const [searchTerm, setSearchTerm] = useState('')
@@ -127,6 +134,11 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   const [selectedDueToCollect, setSelectedDueToCollect] = useState<UnionMonthlyDue | null>(null)
 
   const [isStatementModalOpen, setIsStatementModalOpen] = useState(false)
+  const [statementMember, setStatementMember] = useState<UnionMember | null>(null)
+  const [statementError, setStatementError] = useState('')
+  const [loadingStatementDetails, setLoadingStatementDetails] = useState(false)
+  const [statementWarnings, setStatementWarnings] = useState<string[]>([])
+  const statementRequest = React.useRef(0)
   const [statementData, setStatementData] = useState<MemberAccountStatementResult | null>(null)
   const [statementLoans, setStatementLoans] = useState<UnionLoan[]>([])
   const [statementFines, setStatementFines] = useState<UnionFine[]>([])
@@ -175,22 +187,22 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   useEffect(() => {
     if (sportsFineCollectionOnly) return
     setLoadingDues(true)
-    setDuesError(false)
+    setDuesError('')
     const unsubscribe = subscribeUnionDues(
       selectedPeriod,
       (list) => {
         setDues(list)
-        setDuesError(false)
+        setDuesError('')
         setLoadingDues(false)
       },
       (err) => {
         console.error('[UnionMembersView] Error cuotas:', err)
-        setDuesError(true)
+        setDuesError(readableError(err, 'No se pudieron consultar las cuotas del período.'))
         setLoadingDues(false)
       }
     )
     return () => unsubscribe()
-  }, [currentUser.uid, selectedPeriod, sportsFineCollectionOnly])
+  }, [currentUser.uid, selectedPeriod, sportsFineCollectionOnly, duesAttempt])
 
   // Filtrado de socios
   const filteredMembers = useMemo(() => {
@@ -223,6 +235,11 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
 
   // Abrir extracto de cuenta de socio
   const handleOpenStatement = async (member: UnionMember) => {
+    const request = ++statementRequest.current
+    setStatementMember(member)
+    setStatementError('')
+    setStatementWarnings([])
+    setLoadingStatementDetails(false)
     setIsStatementModalOpen(true)
     setLoadingStatement(true)
     setStatementData(null)
@@ -233,7 +250,10 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
     setDriverLinksError('')
     try {
       const res = await getMemberAccountStatementThroughBackend(member.id)
+      if (statementRequest.current !== request) return
       setStatementData(res)
+      setLoadingStatementDetails(true)
+      setLoadingStatement(false)
       const [loansResult, finesResult, sportsResult, driversResult] = await Promise.allSettled([
         listUnionLoansThroughBackend(member.id),
         listUnionFinesThroughBackend({ memberId: member.id }),
@@ -241,18 +261,15 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         listDriversForUnionLinksThroughBackend(),
       ])
 
+      if (statementRequest.current !== request) return
+      setStatementWarnings([
+        loansResult.status === 'rejected' && 'Préstamos',
+        finesResult.status === 'rejected' && 'Multas',
+        sportsResult.status === 'rejected' && 'Deportes',
+      ].filter((item): item is string => Boolean(item)))
       if (loansResult.status === 'fulfilled') setStatementLoans(loansResult.value)
-      else {
-        setStatementLoans([])
-        setFeedback({ type: 'error', message: loansResult.reason?.message || 'No se pudieron consultar los préstamos del afiliado.' })
-      }
       if (finesResult.status === 'fulfilled') setStatementFines(finesResult.value)
-      else setFeedback({ type: 'error', message: finesResult.reason?.message || 'No se pudieron consultar las multas del afiliado.' })
       if (sportsResult.status === 'fulfilled') setStatementSportsEvents(sportsResult.value)
-      else {
-        setStatementSportsEvents([])
-        setFeedback({ type: 'error', message: sportsResult.reason?.message || 'No se pudo consultar el historial deportivo del afiliado.' })
-      }
       if (driversResult.status === 'fulfilled') {
         setActiveDrivers(driversResult.value)
         setDriverLinksError('')
@@ -261,10 +278,18 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         setDriverLinksError(driversResult.reason?.message || 'No se pudo consultar el directorio de conductores.')
       }
     } catch (err: unknown) {
-      console.error('[UnionMembersView] Error extracto:', err)
-      setFeedback({ type: 'error', message: readableError(err, 'Error al cargar el extracto de cuenta.') })
+      if (statementRequest.current === request) {
+        const message = readableError(err, '')
+        const incident = message.match(/Incidencia: [a-z0-9]+/i)?.[0]
+        const code = typeof err === 'object' && err && 'code' in err ? String(err.code) : ''
+        const safeMessage = code.endsWith('/internal') || code.endsWith('/unknown') ? '' : message
+        setStatementError(safeMessage || ['No se pudo cargar el extracto de cuenta. Intente nuevamente.', incident].filter(Boolean).join(' '))
+      }
     } finally {
-      setLoadingStatement(false)
+      if (statementRequest.current === request) {
+        setLoadingStatement(false)
+        setLoadingStatementDetails(false)
+      }
     }
   }
 
@@ -727,9 +752,15 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
             )}
           </div>
 
+          <div className="flex flex-wrap gap-3">
+            <input aria-label="Buscar cuota por nombre o número" placeholder="Nombre o número de afiliado" value={duesSearch} onChange={event => setDuesSearch(event.target.value)} className="rounded border p-2 text-sm" />
+            <select aria-label="Estado de cuota" value={duesStatus} onChange={event => setDuesStatus(event.target.value)} className="rounded border p-2 text-sm">
+              <option value="">Todos los estados</option><option value="pending">Pendiente</option><option value="partial">Parcial</option><option value="paid">Pagado</option>
+            </select>
+          </div>
           {/* Listado de Cuotas */}
           {duesError ? (
-            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">No se pudieron consultar las cuotas de este período. Intente de nuevo o avise a administración.</p>
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">{duesError} <button type="button" className="underline" onClick={() => setDuesAttempt(attempt => attempt + 1)}>Reintentar</button></p>
           ) : loadingDues ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-slate-200 shadow-sm">
               <RefreshCw className="w-6 h-6 text-emerald-600 animate-spin mx-auto mb-2" />
@@ -738,7 +769,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           ) : dues.length === 0 ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-slate-200 shadow-sm">
               <Calendar className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-              <p className="text-sm font-bold text-slate-700">No hay cuotas emitidas para {selectedPeriod}</p>
+              <p className="text-sm font-bold text-slate-700">No hay cuotas registradas para {selectedPeriod}</p>
               <p className="text-xs text-slate-500 mt-1 mb-4">
                 Puede generar las cuotas mensuales de todos los afiliados activos con un solo clic.
               </p>
@@ -754,9 +785,11 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                 </button>
               )}
             </div>
+          ) : visibleDues.length === 0 ? (
+            <p role="status">No hay cuotas que coincidan con los filtros.</p>
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden divide-y divide-slate-100">
-              {dues.map((due) => {
+              {visibleDues.map((due) => {
                 const isPaid = due.status === 'paid'
                 const isPartial = due.status === 'partial'
 
@@ -908,10 +941,15 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           isOpen={isStatementModalOpen}
           statement={statementData}
           operatorName={currentUser.fullName}
+          stationBranchId={currentBranch.id}
           loans={statementLoans}
           fines={statementFines}
           sportsEvents={statementSportsEvents}
           loading={loadingStatement}
+          error={statementError}
+          warnings={statementWarnings}
+          loadingDetails={loadingStatementDetails}
+          onRetry={() => { if (statementMember) void handleOpenStatement(statementMember) }}
           canManageChildren={canManageMembers}
           childrenNotice={childrenNotice}
           onAddChild={() => {
@@ -933,7 +971,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           driverLinkNotice={driverLinksNotice}
           savingDriverLinkFor={savingDriverLinkFor}
           onSetDriverLink={handleDriverLinkChange}
-          onClose={() => setIsStatementModalOpen(false)}
+          onClose={() => { statementRequest.current++; setIsStatementModalOpen(false) }}
         />
       )}
 
@@ -1329,6 +1367,7 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [printing, setPrinting] = useState(false)
   const [printErrorMessage, setPrintErrorMessage] = useState<string | null>(null)
+  const operation = React.useRef<{ payload: string; key: string } | null>(null)
   const [completedResult, setCompletedResult] = useState<CollectMemberDueResult | null>(null)
 
   if (!isOpen) return null
@@ -1361,9 +1400,12 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
     setErrorMessage(null)
 
     try {
-      const idempotencyKey = `due-pay-${due.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+      const payload = JSON.stringify([due.id, currentBranch.id, activeShift?.id, amountCents, paymentMethod, maxBalanceCents, notes.trim()])
+      if (operation.current?.payload !== payload) operation.current = { payload, key: crypto.randomUUID() }
+      const idempotencyKey = operation.current.key
       const res = await collectMemberDueThroughBackend({
         dueId: due.id,
+        expectedBalanceCents: maxBalanceCents,
         amountCents,
         paymentMethod,
         shiftId: activeShift?.id || null,
@@ -1372,7 +1414,7 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
         idempotencyKey,
       })
 
-      setCompletedResult(res)
+      setCompletedResult({ ...res, branchId: res.branchId || currentBranch.id })
       onSuccess(res)
     } catch (err: unknown) {
       console.error('[CollectDueModal] Error:', err)
@@ -1390,10 +1432,10 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
       const doc = printEngine.buildFromMemberPayment(
         completedResult,
         { memberNumber: due.memberNumber, fullName: due.memberName },
-        currentBranch.id,
+        completedResult.branchId || currentBranch.id,
         currentUser.fullName
       )
-      const result = await printEngine.printDocument(doc)
+      const result = await printEngine.printDocument(doc, getDefaultPrinter(currentBranch.id))
       if (!result.success) throw new Error(result.errorMessage || result.message || 'La impresora no confirmó el recibo.')
     } catch (err: unknown) {
       setPrintErrorMessage(readableError(err, 'No se pudo imprimir. Puede intentarlo nuevamente sin volver a cobrar.'))
@@ -1710,6 +1752,11 @@ const AddChildModal: React.FC<AddChildModalProps> = ({ member, child, onClose, o
 interface AccountStatementModalProps {
   isOpen: boolean
   statement: MemberAccountStatementResult | null
+  error: string
+  warnings: string[]
+  stationBranchId: string
+  loadingDetails: boolean
+  onRetry: () => void
   operatorName: string
   loans: UnionLoan[]
   fines: UnionFine[]
@@ -1730,6 +1777,11 @@ interface AccountStatementModalProps {
 const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
   isOpen,
   statement,
+  error,
+  warnings,
+  stationBranchId,
+  loadingDetails,
+  onRetry,
   operatorName,
   loans,
   fines,
@@ -1779,7 +1831,7 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
         payment.branchId || statement.member.branchId || 'punata',
         payment.collectedByName || operatorName,
       )
-      const printResult = await printEngine.printDocument(doc)
+      const printResult = await printEngine.printDocument(doc, getDefaultPrinter(stationBranchId))
       if (!printResult.success) throw new Error(printResult.errorMessage || printResult.message || 'La impresora no confirmó el recibo.')
     } catch (error: unknown) {
       setPaymentPrintError(readableError(error, 'No se pudo reimprimir el recibo. Intente nuevamente.'))
@@ -1799,6 +1851,7 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
             </h3>
           </div>
           <button
+            aria-label="Cerrar extracto"
             onClick={onClose}
             className="p-1 rounded-lg hover:bg-emerald-800 text-emerald-200 hover:text-white"
           >
@@ -1806,18 +1859,28 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
           </button>
         </div>
 
-        {loading || !statement ? (
+        {loading ? (
           <div className="p-12 text-center">
             <RefreshCw className="w-6 h-6 text-emerald-600 animate-spin mx-auto mb-2" />
             <p className="text-xs font-bold text-slate-600">Calculando estado contable del afiliado...</p>
           </div>
+        ) : !statement ? (
+          <div className="p-6 space-y-3">
+            <p role={error ? 'alert' : 'status'}>{error || 'No hay datos disponibles para este afiliado.'}</p>
+            <div className="flex gap-4">
+              <button type="button" className="underline" onClick={onRetry}>Reintentar</button>
+              <button type="button" className="underline" onClick={onClose}>Cerrar</button>
+            </div>
+          </div>
         ) : (
           <div className="p-6 space-y-5">
+            {loadingDetails && <p role="status">Consultando préstamos, multas y deportes…</p>}
+            {warnings.length > 0 && <p role="alert">No se pudieron consultar estas secciones. {warnings.join(', ')}. <button type="button" className="underline" onClick={onRetry}>Reintentar</button></p>}
             {(() => {
               const dueBalance = statement.dues.reduce((sum, due) => sum + (Number(due.balanceCents) || 0), 0)
               const loanBalance = loans.filter((loan) => !['pending', 'legacy_unknown'].includes(loan.disbursementStatus || 'legacy_unknown')).reduce((sum, loan) => sum + (Number(loan.balanceCents) || 0), 0)
               const fineBalance = fines.filter((fine) => fine.status !== 'voided').reduce((sum, fine) => sum + (Number(fine.balanceCents) || 0), 0)
-              return <section className="rounded-xl border border-amber-200 bg-amber-50 p-4"><h5 className="text-sm font-extrabold text-slate-900">Resumen de obligaciones</h5><div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><p>Cuotas: <strong>{formatCurrencyBob(dueBalance, true)}</strong></p><p>Préstamos: <strong>{formatCurrencyBob(loanBalance, true)}</strong></p><p>Multas: <strong>{formatCurrencyBob(fineBalance, true)}</strong></p><p>Total pendiente: <strong className="text-amber-900">{formatCurrencyBob(dueBalance + loanBalance + fineBalance, true)}</strong></p></div><p className="mt-2 text-[11px] text-slate-600">Los importes se consultan de sus registros actuales. Use las secciones inferiores para ver el detalle.</p></section>
+              return <section className="rounded-xl border border-amber-200 bg-amber-50 p-4"><h5 className="text-sm font-extrabold text-slate-900">Resumen de obligaciones</h5><div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><p>Cuotas: <strong>{formatCurrencyBob(dueBalance, true)}</strong></p><p>Préstamos: <strong>{loadingDetails || warnings.includes('Préstamos') ? 'No disponible' : formatCurrencyBob(loanBalance, true)}</strong></p><p>Multas: <strong>{loadingDetails || warnings.includes('Multas') ? 'No disponible' : formatCurrencyBob(fineBalance, true)}</strong></p><p>Total pendiente: <strong className="text-amber-900">{loadingDetails || warnings.includes('Préstamos') || warnings.includes('Multas') ? 'No disponible' : formatCurrencyBob(dueBalance + loanBalance + fineBalance, true)}</strong></p></div><p className="mt-2 text-[11px] text-slate-600">Los importes se consultan de sus registros actuales. Use las secciones inferiores para ver el detalle.</p></section>
             })()}
             <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>

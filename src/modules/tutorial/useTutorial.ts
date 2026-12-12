@@ -189,12 +189,12 @@ export function useTutorial({
 
   // Resume where left off
   const resumeTutorial = useCallback(() => {
-    if (state.currentSectionId) {
+    if (state.currentSectionId && sectionsById.has(state.currentSectionId)) {
       startSection(state.currentSectionId, state.currentStepIndex)
     } else if (roleSections.length > 0) {
       startContinuous()
     }
-  }, [state.currentSectionId, state.currentStepIndex, roleSections, startSection, startContinuous])
+  }, [state.currentSectionId, state.currentStepIndex, roleSections, sectionsById, startSection, startContinuous])
 
   // Pause tutorial
   const pauseTutorial = useCallback(() => {

@@ -79,9 +79,12 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
     void loadAccounts()
   }, [loadAccounts])
 
-  useEffect(() => subscribeManifestsByBranch(currentBranch.id, setManifests, (error) => {
-    setFeedback({ type: 'error', message: error.message || 'No se pudieron cargar los manifiestos disponibles.' })
-  }), [currentBranch.id])
+  useEffect(() => {
+    if (!isAccrueModalOpen || !canAccrueCommission) return
+    return subscribeManifestsByBranch(currentBranch.id, setManifests, (error) => {
+      setFeedback({ type: 'error', message: error.message || 'No se pudieron cargar los manifiestos disponibles.' })
+    })
+  }, [currentBranch.id, isAccrueModalOpen, canAccrueCommission])
 
   useEffect(() => {
     if (selectedDriverUid) {
@@ -98,7 +101,8 @@ export const DriverCommissionsView: React.FC<DriverCommissionsViewProps> = ({
       setRecords(data)
       setFeedback(null)
     } catch (err: unknown) {
-      console.error('Error cargando asientos de comisión:', err)
+      setRecords([])
+      setFeedback({ type: 'error', message: readableError(err, 'No se pudo cargar el historial de comisiones.') })
     } finally {
       setLoadingRecords(false)
     }

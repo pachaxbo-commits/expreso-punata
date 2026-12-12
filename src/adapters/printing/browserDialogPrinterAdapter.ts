@@ -69,6 +69,7 @@ export async function buildDocumentHtml(
 
   const dateFormatted = doc.timestampIso
     ? new Date(doc.timestampIso).toLocaleString('es-BO', {
+        timeZone: 'America/La_Paz',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -76,7 +77,7 @@ export async function buildDocumentHtml(
         minute: '2-digit',
         second: '2-digit',
       })
-    : new Date().toLocaleString('es-BO')
+    : 'No registrada'
 
   const paymentConditionText = resolvePaymentConditionLabel(doc.financials)
 

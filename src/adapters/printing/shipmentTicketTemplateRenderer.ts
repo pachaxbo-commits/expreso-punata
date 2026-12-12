@@ -10,7 +10,7 @@ const escapeHtml = (value: unknown): string => String(value ?? '')
 const THERMAL_GUIDE_LOGO_PATH = '/brand/expreso-punata-logo-thermal.png'
 
 const formatDate = (value?: string) => value && Number.isFinite(Date.parse(value))
-  ? new Date(value).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })
+  ? new Date(value).toLocaleString('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'short', timeStyle: 'short' })
   : 'No registrado'
 
 function fieldValue(id: ShipmentTicketFieldId, doc: UnifiedDocumentPayload): string {

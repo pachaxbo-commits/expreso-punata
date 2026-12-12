@@ -1,3 +1,5 @@
+import { buildDocumentTemplateHtml } from '../../src/adapters/printing/documentTemplateRenderer.ts'
+import { createDefaultDocumentTemplate } from '../../src/services/printing/documentTemplates.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -497,7 +499,7 @@ test('13. MOTOR DE IMPRESIÓN: buildFromDriverSettlement no duplica monto de ren
   }
 })
 
-test('recibos de préstamo y multa usan los centavos del pago confirmado por backend', () => {
+test('recibos de préstamo y multa usan los centavos del pago confirmado por backend', async () => {
   const loanResult = {
     balanceCents: 7000,
     payment: {
@@ -526,13 +528,24 @@ test('recibos de préstamo y multa usan los centavos del pago confirmado por bac
   const fineReceipt = printEngine.buildFromUnionFinePayment(
     fineResult,
     { category: 'transporte', reason: 'Prueba', memberNumber: 'S-1', memberName: 'Socia Prueba' },
-    'punata', 'Tesorería',
+    'cochabamba', 'Tesorería',
   )
+  assert.equal(fineReceipt.branchId, 'punata')
+  assert.equal(fineReceipt.documentType, 'union_fine_receipt')
   assert.equal(fineReceipt.financials?.amountCents, 1500)
   assert.equal(fineReceipt.financials?.totalBob, 15)
   assert.equal(fineReceipt.financials?.paymentMethod, 'qr')
   assert.equal(fineReceipt.documentNumber, 'MUL-001')
   assert.equal(fineReceipt.metadata?.unionFinePaymentReceipt, true)
+
+  for (const paper of ['58mm', '80mm'] as const) {
+    const template = { ...createDefaultDocumentTemplate('union_fine_receipt'), paperFormat: paper }
+    const html = await buildDocumentTemplateHtml(fineReceipt, paper, template, { includeLogo: true })
+    assert.ok(html.includes(`size:${paper} auto`))
+    for (const field of ['Punata', 'Transporte', 'MUL-001', 'Pago QR', 'Saldo restante: Bs 5.00']) {
+      assert.ok(html.includes(field), `Falta ${field} en ${paper}`)
+    }
+  }
 
   const historicPayments: UnionFinePayment[] = [
     { id: 'fine-pay-1', fineId: 'fine-1', receiptNumber: 'MUL-001', amountCents: 1500, amountBob: 15, paymentMethod: 'qr', shiftId: 'shift-1', branchId: 'punata', paidAtIso: '2026-11-28T12:00:00.000Z', collectedByUid: 'cashier-1', collectedByName: 'Tesorería' },

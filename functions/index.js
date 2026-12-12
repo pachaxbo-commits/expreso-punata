@@ -1,7 +1,7 @@
 import { readAffiliateOperations } from './affiliateOperations.js'
 import crypto from 'node:crypto'
 import { initializeApp, getApps } from 'firebase-admin/app'
-import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore'
+import { getFirestore, FieldValue } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
 import { getStorage } from 'firebase-admin/storage'
 import { onCall, HttpsError } from 'firebase-functions/v2/https'
@@ -5548,6 +5548,9 @@ export const collectMemberDue = onCall({ cors: true }, async (request) => {
       throw new HttpsError('failed-precondition', 'Esta cuota ya ha sido cancelada en su totalidad.')
     }
 
+    if (request.data.expectedBalanceCents !== undefined && request.data.expectedBalanceCents !== due.balanceCents) {
+      throw new HttpsError('failed-precondition', 'El saldo cambió. Actualice la cuota antes de confirmar otro pago.')
+    }
     if (cleanAmountCents > due.balanceCents) {
       throw new HttpsError('invalid-argument', `El monto (Bs ${(cleanAmountCents/100).toFixed(2)}) supera el saldo adeudado de la cuota (Bs ${(due.balanceCents/100).toFixed(2)}).`)
     }
@@ -5749,6 +5752,7 @@ export const collectMemberDue = onCall({ cors: true }, async (request) => {
       periodLabel: due.periodLabel,
       amountCents: cleanAmountCents,
       amountBob: cleanAmountCents / 100,
+      branchId: effectiveBranchId,
       remainingBalanceCents: newBalanceCents,
       remainingBalanceBob: newBalanceCents / 100,
       status: newStatus,
@@ -5791,7 +5795,7 @@ export const getMemberAccountStatement = onCall({ cors: true }, async (request) 
   }
 
   const { memberId } = request.data || {}
-  if (!memberId) {
+  if (typeof memberId !== 'string' || !memberId.trim() || memberId.includes('/')) {
     throw new HttpsError('invalid-argument', 'El identificador del socio (memberId) es obligatorio.')
   }
 
@@ -5809,12 +5813,11 @@ export const getMemberAccountStatement = onCall({ cors: true }, async (request) 
 
   const duesSnap = await db.collection('union_dues')
     .where('memberId', '==', memberId)
-    .orderBy('period', 'desc')
     .get()
 
   const branchScoped = isBranchScopedUnionLoanReader(caller)
   const allowedBranches = branchScoped ? unionLoanAllowedBranches(caller) : null
-  const dues = await Promise.all(duesSnap.docs.map(async (dueDoc) => {
+  const dues = await Promise.all(duesSnap.docs.filter(doc => !branchScoped || allowedBranches.includes(doc.data().branchId || member.branchId)).map(async (dueDoc) => {
     const due = dueDoc.data()
     const paymentSnapshot = await dueDoc.ref.collection('payments').orderBy('paidAtIso', 'asc').get()
     let paidBeforeCents = 0
@@ -5849,6 +5852,7 @@ export const getMemberAccountStatement = onCall({ cors: true }, async (request) 
     }).filter(Boolean)
     return { id: dueDoc.id, ...due, payments }
   }))
+  dues.sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')) || a.id.localeCompare(b.id))
   const childrenSnap = await db.collection('union_members').doc(memberId).collection('children').get()
   const children = childrenSnap.docs
     .map((childDoc) => ({ id: childDoc.id, ...childDoc.data() }))
@@ -7158,18 +7162,54 @@ function resolveLaPazBounds(startDateStr, endDateStr, periodStr) {
   return { startIso, endIso }
 }
 
-async function getFinancialMovementsForRange(startIso, endIso) {
-  // Los registros históricos de Caja no usan todos el mismo campo de fecha:
-  // algunos tienen `timestamp` y otros `createdAtIso`. No se puede excluir de forma
-  // segura un campo ausente con una consulta Firestore. Mantener ambas ramas evita
-  // omitir documentos históricos; deduplicar por ID evita volver a contarlos.
-  const collection = db.collection('financial_movements')
-  const [timestampSnapshot, createdAtSnapshot] = await Promise.all([
-    collection.where('timestamp', '>=', startIso).where('timestamp', '<=', endIso).limit(5000).get(),
-    collection.where('createdAtIso', '>=', startIso).where('createdAtIso', '<=', endIso).limit(5000).get(),
+async function readReportDocuments(query) {
+  const docs = []
+  const pageSize = 500
+  let page = await query.limit(pageSize).get()
+  while (true) {
+    docs.push(...page.docs)
+    if (page.size < pageSize) return { docs }
+    page = await query.startAfter(page.docs[page.docs.length - 1]).limit(pageSize).get()
+  }
+}
+
+async function getShipmentsForReport(startIso, endIso) {
+  const collection = db.collection('shipments')
+  const snapshots = await Promise.all([
+    readReportDocuments(collection.where('createdAt', '>=', new Date(startIso)).where('createdAt', '<=', new Date(endIso))),
+    readReportDocuments(collection.where('createdAt', '>=', startIso).where('createdAt', '<=', endIso)),
+    readReportDocuments(collection.where('createdAtIso', '>=', startIso).where('createdAtIso', '<=', endIso)),
   ])
+  const rows = new Map()
+  for (const { docs } of snapshots) {
+    for (const doc of docs) {
+      const data = doc.data()
+      const date = data.createdAt?.toDate?.().toISOString() || data.createdAt || data.createdAtIso
+      if (date >= startIso && date <= endIso) rows.set(doc.id, { ...data, id: doc.id, createdAt: date })
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+}
+
+async function getFinancialMovementsForRange(startIso, endIso) {
+  const movements = db.collection('financial_movements')
+  const ranges = [
+    ['timestamp', startIso, endIso],
+    ['timestamp', new Date(startIso), new Date(endIso)],
+    ['createdAtIso', startIso, endIso],
+    ['createdAt', startIso, endIso],
+    ['createdAt', new Date(startIso), new Date(endIso)],
+  ]
+  const snapshots = await Promise.all(ranges.map(([field, start, end]) =>
+    readReportDocuments(movements.where(field, '>=', start).where(field, '<=', end))))
   const byId = new Map()
-  for (const doc of [...timestampSnapshot.docs, ...createdAtSnapshot.docs]) byId.set(doc.id, { id: doc.id, ...doc.data() })
+  for (const { docs } of snapshots) {
+    for (const doc of docs) {
+      const movement = { ...doc.data(), id: doc.id }
+      const time = Date.parse(financialMovementDateKey(movement))
+      if (time >= Date.parse(startIso) && time <= Date.parse(endIso)) byId.set(doc.id, movement)
+    }
+  }
   return [...byId.values()]
 }
 
@@ -7568,71 +7608,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE B1: ENCOMIENDAS Y LOGÍSTICA
   // =========================================================================
   if (reportType === 'shipments') {
-    const startTimestamp = Timestamp.fromDate(new Date(startIso))
-    const endTimestamp = Timestamp.fromDate(new Date(endIso))
-
-    let docs = []
-    let queryError = null
-    try {
-      // 1. Intentar consulta por Timestamp (campo nativo de Firestore)
-      const snap = await db.collection('shipments')
-        .where('createdAt', '>=', startTimestamp)
-        .where('createdAt', '<=', endTimestamp)
-        .orderBy('createdAt', 'desc')
-        .limit(5000)
-        .get()
-      if (!snap.empty) {
-        docs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-      }
-    } catch (err) {
-      queryError = err
-      console.warn('[getSystemReport] Consulta por createdAt Timestamp:', err?.message)
-    }
-
-    // 2. Si docs sigue vacío, consultar por createdAtIso (cadena de texto ISO)
-    if (docs.length === 0) {
-      try {
-        const isoSnap = await db.collection('shipments')
-          .where('createdAtIso', '>=', startIso)
-          .where('createdAtIso', '<=', endIso)
-          .orderBy('createdAtIso', 'desc')
-          .limit(5000)
-          .get()
-        if (!isoSnap.empty) {
-          docs = isoSnap.docs.map(d => ({ id: d.id, ...d.data() }))
-        }
-      } catch (err) {
-        queryError = err
-        console.warn('[getSystemReport] Consulta por createdAtIso:', err?.message)
-      }
-    }
-
-    // 3. Si docs sigue vacío, consultar por createdAt como string ISO
-    if (docs.length === 0) {
-      try {
-        const strSnap = await db.collection('shipments')
-          .where('createdAt', '>=', startIso)
-          .where('createdAt', '<=', endIso)
-          .orderBy('createdAt', 'desc')
-          .limit(5000)
-          .get()
-        if (!strSnap.empty) {
-          docs = strSnap.docs.map(d => ({ id: d.id, ...d.data() }))
-        }
-      } catch (err) {
-        queryError = err
-      }
-    }
-
-    // Si las consultas indexadas fallaron por falta de índice compuesto, fallar rápido con el error explícito
-    if (docs.length === 0 && queryError) {
-      const errMsg = queryError.message || String(queryError)
-      if (errMsg.includes('FAILED_PRECONDITION') || errMsg.includes('index') || queryError.code === 9) {
-        throw new HttpsError('failed-precondition', `La consulta de reportes requiere un índice compuesto en Firestore: ${errMsg}`)
-      }
-    }
-
-    // 4. Si no hubo resultados en las consultas indexadas, el período no registra encomiendas (docs = [])
+    let docs = await getShipmentsForReport(startIso, endIso)
 
     // Filtrado en memoria para criterios combinados
     if (effectiveBranchId && effectiveBranchId !== 'all') {
@@ -8394,11 +8370,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // =========================================================================
   if (reportType === 'consolidated_dashboard') {
     // 1. Encomiendas hoy y mes
-    const shipmentsTodaySnap = await db.collection('shipments')
-      .where('createdAt', '>=', startIso)
-      .where('createdAt', '<=', endIso)
-      .limit(5000).get()
-    let shipments = shipmentsTodaySnap.docs.map(d => d.data())
+    const regional = Boolean(effectiveBranchId && effectiveBranchId !== 'all')
+    let shipments = await getShipmentsForReport(startIso, endIso)
     if (effectiveBranchId && effectiveBranchId !== 'all') shipments = shipments.filter(s => s.originBranchId === effectiveBranchId || s.destinationBranchId === effectiveBranchId)
 
     let totalBilledCents = 0
@@ -8435,16 +8408,16 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     }
 
     // 3. Custodia pendiente de conductores
-    const custodySnap = isBranchScopedManager
+    const custodySnap = regional
       ? null
-      : await db.collection('driver_custody_accounts').limit(500).get()
+      : await readReportDocuments(db.collection('driver_custody_accounts'))
     let totalPendingDriverCustodyCents = 0
     custodySnap?.docs.forEach(d => {
       totalPendingDriverCustodyCents += (d.data().pendingRemittanceCents || 0)
     })
 
     // 4. Bienes fijos
-    const assetsSnap = await db.collection('fixed_assets').limit(500).get()
+    const assetsSnap = await readReportDocuments(db.collection('fixed_assets'))
     const scopedAssetDocs = effectiveBranchId && effectiveBranchId !== 'all'
       ? assetsSnap.docs.filter(doc => doc.data().branchId === effectiveBranchId)
       : assetsSnap.docs
@@ -8456,31 +8429,31 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     // Deudas, afiliados, asistencia y documentos físicos se informan como
     // dominios separados; no se agregan préstamos otorgados al ingreso operativo.
     const [membersSnap, duesSnap, loansSnap, finesSnap, sportsSnap, physicalDocsSnap] = await Promise.all([
-      db.collection('union_members').limit(500).get(),
-      db.collection('union_dues').limit(500).get(),
-      db.collection('union_loans').limit(500).get(),
-      db.collection('union_fines').limit(500).get(),
-      db.collection('union_sports_events').where('date', '>=', startIso.slice(0, 10)).where('date', '<=', endIso.slice(0, 10)).orderBy('date', 'desc').limit(50).get(),
-      db.collection('physical_inventory_documents').orderBy('title').limit(500).get(),
+      readReportDocuments(db.collection('union_members')),
+      readReportDocuments(db.collection('union_dues')),
+      readReportDocuments(db.collection('union_loans')),
+      readReportDocuments(db.collection('union_fines')),
+      readReportDocuments(db.collection('union_sports_events').where('date', '>=', startIso.slice(0, 10)).where('date', '<=', endIso.slice(0, 10)).orderBy('date', 'desc')),
+      readReportDocuments(db.collection('physical_inventory_documents').orderBy('title')),
     ])
     let members = membersSnap.docs.map(d => ({ ...d.data(), id: d.id }))
-    if (isBranchScopedManager) members = members.filter((member) => member.branchId === effectiveBranchId)
-    const visibleMemberIds = isBranchScopedManager
+    if (regional) members = members.filter((member) => member.branchId === effectiveBranchId)
+    const visibleMemberIds = regional
       ? new Set(members.map((member) => member.id).filter(Boolean))
       : null
     const belongsToVisibleMember = (record) => !visibleMemberIds || visibleMemberIds.has(record.memberId)
     const dues = duesSnap.docs.map(d => d.data()).filter(belongsToVisibleMember)
     const loans = loansSnap.docs.map(d => d.data()).filter(belongsToVisibleMember)
     const fines = finesSnap.docs.map(d => d.data()).filter(belongsToVisibleMember)
-    const scopedSportsDocs = isBranchScopedManager
+    const scopedSportsDocs = regional
       ? sportsSnap.docs.filter((doc) => doc.data().branchId === effectiveBranchId)
       : sportsSnap.docs
-    const scopedPhysicalDocs = isBranchScopedManager
+    const scopedPhysicalDocs = regional
       ? physicalDocsSnap.docs.filter((doc) => doc.data().branchId === effectiveBranchId)
       : physicalDocsSnap.docs
     let sportsAttendance = { present: 0, late: 0, absent: 0, exempt: 0, exemptionRequests: 0, authorizedExemptions: 0, sanctioned: 0 }
     for (const eventDoc of scopedSportsDocs) {
-      const participants = await eventDoc.ref.collection('participants').limit(200).get()
+      const participants = await readReportDocuments(eventDoc.ref.collection('participants'))
       for (const participant of participants.docs) {
         const attendance = participant.data()
         if (attendance.attendance === 'present') sportsAttendance.present++
@@ -8533,11 +8506,11 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           netOperatingCents: (commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - expensesCents,
           netOperatingBob: ((commercialIncomeCents + contributionsIncomeCents + fineIncomeCents) - expensesCents) / 100,
         },
-        ...(isBranchScopedManager ? {} : { drivers: {
+        ...(regional ? {} : { drivers: {
           totalPendingCustodyCents: totalPendingDriverCustodyCents,
           totalPendingCustodyBob: totalPendingDriverCustodyCents / 100,
         } }),
-        custodyDataAvailable: !isBranchScopedManager,
+        custodyDataAvailable: !regional,
         fixedAssets: {
           totalCount: scopedAssetDocs.length,
           totalValueCents: totalAssetsValueCents,
@@ -8563,7 +8536,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           collectedCents: sumField(fines, 'paidCents'),
           pendingCents: sumField(fines, 'balanceCents'),
         },
-        sports: { eventCount: sportsSnap.size, ...sportsAttendance },
+        sports: { eventCount: scopedSportsDocs.length, ...sportsAttendance },
         physicalInventory: {
           documentCount: scopedPhysicalDocs.length,
           documentSheets: scopedPhysicalDocs.reduce((sum, doc) => sum + (Number(doc.data().sheetCount) || 0), 0),
@@ -10043,7 +10016,7 @@ export const listSecretaryUnionOfficeData = onCall({ cors: true }, async (reques
     if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
       throw new HttpsError('invalid-argument', 'El período debe tener formato AAAA-MM.')
     }
-    const snapshot = await db.collection('union_dues').where('period', '==', period).limit(1001).get()
+    const snapshot = await db.collection('union_dues').where('period', '==', period).where('branchId', '==', branchId).limit(1001).get()
     if (snapshot.size > 1000) throw new HttpsError('resource-exhausted', 'Las cuotas superan el límite de consulta; solicite apoyo a administración.')
     const dues = snapshot.docs.filter((doc) => doc.data().branchId === branchId).map((doc) => {
       const due = doc.data()
@@ -10057,7 +10030,7 @@ export const listSecretaryUnionOfficeData = onCall({ cors: true }, async (reques
         balanceBob: due.balanceBob || 0, paymentsCount: due.paymentsCount || 0,
       }
     })
-    return { success: true, dues: dues.sort((a, b) => a.memberNumber.localeCompare(b.memberNumber, 'es')) }
+    return { success: true, dues: dues.sort((a, b) => String(a.memberNumber).localeCompare(String(b.memberNumber), 'es')) }
   }
   throw new HttpsError('invalid-argument', 'La consulta solicitada no es válida.')
 })

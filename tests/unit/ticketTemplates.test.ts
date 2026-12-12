@@ -92,7 +92,7 @@ test('preview honors field visibility, order, no-QR setting, and 80 mm paper', a
 
 test('shipment guide fields come from the operation and tolerate absent optional data', async () => {
   const operation = {
-    trackingCode: 'PUN-REAL-00421', createdAtIso: '2026-11-24T12:00:00.000Z',
+    registeredByName: 'Secretaria de origen', trackingCode: 'PUN-REAL-00421', createdAtIso: '2026-11-24T12:00:00.000Z',
     sender: { name: 'Remitente operación', phone: '70123456' },
     recipient: { name: 'Destinatario operación', phone: '70987654' },
     items: [{ description: 'Bulto operativo', quantity: 3, packaging: 'Saco' }],
@@ -102,6 +102,8 @@ test('shipment guide fields come from the operation and tolerate absent optional
     deliveryType: 'home', status: 'in_transit', assignedVehicle: { driverName: 'Chofer operación' },
   } as unknown as Shipment
   const payload = printEngine.buildFromShipment(operation, 'Operadora real')
+  assert.equal(payload.operatorName, 'Secretaria de origen')
+  assert.throws(() => printEngine.buildFromShipment({ ...operation, originBranchId: '' }, 'Reimpresor'), /ruta válida/)
   const html = await buildShipmentTicketTemplateHtml(payload, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
   for (const value of ['PUN-REAL-00421', 'Remitente operación', 'Destinatario operación', 'Punata real', 'Cochabamba real', '3', '7.25 kg', 'Bs 24.50', 'Chofer operación', 'Entrega a domicilio', 'in_transit']) {
     assert.ok(html.includes(value), `expected operation value ${value}`)

@@ -106,7 +106,7 @@ async function assertCurrentTarget(page, section, index) {
     }
   }
   assert.equal(await target.isVisible().catch(() => false), true, `El target del paso ${step.id} no está visible: ${step.target}`)
-  const warning = page.getByText('Elemento en vista actual', { exact: true })
+  const warning = page.getByText('No se encontró el control de este paso', { exact: true })
   assert.equal(await warning.count(), 0, `El tutorial no encontró el ancla del paso ${step.id}`)
   const viewport = page.viewportSize()
   const spotlight = page.locator('[data-tutorial-spotlight="true"]')

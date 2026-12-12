@@ -42,15 +42,15 @@ export const AffiliateAccountView: React.FC<Props> = ({ currentUser }) => {
     return () => { active = false }
   }, [currentUser.uid])
 
-  if (loading) return <div className="rounded-2xl bg-white p-8 text-center text-slate-600"><Loader2 className="mx-auto mb-2 animate-spin" />Cargando Mi cuenta…</div>
-  if (error) return <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-800"><AlertCircle className="mb-2" />{error}</div>
+  if (loading) return <div data-tutorial-target="affiliate-account-overview" role="status" className="rounded-2xl bg-white p-8 text-center text-slate-600"><Loader2 className="mx-auto mb-2 animate-spin" />Cargando Mi cuenta…</div>
+  if (error) return <div data-tutorial-target="affiliate-account-overview" role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-800"><AlertCircle className="mb-2" />{error}</div>
 
   const pendingDues = dues.filter((due) => due.status !== 'paid').reduce((sum, due) => sum + Number(due.balanceCents || due.amountCents || 0), 0)
   const loanBalance = loans.reduce((sum, loan) => sum + Number(loan.balanceCents || 0), 0)
   const fineBalance = fines.reduce((sum, fine) => sum + Number(fine.balanceCents || 0), 0)
 
-  return <div data-tutorial-target="affiliate-account-overview" className="space-y-5">
-    <section className="rounded-2xl bg-white p-6 shadow-sm border border-slate-200">
+  return <div className="space-y-5">
+    <section data-tutorial-target="affiliate-account-overview" className="rounded-2xl bg-white p-6 shadow-sm border border-slate-200">
       <div className="flex items-center gap-3 mb-4"><UserCircle className="h-10 w-10 text-emerald-700" /><div><h2 className="text-xl font-extrabold text-emerald-900">Mi cuenta</h2><p className="text-sm text-slate-500">Información personal y estado de sus obligaciones</p></div></div>
       <div className="grid gap-3 md:grid-cols-3 text-sm"><div><span className="font-bold">Nombre:</span> {member?.fullName || currentUser.fullName}</div><div><span className="font-bold">Afiliado:</span> {member?.memberNumber || '—'}</div><div><span className="font-bold">Sucursal:</span> {member?.branchId || currentUser.primaryBranchId}</div></div>
     </section>

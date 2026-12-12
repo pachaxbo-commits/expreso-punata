@@ -21,6 +21,7 @@ export type DocumentPrintType =
   | 'driver_settlement'     // Acta de rendición de cuentas de conductor
   | 'financial_report'      // Reporte de movimientos de caja
   | 'discrepancy_act'       // Acta de discrepancia de recepción
+  | 'union_fine_receipt'
   | 'member_due_receipt'    // Recibo de aporte de socio
   | 'worker_payroll_receipt' // Recibo de salario o anticipo
   | 'general_expense_voucher' // Comprobante oficial de egreso operativo
