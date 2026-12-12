@@ -7531,7 +7531,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         .orderBy('date', 'desc').limit(50).get()
       let records = sportsSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter((event) =>
         inDateRange(event.date) && byStatus(event) && (!category || category === 'all' || event.activityType === category) &&
-        (!isBranchScopedManager || event.branchId === effectiveBranchId)
+        (!effectiveBranchId || effectiveBranchId === 'all' || event.branchId === effectiveBranchId)
       )
       let participantsTruncated = false
       const events = await Promise.all(records.map(async (event) => {

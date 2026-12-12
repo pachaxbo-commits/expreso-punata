@@ -187,3 +187,7 @@ Las descargas del Centro de Reportes consignan la página del detalle. Las consu
 ### Índices y acceso
 
 La comparación previa encontró 22 índices remotos y 24 declarados. Los dos faltantes eran de manifests. La comparación no encontró índices remotos ausentes en el archivo. Se ejecutó el procedimiento documentado, con firebase deploy --project expreso-punata-dev --only firestore:indexes. No se promovió código, reglas ni Functions con ese comando.
+
+Los dos índices de manifests quedaron READY. Las consultas de origen o destino por Punata y Cochabamba devolvieron HTTP 200 con dos resultados por consulta. También se comprobó Production en Chrome con el perfil operativo Afiliado Admin. En ambas sedes, Comisiones mostró cero importes y estado de cuentas vacías. En Cochabamba el selector de devengo cargó dos manifiestos y se cerró con Cancelar. No se ejecutó ninguna operación. Los perfiles restringidos y la liquidación se comprobaron con datos sintéticos.
+
+El inventario posterior contiene 24 índices. Conserva los 22 anteriores y coincide con el archivo versionado. El E2E descargó los tres formatos de las 15 secciones del Centro de Reportes. En Caja confrontó el documento fuente, la pantalla y los tres archivos. Con 501 movimientos de una agencia y fechas nativas e ISO mezcladas, el último movimiento quedó en la segunda página, apareció en sus tres archivos y se excluyó el primer movimiento. La conciliación de contenido con datos representativos sigue pendiente para las otras secciones, aunque sus descargas abren correctamente.

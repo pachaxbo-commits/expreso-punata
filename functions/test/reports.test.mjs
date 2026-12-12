@@ -495,7 +495,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   await db.collection('driver_commission_accounts').doc('driver-report-punata').set({ pendingCents: 1000, accruedCents: 1000, paidCents: 0 })
   await db.collection('driver_commission_accounts').doc('driver-report-cochabamba').set({ pendingCents: 9000, accruedCents: 9000, paidCents: 0 })
   await db.collection('driver_commission_records').doc('REPORT-COMMISSION').set({
-    driverUid: 'driver-report-cochabamba', commissionAmountCents: 9000, status: 'accrued', createdAtIso: nowIso,
+    driverUid: 'driver-report-cochabamba', commissionAmountCents: 9000, status: 'accrued', createdAt: now,
   })
 
   const managerAuth = { uid: 'report-manager-punata' }
@@ -517,6 +517,10 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   const managerDashboard = await getSystemReport.run({
     auth: managerAuth, data: { reportType: 'consolidated_dashboard', branchId: 'all', startDate: day, endDate: day },
   })
+  const regionalSports = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'sports', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.equal(regionalSports.summary.events, 0)
   assert.equal(managerDashboard.dashboard.sports.eventCount, 0)
   const regionalDashboard = await getSystemReport.run({
     auth: { uid: 'report-directiva' }, data: { reportType: 'consolidated_dashboard', branchId: 'punata', startDate: day, endDate: day },
@@ -554,6 +558,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   const treasuryCommissions = await getSystemReport.run({
     auth: { uid: 'report-treasury' }, data: { reportType: 'commissions', startDate: day, endDate: day },
   })
+  assert.ok(directivaCommissions.records.some(record => record.id === 'REPORT-COMMISSION'))
   assert.equal(directivaCommissions.summary.totalPendingCents, 10000)
   assert.equal(treasuryCommissions.summary.totalPendingCents, 10000)
 })
