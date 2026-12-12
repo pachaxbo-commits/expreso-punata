@@ -147,3 +147,5 @@ El consolidado descontaba egresos pero omitía devoluciones, a diferencia de Caj
 El procedimiento autorizado está en docs/PROCEDIMIENTO_ACCESO_SOPORTE.md. Parte de una identidad técnica individual aprobada, ya inscrita en MFA, y requiere un operador de identidad autorizado y una referencia de aprobación. La auditoría no aprovisionó identidad ni modificó permisos. La limpieza y restauración siguen acotadas al emulador en main.
 
 La simulación de integración Git con #72 reportó conflictos en impresión, incluidos documentTemplates.ts, printEngineService.ts y pruebas de plantillas. La simulación con #73 reportó conflictos en reglas, validación de perfiles, Centro de Soporte, impresión y pruebas. Resolverlos solo si se decide avanzar con esas PR por separado. La PR #78 se mantiene en borrador mientras se completa la verificación de publicación.
+
+En el reporte de encomiendas, el PDF ahora distingue contraentrega pagada de un cobro pendiente. CSV y Excel conservan el estado de pago. En PDF de Caja y Encomiendas, una agencia histórica ausente figura como «Sin agencia registrada».

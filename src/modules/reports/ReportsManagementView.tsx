@@ -336,6 +336,9 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   // EXPORTADORES A PDF Y EXCEL / CSV
   // =========================================================================
 
+  const reportAgency = (branchId?: string) =>
+    branchId === 'punata' ? 'Punata' : branchId === 'cochabamba' ? 'Cochabamba' : 'Sin agencia registrada'
+
   const handleExportPdf = () => {
     if (!reportData) return
     const dateRangeStr =
@@ -377,15 +380,15 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       ]
       const rows = (data.records || []).map((s) => [
         s.trackingCode,
-        s.originBranchId === 'punata' ? 'Punata' : 'Cochabamba',
-        s.destinationBranchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(s.originBranchId),
+        reportAgency(s.destinationBranchId),
         s.senderName,
         s.recipientName,
         s.status,
         s.paymentTiming === 'origin_paid'
           ? 'Pagado Origen'
           : s.paymentTiming === 'destination_cod'
-          ? 'Por Cobrar'
+          ? (s.paymentStatus === 'paid' ? 'Contraentrega pagada' : 'Por cobrar en destino')
           : 'Pendiente',
         formatCurrencyBob(s.amountCents, false),
       ])
@@ -397,7 +400,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         kpiCards: [
           { label: 'Total Envíos', value: String(data.summary?.totalShipments || 0) },
           { label: 'Total Facturado', value: formatCurrencyBob(data.summary?.totalBilledCents || 0, true) },
-          { label: 'Cobrado', value: formatCurrencyBob(data.summary?.totalCollectedCents || 0, true) },
+          { label: 'Guías pagadas de esta consulta', value: formatCurrencyBob(data.summary?.totalCollectedCents || 0, true) },
           { label: 'Por pagar en destino', value: formatCurrencyBob(data.summary?.totalPendingCodCents || 0, true) },
         ],
         tableHeaders: headers,
@@ -409,7 +412,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const headers = ['Fecha/Hora', 'Sucursal', 'Tipo Movimiento', 'Método', 'Operador', 'Monto']
       const rows = (data.records || []).map((m) => [
         m.timestamp ? new Date(m.timestamp).toLocaleString('es-BO') : '',
-        m.branchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(m.branchId),
         m.type,
         m.paymentMethod || 'cash',
         m.operatorName || 'Ventanilla',
@@ -612,6 +615,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         'Teléfono Destinatario',
         'Estado Operativo',
         'Condición de Pago',
+        'Estado de Pago',
         'Método Pago',
         'Monto Bolivianos',
         'Monto Centavos',
@@ -630,6 +634,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         s.recipientPhone || '',
         s.status,
         s.paymentTiming,
+        s.paymentStatus,
         s.paymentMethod || 'cash',
         (s.amountCents / 100).toFixed(2),
         s.amountCents,
