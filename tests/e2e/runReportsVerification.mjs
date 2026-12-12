@@ -58,14 +58,48 @@ try {
   assert.match(pdf, /70[.,]17/)
   await pickBranch.selectOption('all')
 
+  const referenceDate = date.slice(0, 10)
+  const referencePeriod = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date(date)).slice(0, 7)
+  const base = { branchId: 'cochabamba', createdAtIso: date }
+  const fixtures = [
+    ['shipments', 'Encomiendas y Logística', 'CBB-EXPORT', { trackingCode: 'CBB-EXPORT', originBranchId: 'cochabamba', destinationBranchId: 'punata', status: 'received', paymentTiming: 'destination_cod', paymentStatus: 'pending', finalAmountCents: 1719, sender: { name: 'Remitente Fixture' }, recipient: { name: 'Destino Fixture' }, createdAt: new Date(date) }],
+    ['manifests', 'Conductores y Custodia', 'CHOFER-EXPORT', { driverUid: 'driver-export', driverName: 'CHOFER-EXPORT', originBranchId: 'cochabamba', destinationBranchId: 'punata', status: 'received', totalShipments: 1 }],
+    ['union_dues', 'Socios y Mensualidades', 'CUOTA-EXPORT', { memberId: 'export-member', memberNumber: 'SOC-Q', memberName: 'CUOTA-EXPORT', period: referencePeriod, amountCents: 1722, paidAmountCents: 200, balanceCents: 1522, dueDate: referenceDate, status: 'partial' }],
+    ['union_expenses', 'Personal y Gastos', 'GASTO-EXPORT', { expenseCode: 'GASTO-EXPORT', supplier: 'GASTO-EXPORT', amountCents: 1723, category: 'operativo' }],
+    ['fixed_assets', 'Bienes Fijos e Inventario', 'BIEN-EXPORT', { assetCode: 'BIEN-EXPORT', name: 'BIEN-EXPORT', category: 'oficina', acquisitionDate: referenceDate, acquisitionCostCents: 1724, status: 'in_use' }],
+    ['union_members', 'Afiliados y obligaciones', 'SOCIO-EXPORT', { memberNumber: 'SOC-Q', fullName: 'SOCIO-EXPORT', status: 'active' }],
+    ['union_loans', 'Préstamos', 'PRE-EXPORT', { loanNumber: 'PRE-EXPORT', memberId: 'export-member', memberName: 'SOCIO-EXPORT', principalCents: 1725, balanceCents: 1725, status: 'active', grantDate: referenceDate }],
+    ['union_fines', 'Multas y sanciones', 'MUL-EXPORT', { fineNumber: 'MUL-EXPORT', memberId: 'export-member', memberName: 'SOCIO-EXPORT', amountCents: 1726, balanceCents: 1726, category: 'deportes', date: referenceDate, status: 'pending' }],
+    ['driver_commission_records', 'Comisiones de conductores', 'COM-EXPORT', { driverUid: 'driver-export', driverName: 'COM-EXPORT', commissionAmountCents: 1727, financialBranchId: 'cochabamba', originBranchId: 'punata', status: 'accrued' }],
+    ['union_sports_events', 'Deportes y asistencia', 'DEP-EXPORT', { activityName: 'DEP-EXPORT', date: referenceDate, status: 'completed' }],
+    ['branch_consumables', 'Almacén logístico', 'INS-EXPORT', { code: 'INS-EXPORT', name: 'INS-EXPORT', unit: 'pieza', currentStock: 17 }],
+    ['shipment_incidents', 'Incidencias de encomiendas', 'INC-EXPORT', { trackingCode: 'INC-EXPORT', status: 'open', incidentType: 'damage' }],
+  ]
+  await Promise.all(fixtures.map(([collection, name, marker, fields]) =>
+    legacyDb.collection(collection).doc(name === 'Afiliados y obligaciones' ? 'export-member' : marker).set({ ...base, ...fields })))
+  const markers = new Map(fixtures.map(([, name, marker]) => [name, marker]))
+  markers.set('Patrimonio y documentos', 'BIEN-EXPORT')
+
   for (const name of [...sections.map(([name]) => name), 'Afiliados y obligaciones', 'Préstamos', 'Multas y sanciones', 'Deportes y asistencia', 'Patrimonio y documentos', 'Comisiones de conductores', 'Almacén logístico', 'Incidencias de encomiendas']) {
     const reportResponse = page.waitForResponse(response =>
       response.url().endsWith('/getSystemReport') && response.request().method() === 'POST')
     await page.getByRole('button', { name, exact: true }).click()
     await reportResponse
+    const marker = markers.get(name)
+    if (name === 'Personal y Gastos') {
+      await page.getByText(/17[.,]23/).first().waitFor()
+    } else if (marker) {
+      await page.getByText(marker, { exact: true }).first().waitFor()
+    }
     for (const label of ['PDF', 'CSV', 'Excel (.xlsx)']) {
       const file = await download(label)
       assert.ok(fs.statSync(file).size > 0, `${name}: ${label}`)
+      if (marker) {
+        const content = label === 'Excel (.xlsx)'
+          ? JSON.stringify(XLSX.utils.sheet_to_json(XLSX.readFile(file).Sheets.Registros, { header: 1 }))
+          : fs.readFileSync(file, label === 'PDF' ? 'latin1' : 'utf8')
+        assert.ok(content.includes(marker), `${name}: ${label} omitió ${marker}`)
+      }
     }
     console.log('Formatos descargados:', name)
   }

@@ -548,7 +548,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         a.assetCode,
         a.name,
         a.category,
-        a.branchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(a.branchId),
         a.physicalLocation,
         a.responsiblePersonName,
         formatCurrencyBob(a.acquisitionCostCents, false),
@@ -556,6 +556,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       ])
       exportReportToPdf({ companyName,
         title: 'Reporte de Inventario de Bienes Fijos y Equipos',
+        dateRangeStr,
         branchLabel,
         generatedByName: currentUser.fullName,
         kpiCards: [
