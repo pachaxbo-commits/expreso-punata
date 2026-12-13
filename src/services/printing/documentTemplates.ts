@@ -69,6 +69,7 @@ const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
   driver_settlement: [...COMMON, 'driver', 'items', 'financials', 'payment', 'signatures'],
   financial_report: [...COMMON, 'items', 'financials'],
   discrepancy_act: [...COMMON, 'tracking', 'sender', 'recipient', 'items', 'signatures'],
+  union_fine_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
   member_due_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
   worker_payroll_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
   general_expense_voucher: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
@@ -80,6 +81,7 @@ const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
 const REQUIRED: Partial<Record<DocumentPrintType, TemplateFieldId[]>> = {
   shipment_guide: ['title', 'tracking', 'timestamp', 'route', 'footer'],
   package_label: ['title', 'number'], dispatch_manifest: ['title', 'number', 'timestamp', 'footer'], delivery_proof: ['title', 'number', 'timestamp', 'footer'],
+  union_fine_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'financials', 'payment', 'operator', 'footer'],
   payment_receipt: ['title', 'number', 'timestamp', 'footer'], cash_shift_close: ['title', 'number', 'timestamp', 'footer'], driver_settlement: ['title', 'number', 'timestamp', 'footer'],
   financial_report: ['title', 'number', 'timestamp', 'footer'], discrepancy_act: ['title', 'number', 'timestamp', 'footer'], member_due_receipt: ['title', 'number', 'timestamp', 'footer'],
   worker_payroll_receipt: ['title', 'number', 'timestamp', 'footer'], general_expense_voucher: ['title', 'number', 'timestamp', 'footer'], commission_voucher: ['title', 'number', 'timestamp', 'footer'],
@@ -141,7 +143,7 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'subtitle': return val(doc.subtitle)
     case 'number': return val(doc.documentNumber)
     case 'tracking': return val(doc.trackingCode)
-    case 'timestamp': return doc.timestampIso && Number.isFinite(Date.parse(doc.timestampIso)) ? new Date(doc.timestampIso).toLocaleString('es-BO') : 'No registrado'
+    case 'timestamp': return doc.timestampIso && Number.isFinite(Date.parse(doc.timestampIso)) ? new Date(doc.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' }) : 'No registrado'
     case 'branch': return `${val(doc.branchName || doc.branchId)}${doc.branchAddress ? ` · ${doc.branchAddress}` : ''}${doc.branchPhone ? ` · ${doc.branchPhone}` : ''}`
     case 'sender': return val(doc.sender?.name)
     case 'senderPhone': return val(doc.sender?.phone)

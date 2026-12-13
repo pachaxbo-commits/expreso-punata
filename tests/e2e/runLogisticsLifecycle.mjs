@@ -278,6 +278,64 @@ async function runLogisticsLifecycle() {
   assert.equal(data2.storageLocation.moduleNumber, 1)
   console.log(`   ✓ Estado Encomienda 2: ${data2.status}, Ubicación: ${data2.storageLocation.shelfName} M-${data2.storageLocation.moduleNumber}`)
 
+  const cochabambaUser = { uid: 'sec-cbba-e2e' }
+  const secondPunataUid = 'sec-punata-second-e2e'
+  await db.collection('users').doc(secondPunataUid).set({
+    uid: secondPunataUid, fullName: 'Operadora sintética 2', role: 'secretaria', isActive: true,
+    primaryBranchId: 'punata', allowedBranchIds: ['punata'],
+  })
+  const [reverseShift, secondPunataShift] = await Promise.all([
+    openCashShift.run({ auth: cochabambaUser, data: { branchId: 'cochabamba', initialCashCents: 5000 } }),
+    openCashShift.run({ auth: { uid: secondPunataUid }, data: { branchId: 'punata', initialCashCents: 2000 } }),
+  ])
+  assert.notEqual(secondPunataShift.shift.id, shiftId)
+  const reverse = await createShipment.run({
+    auth: cochabambaUser,
+    data: {
+      originBranchId: 'cochabamba', destinationBranchId: 'punata', deliveryType: 'agency',
+      sender: { name: 'Mario Flores', phone: '71234567', docType: 'CI', docNumber: '4567890' },
+      recipient: { name: 'Elena Quispe', phone: '79876543', docType: 'CI', docNumber: '9876543' },
+      items: [{ description: 'Paquete de retorno', quantity: 1, packaging: 'caja', weightKg: 2, category: 'parts' }],
+      agreedAmountCents: 1800, paymentTiming: 'origin_paid', paymentMethod: 'cash',
+      prohibitedGoodsNoticeAccepted: true, cashShiftId: reverseShift.shift.id, idempotencyKey: 'reverse-logistics-paid',
+    },
+  })
+  assert.match(reverse.trackingCode, /^CBB/)
+  const storedReverse = (await db.collection('shipments').doc(reverse.shipment.id).get()).data()
+  assert.equal(storedReverse.originBranchId, 'cochabamba')
+  assert.equal(storedReverse.destinationBranchId, 'punata')
+  assert.equal(storedReverse.registeredByUid, cochabambaUser.uid)
+  const notification = (await db.collection('shipment_notifications').doc(reverse.trackingCode).get()).data()
+  assert.equal(notification.destinationBranchId, 'punata')
+  const returnManifest = await createDispatchManifest.run({
+    auth: cochabambaUser,
+    data: {
+      originBranchId: 'cochabamba', destinationBranchId: 'punata', vehicleId, driverUid: 'chofer-e2e',
+      shipmentIds: [reverse.shipment.id], departureNotes: 'Retorno sintético a Punata',
+    },
+  })
+  await driverConfirmCustody.run({
+    auth: { uid: 'chofer-e2e' }, data: { manifestId: returnManifest.manifestId, notes: 'Bulto de retorno verificado' },
+  })
+  await receiveDispatchManifest.run({
+    auth: { uid: secondPunataUid },
+    data: { manifestId: returnManifest.manifestId, receivedShipments: [
+      { shipmentId: reverse.shipment.id, receivedPackages: 1, condition: 'good' },
+    ] },
+  })
+  const receivedReverse = (await db.collection('shipments').doc(reverse.shipment.id).get()).data()
+  assert.equal(receivedReverse.status, 'received_at_dest')
+  assert.equal(receivedReverse.currentLocation, 'punata')
+  assert.equal(receivedReverse.originBranchId, 'cochabamba')
+  assert.equal(receivedReverse.destinationBranchId, 'punata')
+  const mainCash = (await db.collection('cash_shifts').doc(shiftId).get()).data()
+  const otherCash = (await db.collection('cash_shifts').doc(secondPunataShift.shift.id).get()).data()
+  const reverseCash = (await db.collection('cash_shifts').doc(reverseShift.shift.id).get()).data()
+  assert.equal(mainCash.expectedCashCents, 11500)
+  assert.equal(otherCash.expectedCashCents, 2000)
+  assert.equal(reverseCash.expectedCashCents, 6800)
+  console.log(`   ✓ ${reverse.trackingCode}: Cochabamba → Punata, caja de origen Bs 68.00; turnos de Punata Bs 115.00 y Bs 20.00.`)
+
   console.log('\n=================================================================')
   console.log('   ¡RECORRIDO LOGÍSTICO COMPLETO VERIFICADO EXITOSAMENTE!        ')
   console.log('=================================================================\n')

@@ -125,6 +125,7 @@ type ManageUnionMemberChildResponse = {
 }
 
 export interface CollectMemberDueInput {
+  expectedBalanceCents?: number
   dueId: string
   amountCents?: number
   amountBob?: number
@@ -136,6 +137,7 @@ export interface CollectMemberDueInput {
 }
 
 export interface CollectMemberDueResult {
+  branchId?: string
   success: boolean
   receiptNumber: string
   paymentId: string
@@ -565,7 +567,7 @@ export async function getMemberAccountStatementThroughBackend(
     functions,
     'getMemberAccountStatement'
   )
-  const res = await callFn({ memberId })
+  const res = await callWithTimeout(callFn({ memberId }), 'La consulta del extracto')
   return res.data
 }
 
@@ -604,7 +606,7 @@ export function subscribeUnionMembers(
     }
     const base = collection(db, 'union_members')
     const q = profile?.role === 'afiliado_admin' && !isOperationalAdmin({ role: profile.role, primaryBranchId: profile.primaryBranchId, allowedBranchIds: profile.allowedBranchIds })
-      ? query(base, where('branchId', 'in', profile.allowedBranchIds || [profile.primaryBranchId]), orderBy('memberNumber', 'asc'))
+      ? query(base, where('branchId', 'in', profile.allowedBranchIds?.length ? profile.allowedBranchIds : [profile.primaryBranchId].filter(Boolean)))
       : query(base, orderBy('memberNumber', 'asc'))
     unsubscribe = onSnapshot(q, (snapshot) => {
       if (!cancelled) onData(snapshot.docs.map((memberDoc) => ({ id: memberDoc.id, ...memberDoc.data() })) as UnionMember[])
@@ -633,13 +635,21 @@ export function subscribeUnionDues(
       return
     }
     const base = collection(db, 'union_dues')
-    const q = profile?.role === 'afiliado_admin' && !isOperationalAdmin({ role: profile.role, primaryBranchId: profile.primaryBranchId, allowedBranchIds: profile.allowedBranchIds })
-      ? query(base, where('period', '==', period), where('branchId', 'in', profile.allowedBranchIds || [profile.primaryBranchId]), orderBy('memberNumber', 'asc'))
-      : query(base, where('period', '==', period), orderBy('memberNumber', 'asc'))
+    const scoped = profile?.role === 'encargado_agencia' || (profile?.role === 'afiliado_admin' && !isOperationalAdmin({
+      role: profile.role, primaryBranchId: profile.primaryBranchId, allowedBranchIds: profile.allowedBranchIds,
+    }))
+    const branches = [...new Set([profile?.primaryBranchId, ...(profile?.allowedBranchIds || [])])]
+      .filter(branch => branch === 'punata' || branch === 'cochabamba')
+    if (scoped && branches.length === 0) throw new Error('El perfil no tiene una agencia autorizada para consultar cuotas.')
+    const periodFilter = where('period', '==', period)
+    const q = scoped ? query(base, periodFilter, where('branchId', 'in', branches)) : query(base, periodFilter)
     unsubscribe = onSnapshot(q, (snapshot) => {
-      if (!cancelled) onData(snapshot.docs.map((dueDoc) => ({ id: dueDoc.id, ...dueDoc.data() })) as UnionMonthlyDue[])
-    }, (err) => { console.warn('[unionService] Error al suscribir a cuotas:', err); onError?.(err) })
+      if (!cancelled) {
+        const dues = snapshot.docs.map(dueDoc => ({ ...dueDoc.data(), id: dueDoc.id })) as UnionMonthlyDue[]
+        onData(dues.sort((a, b) => String(a.memberNumber ?? '').localeCompare(String(b.memberNumber ?? ''), 'es')))
+      }
+    }, err => { if (!cancelled) onError?.(err) })
     if (cancelled) unsubscribe()
-  })().catch((err) => onError?.(err as Error))
+  })().catch(err => { if (!cancelled) onError?.(err as Error) })
   return () => { cancelled = true; unsubscribe() }
 }

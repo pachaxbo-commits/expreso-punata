@@ -31,7 +31,8 @@ test('diagnósticos validan identificadores y descartan campos adicionales', asy
   await assert.rejects(() => listSupportDiagnostics.run({ auth, data: {} }), { code: 'permission-denied' })
 })
 
-test('incidente automático conserva correlación, safe fields, límites y revisión auditada', async () => {
+test('incidente automático conserva correlación, safe fields, límites y revisión auditada', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const actorUid = `operator-${suffix()}`
   const actorAuth = { uid: actorUid, token: { auth_time: Math.floor(Date.now() / 1000) } }
   await db.collection('users').doc(actorUid).set({ role: 'secretaria', isActive: true, primaryBranchId: 'punata' })

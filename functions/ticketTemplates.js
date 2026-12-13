@@ -15,6 +15,7 @@ const TEMPLATE_DOCS = {
   shipment_guide: ['title', 'number', 'tracking', 'timestamp', 'branch', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'operator', 'driver', 'footer', 'qr'],
   package_label: ['title', 'number', 'tracking', 'branch', 'items', 'qr'], dispatch_manifest: ['title', 'number', 'timestamp', 'branch', 'route', 'items', 'financials', 'operator', 'driver', 'dispatch', 'footer'],
   delivery_proof: ['title', 'number', 'timestamp', 'branch', 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'operator', 'signatures', 'footer', 'qr'],
+  union_fine_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'],
   payment_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'], cash_shift_close: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'],
   driver_settlement: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'driver', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'], financial_report: ['title', 'number', 'timestamp', 'branch', 'items', 'financials', 'operator', 'footer'],
   discrepancy_act: ['title', 'number', 'timestamp', 'branch', 'tracking', 'sender', 'recipient', 'items', 'operator', 'signatures', 'footer'], member_due_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'],
@@ -24,6 +25,7 @@ const TEMPLATE_DOCS = {
 }
 TEMPLATE_DOCS.passenger_ticket = ['title', 'number', 'timestamp', 'branch', 'passenger', 'travelDate', 'route', 'driver', 'vehicle', 'quantity', 'fare', 'paymentVerification', 'settlement', 'qr', 'footer']
 const TEMPLATE_REQUIRED = Object.fromEntries(Object.keys(TEMPLATE_DOCS).map(type => [type, type === 'shipment_guide' ? ['title', 'tracking', 'timestamp', 'route', 'footer'] : type === 'passenger_ticket' ? ['title', 'number', 'travelDate', 'route', 'quantity', 'fare', 'paymentVerification', 'footer'] : ['title', 'number', ...(type === 'fixed_asset_label' || type === 'package_label' || type === 'test_page' ? [] : ['timestamp']), ...(type === 'package_label' ? [] : ['footer'])]]))
+TEMPLATE_REQUIRED.union_fine_receipt = ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'financials', 'payment', 'operator', 'footer']
 
 function sanitizeCopy(input, fallback) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpsError('invalid-argument', 'Plantilla de copia inválida.')

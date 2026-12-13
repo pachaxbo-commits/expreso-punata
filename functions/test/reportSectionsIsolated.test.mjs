@@ -36,7 +36,7 @@ test('Reportes por secciones: filtros, obligaciones separadas, deportes, inventa
   await Promise.all([
     db.collection('users').doc(adminUid).set({ uid: adminUid, role: 'directiva_admin', fullName: 'Admin Reportes Fixture', isActive: true }),
     db.collection('users').doc(secretaryUid).set({ uid: secretaryUid, role: 'secretaria', primaryBranchId: 'punata', allowedBranchIds: ['punata'], isActive: true }),
-    db.collection('union_members').doc(memberId).set({ memberNumber: `SOC-${suffix.slice(-5)}`, fullName: 'Afiliado Fixture', status: 'active', category: 'socio_general', joinedAt: date, createdAtIso: now }),
+    db.collection('union_members').doc(memberId).set({ branchId: 'punata', memberNumber: `SOC-${suffix.slice(-5)}`, fullName: 'Afiliado Fixture', status: 'active', category: 'socio_general', joinedAt: date, createdAtIso: now }),
     db.collection('union_dues').doc(`due-${suffix}`).set({ memberId, memberNumber: `SOC-${suffix.slice(-5)}`, memberName: 'Afiliado Fixture', period: date.slice(0, 7), amountCents: 2400, paidAmountCents: 1600, balanceCents: 800, status: 'partial', createdAtIso: now }),
     db.collection('union_loans').doc(`loan-${suffix}`).set({ memberId, memberNumber: `SOC-${suffix.slice(-5)}`, memberName: 'Afiliado Fixture', loanNumber: `PRE-${suffix}`, grantDate: date, createdAtIso: now, principalCents: 35000, paidCents: 5000, balanceCents: 30000, status: 'active' }),
     db.collection('union_fines').doc(`fine-${suffix}`).set({ memberId, memberNumber: `SOC-${suffix.slice(-5)}`, memberName: 'Afiliado Fixture', fineNumber: `MUL-${suffix}`, category: 'deportes', date, createdAtIso: now, amountCents: 2400, paidCents: 400, balanceCents: 2000, status: 'partial' }),
@@ -64,7 +64,7 @@ test('Reportes por secciones: filtros, obligaciones separadas, deportes, inventa
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'loans', memberId } }),
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'fines', memberId, category: 'deportes', status: 'partial' } }),
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'sports', status: 'completed' } }),
-    getSystemReport.run({ ...auth, data: { ...range, reportType: 'physical_inventory', patrimonialLocationId } }),
+    getSystemReport.run({ ...auth, data: { ...range, reportType: 'physical_inventory', status: null, category: null, patrimonialLocationId } }),
   ])
   assert.equal(members.summary.totalMembers, 1)
   assert.equal(members.summary.duesPaidCents, 1600)

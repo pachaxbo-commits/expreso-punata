@@ -212,7 +212,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   }, [applyDatePreset, isSecretaria])
 
   // Carga de reporte desde backend
+  const reportRequest = React.useRef(0)
   const loadReport = useCallback(async () => {
+    const request = ++reportRequest.current
+    setReportData(null)
     setLoading(true)
     setErrorMsg(null)
     try {
@@ -236,12 +239,13 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       }
 
       const res = await fetchSystemReport(params)
-      setReportData(res)
+      if (request === reportRequest.current) setReportData(res)
     } catch (err: unknown) {
+      if (request !== reportRequest.current) return
       console.error('Error cargando reporte:', err)
       setErrorMsg(readableError(err, 'Error al obtener datos del reporte.'))
     } finally {
-      setLoading(false)
+      if (request === reportRequest.current) setLoading(false)
     }
   }, [
     activeTab,
@@ -261,6 +265,11 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     patrimonialLocationFilter,
     currentPage,
   ])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [activeTab, currentBranch.id, selectedBranch, startDate, endDate, period, statusFilter, categoryFilter,
+    paymentConditionFilter, paymentMethodFilter, memberIdFilter, patrimonialLocationFilter])
 
   useEffect(() => {
     loadReport()
@@ -332,11 +341,18 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   // EXPORTADORES A PDF Y EXCEL / CSV
   // =========================================================================
 
+  const reportAgency = (branchId?: string) =>
+    branchId === 'punata' ? 'Punata' : branchId === 'cochabamba' ? 'Cochabamba' : 'Sin agencia registrada'
+
+  const hasPagedDetail = !['dues', 'drivers', 'consolidated_dashboard'].includes(activeTab)
+  const reportPageCount = hasPagedDetail ? Number(reportData?.pagination?.totalPages) || 1 : 1
+  const reportPageLabel = reportPageCount > 1 ? ` · Página ${currentPage} de ${reportPageCount}` : ''
+  const reportLimitLabel = reportData?.truncated ? ' · Consulta con límite de lectura' : ''
+
   const handleExportPdf = () => {
     if (!reportData) return
-    const dateRangeStr =
-      startDate && endDate ? `${startDate} al ${endDate}` : `Período: ${period || 'Actual'}`
-    const branchLabel = `${getBranchLabel(selectedBranch)} · Estado: ${statusFilter} · Categoría: ${categoryFilter} · Condición de pago: ${paymentConditionFilter} · Método: ${paymentMethodFilter}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
+    const dateRangeStr = (startDate && endDate ? `${startDate} al ${endDate}` : `Período: ${period || 'Actual'}`) + reportPageLabel + reportLimitLabel
+    const branchLabel = `${getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))} · Estado: ${statusFilter} · Categoría: ${categoryFilter} · Condición de pago: ${paymentConditionFilter} · Método: ${paymentMethodFilter}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
 
     if (GENERIC_REPORTS.includes(activeTab)) {
       const records = genericReportRecords(reportData)
@@ -373,15 +389,15 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       ]
       const rows = (data.records || []).map((s) => [
         s.trackingCode,
-        s.originBranchId === 'punata' ? 'Punata' : 'Cochabamba',
-        s.destinationBranchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(s.originBranchId),
+        reportAgency(s.destinationBranchId),
         s.senderName,
         s.recipientName,
         s.status,
         s.paymentTiming === 'origin_paid'
           ? 'Pagado Origen'
           : s.paymentTiming === 'destination_cod'
-          ? 'Por Cobrar'
+          ? (s.paymentStatus === 'paid' ? 'Contraentrega pagada' : 'Por cobrar en destino')
           : 'Pendiente',
         formatCurrencyBob(s.amountCents, false),
       ])
@@ -393,7 +409,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         kpiCards: [
           { label: 'Total Envíos', value: String(data.summary?.totalShipments || 0) },
           { label: 'Total Facturado', value: formatCurrencyBob(data.summary?.totalBilledCents || 0, true) },
-          { label: 'Cobrado', value: formatCurrencyBob(data.summary?.totalCollectedCents || 0, true) },
+          { label: 'Guías pagadas de esta consulta', value: formatCurrencyBob(data.summary?.totalCollectedCents || 0, true) },
           { label: 'Por pagar en destino', value: formatCurrencyBob(data.summary?.totalPendingCodCents || 0, true) },
         ],
         tableHeaders: headers,
@@ -405,7 +421,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const headers = ['Fecha/Hora', 'Sucursal', 'Tipo Movimiento', 'Método', 'Operador', 'Monto']
       const rows = (data.records || []).map((m) => [
         m.timestamp ? new Date(m.timestamp).toLocaleString('es-BO') : '',
-        m.branchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(m.branchId),
         m.type,
         m.paymentMethod || 'cash',
         m.operatorName || 'Ventanilla',
@@ -532,7 +548,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         a.assetCode,
         a.name,
         a.category,
-        a.branchId === 'punata' ? 'Punata' : 'Cochabamba',
+        reportAgency(a.branchId),
         a.physicalLocation,
         a.responsiblePersonName,
         formatCurrencyBob(a.acquisitionCostCents, false),
@@ -540,6 +556,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       ])
       exportReportToPdf({ companyName,
         title: 'Reporte de Inventario de Bienes Fijos y Equipos',
+        dateRangeStr,
         branchLabel,
         generatedByName: currentUser.fullName,
         kpiCards: [
@@ -561,8 +578,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const metadata: (string | number)[][] = [
         ['Reporte', GENERIC_REPORT_LABELS[activeTab] || activeTab],
         ['Período', startDate && endDate ? `${startDate} a ${endDate}` : period],
-        ['Agencia', getBranchLabel(selectedBranch)],
+        ['Agencia', getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))],
         ['Afiliado ID', memberIdFilter || 'Todos'],
+        ...(hasPagedDetail ? [['Página', `${currentPage} de ${reportPageCount}`]] : []),
+        ['Cobertura', reportData.truncated ? 'Consulta con límite de lectura' : hasPagedDetail ? 'Detalle de la página consultada' : 'Resumen de la consulta'],
         ['Estado', statusFilter],
         ['Categoría', categoryFilter],
         ['Condición de pago', paymentConditionFilter],
@@ -608,6 +627,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         'Teléfono Destinatario',
         'Estado Operativo',
         'Condición de Pago',
+        'Estado de Pago',
         'Método Pago',
         'Monto Bolivianos',
         'Monto Centavos',
@@ -626,6 +646,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         s.recipientPhone || '',
         s.status,
         s.paymentTiming,
+        s.paymentStatus,
         s.paymentMethod || 'cash',
         (s.amountCents / 100).toFixed(2),
         s.amountCents,
@@ -980,7 +1001,14 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
         </div>
       )}
 
-      {!loading && (reportData?.truncated || (Number(reportData?.pagination?.totalRecords) > reportDetailCount(reportData))) && <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">La consulta alcanzó el límite de lectura o de registros por página. Los indicadores pueden cubrir un conjunto mayor que el detalle exportado; ajuste los filtros para acotar el período.</p>}
+      {!loading && reportPageCount > 1 && (
+        <nav aria-label="Páginas del reporte" className="flex items-center gap-3 text-sm">
+          <button type="button" className="underline disabled:opacity-50" disabled={currentPage === 1} onClick={() => setCurrentPage(page => page - 1)}>Página anterior</button>
+          <span>Página {currentPage} de {reportPageCount}</span>
+          <button type="button" className="underline disabled:opacity-50" disabled={currentPage >= reportPageCount} onClick={() => setCurrentPage(page => page + 1)}>Página siguiente</button>
+        </nav>
+      )}
+      {!loading && (reportData?.truncated || (hasPagedDetail && Number(reportData?.pagination?.totalRecords) > reportDetailCount(reportData))) && <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">La consulta alcanzó el límite de lectura o de registros por página. Los indicadores pueden cubrir un conjunto mayor que el detalle exportado; ajuste los filtros para acotar el período.</p>}
 
       {/* 5. VISTAS DE REPORTES ESPECIALIZADOS */}
       {!loading && reportData && (

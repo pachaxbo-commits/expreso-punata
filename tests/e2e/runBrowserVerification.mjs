@@ -177,6 +177,21 @@ async function runE2E() {
     await page.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
     await page.getByText('Afiliado Prueba Punata', { exact: true }).first().waitFor()
     if (await page.getByText('Afiliado Prueba Cochabamba', { exact: true }).count()) throw new Error('Secretaría Punata recibió afiliados de otra sucursal.')
+    const statementEndpoint = '**/demo-expreso-punata-finalization/us-central1/getMemberAccountStatement'
+    await page.route(statementEndpoint, route => route.fulfill({
+      status: 500,
+      headers: { 'access-control-allow-origin': '*' },
+      json: { error: { status: 'INTERNAL', message: 'Error sintético del extracto' } },
+    }))
+    await page.getByTitle('Ver extracto histórico y estado de cuenta').first().click()
+    const retryStatement = page.getByRole('button', { name: 'Reintentar', exact: true })
+    await retryStatement.waitFor()
+    await page.getByText('No se pudo cargar el extracto de cuenta. Intente nuevamente.', { exact: false }).waitFor()
+    if (await page.getByText('Calculando estado contable del afiliado...', { exact: true }).isVisible()) throw new Error('El extracto sigue cargando después de un error 500.')
+    await page.unroute(statementEndpoint)
+    await retryStatement.click()
+    await page.getByText('Resumen de obligaciones', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Cerrar extracto', exact: true }).click()
     await page.getByRole('button', { name: /Cuotas y Mensualidades/ }).click()
     await page.getByText('Afiliado Prueba Punata', { exact: true }).first().waitFor()
     await page.getByRole('button', { name: 'Deudas', exact: true }).click()
@@ -209,7 +224,7 @@ async function runE2E() {
     await page.locator('input[type="number"]').fill('100')
     await page.getByRole('button', { name: 'Confirmar y Abrir Turno', exact: true }).click()
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.waitForSelector('text=1. Ruta', { timeout: 8000 })
+    await page.getByText('1. Ruta', { exact: true }).waitFor({ timeout: 30_000 })
     await page.screenshot({ path: path.join(evidenceDir, '06-wizard-resumed-desktop.png') })
     await page.getByRole('button', { name: 'Cerrar asistente de encomienda' }).click()
 

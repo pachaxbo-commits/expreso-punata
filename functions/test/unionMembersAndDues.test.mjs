@@ -520,7 +520,10 @@ test('11. getMemberAccountStatement: Secretaría consulta su sucursal y conducto
     amountCents: 500, paymentMethod: 'qr', branchId: 'cochabamba', collectedByUid: 'otro-operador',
     collectedByName: 'Operador de otra sucursal', paidAtIso: '2026-11-19T10:00:00.000Z',
   })
+  await db.collection('union_dues').doc('m-sec-view-legacy').set({ memberId: 'm-sec-view', branchId: 'punata', amountCents: 700, balanceCents: 700 })
+  await db.collection('union_dues').doc('m-sec-view-foreign').set({ memberId: 'm-sec-view', branchId: 'cochabamba', period: '2026-10', amountCents: 900, balanceCents: 900 })
   const scopedStatement = await getMemberAccountStatement.run({ auth: { uid: 'sec-1' }, data: { memberId: 'm-sec-view' } })
+  assert.deepEqual(scopedStatement.dues.map(due => due.id), ['m-sec-view_2026-11', 'm-sec-view-legacy'])
   assert.deepEqual(scopedStatement.dues[0].payments.map((payment) => payment.receiptNumber), ['REC-SOC-2026-SEC01'])
 
   await assert.rejects(async () => {

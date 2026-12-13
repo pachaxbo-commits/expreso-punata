@@ -62,11 +62,11 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
         e.preventDefault()
         onPause()
       } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement) return
         e.preventDefault()
         onNext()
       } else if (e.key === 'ArrowLeft') {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement) return
         if (stepIndex > 0) {
           e.preventDefault()
           onPrev()
@@ -85,6 +85,7 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
     let targetSettleTimer: number | null = null
 
     const updateRect = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId)
       let r = rectFor(step.target)
       if (!r && step.fallbackTarget) {
         r = rectFor(step.fallbackTarget)
@@ -148,46 +149,28 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
     setNaturalCardSize({ stepId: step.id, height: card.getBoundingClientRect().height })
   }, [step.id])
 
-  // Posicionamiento adaptativo anti-desbordamiento
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768
-  const windowH = typeof window !== 'undefined' ? window.innerHeight : 768
-  const windowW = typeof window !== 'undefined' ? window.innerWidth : 1366
-
-  let computedTop: number
-  let computedLeft: number
-  let cardMaxHeight: number
-
-  if (targetRect) {
-    const spaceBelow = windowH - (targetRect.bottom + 12)
-    const spaceAbove = targetRect.top - 12
-
-    if (spaceBelow >= 360) {
-      // Suficiente espacio abajo del elemento
-      computedTop = targetRect.bottom + 12
-      cardMaxHeight = Math.min(spaceBelow - 16, 560)
-    } else if (spaceAbove >= 360) {
-      // Suficiente espacio arriba del elemento
-      const neededH = Math.min(spaceAbove - 16, 540)
-      computedTop = Math.max(16, targetRect.top - neededH - 12)
-      cardMaxHeight = neededH
-    } else {
-      // Pantalla ajustada o elemento al centro: anclar con margen superior seguro
-      computedTop = 20
-      cardMaxHeight = windowH - 40
-    }
-
-    // Clamping horizontal seguro (nunca sale del margen derecho ni izquierdo)
-    computedLeft = Math.max(16, Math.min(windowW - 440, targetRect.left))
-  } else {
-    computedTop = 80
-    computedLeft = Math.max(16, windowW - 450)
-    cardMaxHeight = windowH - 100
-  }
-
-  const naturalHeightForStep = naturalCardSize?.stepId === step.id ? naturalCardSize.height : cardMaxHeight
-  const displayedCardHeight = Math.min(naturalHeightForStep, cardMaxHeight)
-  const clampedTop = Math.max(16, Math.min(computedTop, windowH - displayedCardHeight - 16))
-  const shouldClampHeight = !isMobile && naturalHeightForStep > cardMaxHeight
+  const windowH = window.innerHeight
+  const windowW = window.innerWidth
+  const width = Math.min(420, windowW - 24)
+  const gap = 12
+  const above = targetRect ? targetRect.top - 2 * gap : 0
+  const below = targetRect ? windowH - targetRect.bottom - 2 * gap : 0
+  const right = targetRect ? windowW - targetRect.right - 2 * gap : 0
+  const left = targetRect ? targetRect.left - 2 * gap : 0
+  const beside = targetRect && Math.max(left, right) >= width
+  const placeBelow = below >= above
+  const available = beside || !targetRect ? windowH - 2 * gap : Math.max(above, below)
+  const cardMaxHeight = Math.min(560, Math.max(90, available))
+  const measured = naturalCardSize?.stepId === step.id ? naturalCardSize.height : cardMaxHeight
+  const height = Math.min(measured, cardMaxHeight)
+  const anchorLeft = !targetRect ? windowW - width - gap
+    : beside ? (right >= width ? targetRect.right + gap : targetRect.left - width - gap)
+      : targetRect.left
+  const anchorTop = !targetRect ? gap
+    : beside ? targetRect.top
+      : placeBelow ? targetRect.bottom + gap : targetRect.top - gap - height
+  const clampedTop = Math.max(gap, Math.min(anchorTop, windowH - height - gap))
+  const computedLeft = Math.max(gap, Math.min(anchorLeft, windowW - width - gap))
 
   return (
     <div className="fixed inset-0 z-[1200] pointer-events-none" aria-live="polite">
@@ -220,18 +203,8 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
         aria-modal="false"
         aria-label={`${section.title}: ${step.title}`}
         data-tutorial-card="true"
-        className={`pointer-events-auto bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col min-h-0 transition-all duration-200 z-[1202] ${
-          isMobile
-            ? 'fixed bottom-0 left-0 right-0 max-h-[82vh] rounded-t-2xl border-b-0'
-            : 'fixed rounded-2xl w-[420px]'
-        }`}
-        style={isMobile ? { maxHeight: '82vh' } : {
-          top: clampedTop,
-          left: computedLeft,
-          minHeight: 0,
-          ...(shouldClampHeight ? { height: `${cardMaxHeight}px` } : {}),
-          maxHeight: `${cardMaxHeight}px`,
-        }}
+        className="fixed pointer-events-auto bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col min-h-0 rounded-2xl z-[1202]"
+        style={{ top: clampedTop, left: computedLeft, width, maxHeight: cardMaxHeight }}
       >
         {/* Cabecera Fija (shrink-0) */}
         <div className="bg-[#064e3b] text-white p-3.5 flex items-center justify-between border-b border-emerald-800 shrink-0">
@@ -284,9 +257,9 @@ export const TutorialOverlayCard: React.FC<TutorialOverlayCardProps> = ({
             <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-start gap-2 shrink-0">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Elemento en vista actual</p>
+                <p className="font-bold">No se encontró el control de este paso</p>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  Este control forma parte del proceso. Puedes revisar la explicación a continuación o pulsar "Siguiente" u "Omitir paso" para continuar.
+                  Puedes revisar la explicación o continuar con el siguiente paso.
                 </p>
               </div>
             </div>

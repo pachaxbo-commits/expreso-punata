@@ -176,7 +176,7 @@ export function buildEscPosDocument(
 
   // Metadatos
   builder.align('left')
-  const dateStr = doc.timestampIso ? new Date(doc.timestampIso).toLocaleString('es-BO') : new Date().toLocaleString('es-BO')
+  const dateStr = doc.timestampIso ? new Date(doc.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' }) : 'No registrada'
   builder.line(`Fecha: ${dateStr}`)
   builder.line(`Operador: ${doc.operatorName}`)
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { exportReportToPdf, exportToXlsx } from '../../src/services/reportService.ts'
+import { buildReportCsv, exportReportToPdf, exportToXlsx } from '../../src/services/reportService.ts'
 
 const nodeRequire = createRequire(import.meta.url)
 const XLSXNode = nodeRequire('xlsx')
@@ -43,5 +43,36 @@ test('Exportación PDF mantiene membrete, período, filtros y páginas legibles 
     assert.ok(pdfText.includes('Agencia Punata'))
   } finally {
     try { unlinkSync(filename) } catch { /* El test elimina únicamente el archivo PDF que acaba de generar. */ }
+  }
+})
+
+
+test('CSV conserva la agencia del cobro y las filas filtradas con importes en centavos', () => {
+  const headers = ['Guía', 'Origen', 'Destino', 'Agencia recaudadora', 'Importe en centavos']
+  const rows = [['CBB-TEST', 'Cochabamba', 'Punata', 'Punata', 5800]]
+  assert.deepEqual(buildReportCsv(headers, rows).slice(1).split('\r\n'), [
+    '"Guía";"Origen";"Destino";"Agencia recaudadora";"Importe en centavos"',
+    '"CBB-TEST";"Cochabamba";"Punata";"Punata";"5800"',
+  ])
+})
+
+
+test('PDF de tabla ancha conserva la referencia y el último dato en sus páginas', () => {
+  const filename = join(tmpdir(), `expreso-report-wide-${Date.now()}.pdf`)
+  try {
+    const headers = Array.from({ length: 24 }, (_, index) => `Columna ${index + 1}`)
+    const rows = [[
+      'REF-EXP-71',
+      ...Array.from({ length: 22 }, (_, index) => `Dato largo de la columna ${index + 2} con detalle`),
+      'FIN-EXP-71',
+    ]]
+    exportReportToPdf({ title: 'Prueba de columnas', tableHeaders: headers, tableRows: rows, filename: filename.slice(0, -4) })
+    const raw = readFileSync(filename, 'latin1')
+    const printed = [...raw.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)].map(match => match[1]).join('')
+    assert.ok(printed.includes('REF-EXP-71'))
+    assert.ok(printed.includes('FIN-EXP-71'))
+    assert.ok((raw.match(/\/Type \/Page\b/g) || []).length > 1)
+  } finally {
+    try { unlinkSync(filename) } catch { /* Archivo único del test. */ }
   }
 })

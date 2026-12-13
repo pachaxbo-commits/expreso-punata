@@ -129,7 +129,7 @@ test('3. Reporte B1: Encomiendas con métricas de bultos, peso, facturado, cobra
     totalPackages: 2,
     totalWeightKg: 10,
     items: [{ quantity: 2 }],
-    createdAt: yesterdayIso,
+    createdAt: new Date(yesterdayIso),
     deliveredAt: nowIso,
   })
 
@@ -248,7 +248,7 @@ test('4A. Reporte B2: conserva fechas históricas mixtas, deduplica y clasifica 
   const date = new Date(new Date(nowIso).getTime() + 60_000)
   const movements = [
     ['overlap', { type: 'shipment_income', amountCents: 6000, branchId: 'punata', timestamp: nowIso, createdAtIso: nowIso }],
-    ['timestamp_iso_only', { type: 'contribution_income', amountCents: 5000, branchId: 'punata', timestamp: nowIso }],
+    ['timestamp_native_only', { type: 'contribution_income', amountCents: 5000, branchId: 'punata', timestamp: new Date(nowIso) }],
     ['created_at_iso_only', { type: 'driver_remittance', amountCents: 4000, branchId: 'punata', createdAtIso: nowIso }],
     ['timestamp_native_with_iso_fallback', { type: 'fine_income', amountCents: 3000, branchId: 'punata', timestamp: date, createdAtIso: nowIso }],
     ['loan_recovery', { type: 'loan_repayment', amountCents: 2500, branchId: 'punata', createdAtIso: nowIso }],
@@ -435,6 +435,23 @@ test('8. Reporte B6: Inventario de bienes fijos, valoración y bajas', async () 
 test('9. Reporte Consolidado Ejecutivo: Resume cross-module', async () => {
   await createTestUser('admin-1', 'afiliado_admin')
 
+  const now = new Date().toISOString()
+  await db.collection('financial_movements').doc('regional-cod').set({ branchId: 'cochabamba', type: 'cod_income', operatorUid: 'operator-cod', amountCents: 7000, createdAtIso: now })
+  await db.collection('financial_movements').doc('regional-refund').set({ branchId: 'cochabamba', type: 'refund', operatorUid: 'operator-refund', amountCents: 1200, createdAtIso: now })
+  const data = { branchId: 'cochabamba', startDate: '2020-01-01', endDate: '2099-12-31' }
+  const regional = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: { ...data, reportType: 'consolidated_dashboard' } })
+  const cash = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: { ...data, reportType: 'cash_financial' } })
+  assert.equal(regional.dashboard.finances.refundsCents, 1200)
+  assert.equal(regional.dashboard.finances.netOperatingCents, 5800)
+  assert.equal(regional.dashboard.finances.netOperatingCents, cash.summary.netOperatingCents)
+
+
+  const operatorCash = await getSystemReport.run({ auth: { uid: 'admin-1' }, data: {
+    ...data, reportType: 'cash_financial', operatorUid: 'operator-cod',
+  } })
+  assert.deepEqual(operatorCash.records.map(record => record.id), ['regional-cod'])
+  assert.equal(operatorCash.summary.netOperatingCents, 7000)
+
   const res = await getSystemReport.run({
     auth: { uid: 'admin-1' },
     data: { reportType: 'consolidated_dashboard' },
@@ -459,7 +476,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(now)
   await db.collection('manifests').doc('MAN-REPORT-PUNATA').set({
     driverUid: 'driver-report-punata', driverName: 'Conductor Punata', status: 'received',
-    createdAtIso: nowIso, originBranchId: 'punata', destinationBranchId: 'cochabamba', shipmentSummaries: [{ id: 'P1' }],
+    createdAt: now, originBranchId: 'punata', destinationBranchId: 'cochabamba', shipmentSummaries: [{ id: 'P1' }],
   })
   await db.collection('manifests').doc('MAN-REPORT-COCHABAMBA').set({
     driverUid: 'driver-report-cochabamba', driverName: 'Conductor Cochabamba', status: 'received',
@@ -478,7 +495,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
   await db.collection('driver_commission_accounts').doc('driver-report-punata').set({ pendingCents: 1000, accruedCents: 1000, paidCents: 0 })
   await db.collection('driver_commission_accounts').doc('driver-report-cochabamba').set({ pendingCents: 9000, accruedCents: 9000, paidCents: 0 })
   await db.collection('driver_commission_records').doc('REPORT-COMMISSION').set({
-    driverUid: 'driver-report-cochabamba', commissionAmountCents: 9000, status: 'accrued', createdAtIso: nowIso,
+    driverUid: 'driver-report-cochabamba', commissionAmountCents: 9000, status: 'accrued', createdAt: now,
   })
 
   const managerAuth = { uid: 'report-manager-punata' }
@@ -496,26 +513,67 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
     auth: managerAuth, data: { reportType: 'commissions', startDate: day, endDate: day },
   }), { code: 'permission-denied' })
 
+  await db.collection('union_sports_events').doc('away').set({ date: day, branchId: 'cochabamba' })
   const managerDashboard = await getSystemReport.run({
     auth: managerAuth, data: { reportType: 'consolidated_dashboard', branchId: 'all', startDate: day, endDate: day },
   })
+  const regionalSports = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'sports', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.equal(regionalSports.summary.events, 0)
+  assert.equal(managerDashboard.dashboard.sports.eventCount, 0)
+  const regionalDashboard = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'consolidated_dashboard', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.equal(regionalDashboard.dashboard.members.totalCount, 1)
+  assert.equal(regionalDashboard.dashboard.members.duesPendingCents, 300)
   assert.equal(managerDashboard.branchId, 'punata')
   assert.equal(managerDashboard.dashboard.members.totalCount, 1)
   assert.equal(managerDashboard.dashboard.members.duesPendingCents, 300)
   assert.equal(managerDashboard.dashboard.custodyDataAvailable, false)
   assert.equal(Object.hasOwn(managerDashboard.dashboard, 'drivers'), false)
 
+  await db.collection('union_fines').doc('REPORT-FINE-HISTORIC').set({
+    memberId: 'REPORT-MEMBER-PUNATA', amountCents: 350, status: 'pending', createdAt: now,
+  })
+  const regionalFines = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'fines', branchId: 'punata', category: null, startDate: day, endDate: day },
+  })
+  assert.ok(regionalFines.records.some(record => record.id === 'REPORT-FINE-HISTORIC'))
+
+  const regionalDues = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'dues', branchId: 'punata' },
+  })
+  assert.deepEqual(regionalDues.records.map(record => record.id), ['REPORT-DUE-PUNATA'])
+  assert.equal(regionalDues.summary.membersCount.total, 1)
+  assert.equal(regionalDues.summary.totalOutstandingCents, 300)
+
   const directivaDashboard = await getSystemReport.run({
     auth: { uid: 'report-directiva' }, data: { reportType: 'consolidated_dashboard', startDate: day, endDate: day },
   })
   assert.equal(directivaDashboard.dashboard.custodyDataAvailable, true)
   assert.equal(directivaDashboard.dashboard.drivers.totalPendingCustodyCents, 12400)
+  await db.collection('driver_commission_records').doc('REPORT-COMMISSION-PUNATA').set({
+    driverUid: 'driver-report-punata', originBranchId: 'cochabamba', financialBranchId: 'punata',
+    commissionAmountCents: 1000, paidAmountCents: 200, createdAtIso: nowIso,
+  })
+  const punataCommissions = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', branchId: 'punata', startDate: day, endDate: day },
+  })
+  assert.deepEqual(punataCommissions.records.map(record => record.id), ['REPORT-COMMISSION-PUNATA'])
+  assert.equal(punataCommissions.summary.totalPendingCents, 800)
+  const cochabambaCommissions = await getSystemReport.run({
+    auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', branchId: 'cochabamba', startDate: day, endDate: day },
+  })
+  assert.ok(cochabambaCommissions.records.every(record => record.id !== 'REPORT-COMMISSION-PUNATA'))
+
   const directivaCommissions = await getSystemReport.run({
     auth: { uid: 'report-directiva' }, data: { reportType: 'commissions', startDate: day, endDate: day },
   })
   const treasuryCommissions = await getSystemReport.run({
     auth: { uid: 'report-treasury' }, data: { reportType: 'commissions', startDate: day, endDate: day },
   })
+  assert.ok(directivaCommissions.records.some(record => record.id === 'REPORT-COMMISSION'))
   assert.equal(directivaCommissions.summary.totalPendingCents, 10000)
   assert.equal(treasuryCommissions.summary.totalPendingCents, 10000)
 })

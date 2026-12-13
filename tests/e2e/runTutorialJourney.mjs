@@ -22,6 +22,7 @@ const suffix = Date.now().toString(36)
 const password = 'TutorialLocalOnly!2026'
 const users = {
   secretary: { uid: `tutorial-secretary-${suffix}`, role: 'secretaria', fullName: 'Secretaría Tutorial Demo', primaryBranchId: 'punata', allowedBranchIds: ['punata'] },
+  manager: { uid: `tutorial-manager-${suffix}`, role: 'encargado_agencia', fullName: 'Encargado Tutorial Demo', primaryBranchId: 'cochabamba', allowedBranchIds: ['cochabamba'] },
   driver: { uid: `tutorial-driver-${suffix}`, role: 'conductor', fullName: 'Chofer Tutorial Demo', primaryBranchId: 'punata', allowedBranchIds: ['punata'], assignedMobileNumber: 'T-14' },
   treasury: { uid: `tutorial-treasury-${suffix}`, role: 'tesoreria', fullName: 'Tesorería Tutorial Demo', primaryBranchId: 'punata', allowedBranchIds: ['punata', 'cochabamba'] },
   director: { uid: `tutorial-director-${suffix}`, role: 'directiva_admin', fullName: 'Dirección Tutorial Demo', primaryBranchId: 'punata', allowedBranchIds: ['punata', 'cochabamba'] },
@@ -106,7 +107,7 @@ async function assertCurrentTarget(page, section, index) {
     }
   }
   assert.equal(await target.isVisible().catch(() => false), true, `El target del paso ${step.id} no está visible: ${step.target}`)
-  const warning = page.getByText('Elemento en vista actual', { exact: true })
+  const warning = page.getByText('No se encontró el control de este paso', { exact: true })
   assert.equal(await warning.count(), 0, `El tutorial no encontró el ancla del paso ${step.id}`)
   const viewport = page.viewportSize()
   const spotlight = page.locator('[data-tutorial-spotlight="true"]')
@@ -279,6 +280,28 @@ try {
   await assertCurrentTarget(directorPage, unionAdmin, 5)
   await tutorialButton(directorPage, 'Salir del tutorial').click()
   await directorContext.close()
+
+  for (const [operator, width] of [[users.manager, 1440], [users.manager, 390], [users.director, 390]]) {
+    const viewport = { width, height: 844 }
+    const context = await browser.newContext({ viewport })
+    const operatorPage = await context.newPage()
+    operatorPage.on('pageerror', error => browserErrors.push(error.message))
+    await login(operatorPage, operator, viewport)
+    await openCenter(operatorPage)
+    const navigation = await startSection(operatorPage, 'panel_navigation')
+    await assertCurrentTarget(operatorPage, navigation, 0)
+    await advance(operatorPage, navigation, 0)
+    await assertCurrentTarget(operatorPage, navigation, 1)
+    await tutorialButton(operatorPage, 'Anterior').click()
+    await assertCurrentTarget(operatorPage, navigation, 0)
+    await operatorPage.keyboard.press('Escape')
+    await operatorPage.locator('[data-tutorial-card="true"]').waitFor({ state: 'detached' })
+    await openCenter(operatorPage)
+    await operatorPage.getByRole('button', { name: 'Continuar donde lo dejé' }).click()
+    await assertCurrentTarget(operatorPage, navigation, 0)
+    await tutorialButton(operatorPage, 'Salir del tutorial').click()
+    await context.close()
+  }
 
   const driverContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
   const driverPage = await driverContext.newPage()

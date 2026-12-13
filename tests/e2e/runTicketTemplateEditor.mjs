@@ -71,8 +71,8 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: /Fecha y hora Obligatorio/ }).isDisabled(), true)
   assert.equal(await page.getByRole('checkbox', { name: /Origen y destino Obligatorio/ }).isDisabled(), true)
   const previewFrame = page.frameLocator('iframe[title="Vista previa del comprobante"]')
-  await previewFrame.getByText('Dirección Punata E2E 1').waitFor()
-  await previewFrame.getByText('Dirección Cochabamba E2E').waitFor()
+  await previewFrame.getByText('Calle Bolívar y Antofagasta.').waitFor()
+  await previewFrame.getByText('Av. República, esquina Guayaramerín.').waitFor()
   await previewFrame.getByText('EP-TEST-000001').first().waitFor()
   await previewFrame.getByText('EJEMPLO SINTÉTICO — NO VÁLIDO COMO COMPROBANTE').first().waitFor()
   await page.getByLabel('Ancho').selectOption('58mm')
@@ -108,6 +108,16 @@ try {
   await receiptPreview.getByText('Destinatario de prueba').waitFor()
   await receiptPreview.getByText('Bs 25.00').waitFor()
   await page.getByTestId('document-template-editor').getByRole('button', { name: 'Centro de plantillas', exact: true }).click()
+  await page.getByTestId('template-card-union_fine_receipt').click()
+  await page.getByTestId('document-template-editor').waitFor()
+  for (const category of ['Deportes', 'Transporte', 'Conflictos']) {
+    await page.getByLabel('Categoría de la vista previa').selectOption(category)
+    await receiptPreview.getByText('Multa de ' + category, { exact: false }).first().waitFor()
+    await receiptPreview.getByText('Saldo restante: Bs 15.00', { exact: false }).first().waitFor()
+  }
+  await page.getByLabel('Ancho').selectOption('58mm')
+  await page.waitForFunction(() => document.querySelector('iframe[title="Vista previa del comprobante"]')?.contentDocument?.querySelector('style')?.textContent.includes('size:58mm auto'))
+  await page.getByTestId('document-template-editor').getByRole('button', { name: 'Centro de plantillas', exact: true }).click()
   await page.getByTestId('template-card-passenger_ticket').click()
   await page.getByTestId('document-template-editor').waitFor()
   const passengerPreview = page.frameLocator('iframe[title="Vista previa del comprobante"]')
@@ -130,7 +140,7 @@ try {
   assert.ok(jobs[1].timestamp - jobs[0].timestamp >= 190)
   for (const job of jobs) assert.match(job.text, /TEST-SINTETICO-0001.*|Bs 12\.50/)
   assert.ok(jobs.every(job => job.text.includes('TEST-SINTETICO-0001') && job.text.includes('Bs 12.50')))
-  assert.ok(jobs.every(job => job.text.includes('Dirección Punata E2E 1') && job.text.includes('Dirección Cochabamba E2E')))
+  assert.ok(jobs.every(job => job.text.includes('Calle Bolívar y Antofagasta.') && job.text.includes('Av. República, esquina Guayaramerín.')))
   await saveAddress('Punata', 'Dirección Punata E2E 2')
   await page.getByRole('button', { name: 'Impresoras y Tickets', exact: true }).click()
   await page.getByRole('button', { name: 'Prueba Rongta Windows', exact: true }).click()
@@ -139,8 +149,8 @@ try {
   await page.getByRole('status').filter({ hasText: 'Chrome recibió los trabajos de cliente y agencia' }).waitFor()
   const reprinted = await page.evaluate(() => window.printJobs)
   assert.equal(reprinted.length, 2)
-  assert.ok(reprinted.every(job => job.text.includes('Dirección Punata E2E 2') &&
-    job.text.includes('Dirección Cochabamba E2E') && job.text.includes('TEST-SINTETICO-0001') && job.text.includes('Bs 12.50')))
+  assert.ok(reprinted.every(job => job.text.includes('Calle Bolívar y Antofagasta.') &&
+    job.text.includes('Av. República, esquina Guayaramerín.') && job.text.includes('TEST-SINTETICO-0001') && job.text.includes('Bs 12.50')))
 
   assert.equal((await db.collection('shipments').get()).size, beforeShipments)
   assert.equal((await db.collection('financial_movements').get()).size, beforeMovements)

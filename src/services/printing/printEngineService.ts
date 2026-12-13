@@ -133,7 +133,7 @@ export class PrintEngineService {
             let template = isUnionFinePaymentReceipt ? ensureUnionFineReceiptFields(saved.template) : saved.template
             if (isUnionFinePaymentReceipt || doc.documentType === 'member_due_receipt') template = applyPrinterPaperToUnionReceipt(template, paperFormat)
             options.documentTemplate = template
-          } else if (isUnionFinePaymentReceipt) options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('payment_receipt'), paperFormat)
+          } else if (isUnionFinePaymentReceipt) options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('union_fine_receipt'), paperFormat)
           else if (doc.documentType === 'member_due_receipt') options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('member_due_receipt'), paperFormat)
           else if (doc.documentType === 'shipment_guide') {
             const legacy = await loadShipmentTicketTemplate()
@@ -142,7 +142,7 @@ export class PrintEngineService {
         } catch {
           // If Fase 3 Functions is not deployed yet, preserve the previously versioned guide template when available.
           if (isUnionFinePaymentReceipt) {
-            options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('payment_receipt'), paperFormat)
+            options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('union_fine_receipt'), paperFormat)
           } else if (doc.documentType === 'member_due_receipt') {
             options.documentTemplate = applyPrinterPaperToUnionReceipt(createDefaultDocumentTemplate('member_due_receipt'), paperFormat)
           } else if (doc.documentType === 'shipment_guide') {
@@ -296,7 +296,7 @@ export class PrintEngineService {
 
       pdf.setFont('helvetica', 'normal')
       pdf.setFontSize(isThermal ? 8.5 : 9.5)
-      pdf.text(`Fecha: ${new Date(doc.timestampIso).toLocaleString('es-BO')}`, 10, y)
+      pdf.text(`Fecha: ${new Date(doc.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}`, 10, y)
       y += 4
       pdf.text(`Operador: ${doc.operatorName}`, 10, y)
       y += 5
@@ -396,9 +396,11 @@ export class PrintEngineService {
     isDeliveryProof: boolean = false,
     signatureUrl?: string | null
   ): UnifiedDocumentPayload {
-    const branch = INITIAL_BRANCHES.find((b) => b.id === shipment.originBranchId) || INITIAL_BRANCHES[0]
-    const destBranch = INITIAL_BRANCHES.find((b) => b.id === shipment.destinationBranchId) || INITIAL_BRANCHES[1]
-    const nowIso = new Date().toISOString()
+    const branch = INITIAL_BRANCHES.find((b) => b.id === shipment.originBranchId)
+    const destBranch = INITIAL_BRANCHES.find((b) => b.id === shipment.destinationBranchId)
+    const originalOperator = isDeliveryProof ? shipment.deliveryRecord?.deliveredByName : shipment.registeredByName
+    if (!branch || !destBranch || branch.id === destBranch.id) throw new Error('La guía no identifica una ruta válida.')
+
     const amountBob = (shipment.finalAmountCents || 0) / 100
 
     return {
@@ -412,8 +414,8 @@ export class PrintEngineService {
       documentNumber: shipment.trackingCode,
       trackingCode: shipment.trackingCode,
       qrContent: `EXPRESO-PUNATA:${shipment.trackingCode}`,
-      timestampIso: isDeliveryProof && shipment.deliveryRecord?.deliveredAtIso ? shipment.deliveryRecord.deliveredAtIso : (shipment.createdAtIso || nowIso),
-      operatorName,
+      timestampIso: isDeliveryProof && shipment.deliveryRecord?.deliveredAtIso ? shipment.deliveryRecord.deliveredAtIso : (shipment.createdAtIso || (typeof shipment.createdAt === 'string' ? shipment.createdAt : '')),
+      operatorName: originalOperator || operatorName,
       sender: {
         name: shipment.sender.name,
         phone: shipment.sender.phone,
@@ -453,7 +455,7 @@ export class PrintEngineService {
         collectedByDriverUid: shipment.deliveryRecord?.collectedByDriverUid || shipment.driverCustody?.driverUid || shipment.assignedVehicle?.driverUid || null,
       },
       signatures: {
-        operatorSignatureName: operatorName,
+        operatorSignatureName: originalOperator || operatorName,
         clientSignatureName: isDeliveryProof ? (shipment.deliveryRecord?.receivedByName || shipment.recipient.name) : undefined,
         signatureDataUrl: signatureUrl || shipment.deliveryRecord?.signatureDataUrl,
       },
@@ -711,7 +713,7 @@ export class PrintEngineService {
       branchAddress: branch.address,
       branchPhone: branch.phone,
       documentNumber: paymentResult.receiptNumber,
-      timestampIso: paymentResult.paidAtIso || new Date().toISOString(),
+      timestampIso: paymentResult.paidAtIso || '',
       operatorName: paymentResult.collectedByName || operatorName,
       qrContent: `EXPRESO-PUNATA:SOC-REC:${paymentResult.receiptNumber}:${paymentResult.memberNumber}:${amountBob.toFixed(2)}`,
       recipient: {
@@ -762,15 +764,17 @@ export class PrintEngineService {
     }
   }
 
-  public buildFromUnionFinePayment(paymentResult: FinePrintResult, fine: Pick<UnionFine, 'category' | 'reason' | 'memberNumber' | 'memberName'>, branchId: string, operatorName: string): UnifiedDocumentPayload {
-    const branch = INITIAL_BRANCHES.find((item) => item.id === branchId) || INITIAL_BRANCHES[0]
+  public buildFromUnionFinePayment(paymentResult: FinePrintResult, fine: Pick<UnionFine, 'category' | 'reason' | 'memberNumber' | 'memberName'>, _viewBranchId: string, operatorName: string): UnifiedDocumentPayload {
+    const branchId = paymentResult.payment.branchId
+    const branch = INITIAL_BRANCHES.find((item) => item.id === branchId)
+    if (!branch) throw new Error('El pago no identifica una agencia válida para el comprobante.')
     const amountBob = paymentResult.payment.amountCents / 100
     const categoryLabel = fine.category === 'deportes' ? 'Deportes' : fine.category === 'transporte' ? 'Transporte' : fine.category === 'conflictos' ? 'Conflictos' : 'Otros'
     return {
-      documentType: 'payment_receipt', title: 'COMPROBANTE DE PAGO DE MULTA', subtitle: `${categoryLabel} · ${fine.reason}`,
+      documentType: 'union_fine_receipt', title: 'COMPROBANTE DE PAGO DE MULTA', subtitle: `${categoryLabel} · ${fine.reason}`,
       branchId, branchName: branch.name, branchAddress: branch.address, branchPhone: branch.phone,
       logoUrl: EXPRESO_PUNATA_LOGO_PATH,
-      documentNumber: paymentResult.payment.receiptNumber, timestampIso: paymentResult.payment.paidAtIso || new Date().toISOString(), operatorName: paymentResult.payment.collectedByName || operatorName,
+      documentNumber: paymentResult.payment.receiptNumber, timestampIso: paymentResult.payment.paidAtIso || '', operatorName: paymentResult.payment.collectedByName || operatorName,
       recipient: { name: `${paymentResult.payment.memberNumber || fine.memberNumber} - ${paymentResult.payment.memberName || fine.memberName}` },
       items: [{ description: `${categoryLabel}: ${fine.reason}`, quantity: 1, totalBob: amountBob }],
       financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.payment.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE MULTA' : 'MULTA CANCELADA' },

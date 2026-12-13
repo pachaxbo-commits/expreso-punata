@@ -129,6 +129,7 @@ export const TutorialCenterModal: React.FC<TutorialCenterModalProps> = ({
               <button
                 type="button"
                 onClick={onStartContinuous}
+                disabled={sections.length === 0}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-[#facc15] hover:bg-yellow-400 text-[#064e3b] shadow-xs transition cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
@@ -137,6 +138,7 @@ export const TutorialCenterModal: React.FC<TutorialCenterModalProps> = ({
             </div>
           </div>
 
+          {sections.length === 0 && <p role="status">Este perfil no tiene recorridos disponibles.</p>}
           {/* Barra de Progreso */}
           <div className="w-full bg-slate-200 h-2.5 rounded-full overflow-hidden">
             <div

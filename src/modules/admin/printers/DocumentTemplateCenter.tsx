@@ -10,7 +10,7 @@ import { getDefaultPrinter } from '../../../services/printing/printerProfiles.ts
 
 const inputClass = 'rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-800'
 
-function syntheticDocument(type: DocumentPrintType, branchId: string): UnifiedDocumentPayload {
+function syntheticDocument(type: DocumentPrintType, branchId: string, category: string): UnifiedDocumentPayload {
   const common: UnifiedDocumentPayload = {
     documentType: type, title: DOCUMENT_PRINT_CATALOG.find(item => item.type === type)?.label.toUpperCase() || 'COMPROBANTE DE PRUEBA',
     subtitle: type === 'shipment_guide' ? 'Punata → Cochabamba' : 'DATOS SINTÉTICOS', branchId, branchName: branchId === 'punata' ? 'Agencia Punata' : 'Agencia Cochabamba',
@@ -23,6 +23,15 @@ function syntheticDocument(type: DocumentPrintType, branchId: string): UnifiedDo
     dispatch: { originBranchName: 'Punata', destinationBranchName: 'Cochabamba', vehiclePlate: 'TEST-000', driverName: 'Conductor sintético', totalPackages: 2, totalWeightKg: 2.5, totalCodToCollectBob: 0 },
     signatures: { operatorSignatureName: 'Operador sintético', clientSignatureName: 'Cliente sintético' }, footerNotes: ['EJEMPLO SINTÉTICO — NO VÁLIDO COMO COMPROBANTE'],
     metadata: { packageCount: 2, destination: 'Cochabamba', description: 'Paquete de prueba', amountBob: 25, passengerName: 'Pasajera sintética', travelDate: '2026-11-24', vehicle: 'TEST-000 · Móvil 000', quantity: '2', fare: 'Bs 25,00 c/u · Total Bs 50,00', paymentVerification: 'QR VERIFICADO', settlement: 'PENDIENTE DE ENTREGA AL CONDUCTOR' },
+  }
+  if (type === 'union_fine_receipt' || type === 'member_due_receipt') {
+    const fine = type === 'union_fine_receipt'
+    common.subtitle = fine ? category : 'Período noviembre 2026'
+    common.recipient = { name: 'SOC-001 · Afiliado de prueba' }
+    common.items = [{ description: fine ? 'Multa de ' + category : 'Cuota mensual', quantity: 1, totalBob: 25 }]
+    common.financials = { subtotalBob: 25, amountCents: 2500, totalBob: 25, paymentMethod: 'qr', paymentConditionLabel: 'PAGO PARCIAL' }
+    common.footerNotes = ['Saldo restante: Bs 15.00', 'EJEMPLO SINTÉTICO']
+    common.metadata = { unionFinePaymentReceipt: fine }
   }
   return common
 }
@@ -42,7 +51,8 @@ export const DocumentTemplateCenter: React.FC<{ currentBranchId?: string }> = ({
   const [printing, setPrinting] = useState(false)
   const [advanced, setAdvanced] = useState(false)
 
-  const sample = useMemo(() => selectedType ? syntheticDocument(selectedType, currentBranchId) : null, [selectedType, currentBranchId])
+  const [category, setCategory] = useState('Deportes')
+  const sample = useMemo(() => selectedType ? syntheticDocument(selectedType, currentBranchId, category) : null, [selectedType, currentBranchId, category])
   const printer = useMemo(() => getDefaultPrinter(currentBranchId), [currentBranchId])
   const activeCopy = template?.copies[copyIndex]
   const required = selectedType ? getRequiredTemplateFields(selectedType) : []
@@ -102,6 +112,7 @@ export const DocumentTemplateCenter: React.FC<{ currentBranchId?: string }> = ({
   }
 
   if (selectedType && template && activeCopy) return <section className="space-y-4" aria-label="Editor de plantilla universal" data-testid="document-template-editor">
+    {selectedType === 'union_fine_receipt' && <label>Categoría de la vista previa <select value={category} onChange={event => setCategory(event.target.value)}>{['Deportes', 'Transporte', 'Conflictos', 'Otros'].map(value => <option key={value}>{value}</option>)}</select></label>}
     <div className="flex flex-wrap items-center justify-between gap-2"><button type="button" onClick={() => { setSelectedType(null); setTemplate(null); setPreviewHtml('') }} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold"><ArrowLeft className="h-4 w-4" />Centro de plantillas</button><h2 className="text-lg font-black">{DOCUMENT_PRINT_CATALOG.find(item => item.type === selectedType)?.label}</h2><button data-testid="print-synthetic-template" type="button" disabled={printing} onClick={printSynthetic} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-40"><Printer className="h-4 w-4" />{printing ? 'Abriendo…' : 'Imprimir prueba sintética'}</button></div>
     <p role="status" className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-950">{message}</p>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(300px,0.8fr)]">
