@@ -69,11 +69,11 @@ try {
     ['fixed_assets', 'Bienes Fijos e Inventario', 'BIEN-EXPORT', { assetCode: 'BIEN-EXPORT', name: 'BIEN-EXPORT', category: 'oficina', acquisitionDate: referenceDate, acquisitionCostCents: 1724, status: 'in_use' }],
     ['union_members', 'Afiliados y obligaciones', 'SOCIO-EXPORT', { memberNumber: 'SOC-Q', fullName: 'SOCIO-EXPORT', status: 'active' }],
     ['union_loans', 'Préstamos', 'PRE-EXPORT', { loanNumber: 'PRE-EXPORT', memberId: 'export-member', memberName: 'SOCIO-EXPORT', principalCents: 1725, balanceCents: 1725, status: 'active', grantDate: referenceDate }],
-    ['union_fines', 'Multas y sanciones', 'MUL-EXPORT', { fineNumber: 'MUL-EXPORT', memberId: 'export-member', memberName: 'SOCIO-EXPORT', amountCents: 1726, balanceCents: 1726, category: 'deportes', date: referenceDate, status: 'pending' }],
-    ['driver_commission_records', 'Comisiones de conductores', 'COM-EXPORT', { driverUid: 'driver-export', driverName: 'COM-EXPORT', commissionAmountCents: 1727, financialBranchId: 'cochabamba', originBranchId: 'punata', status: 'accrued' }],
+    ['union_fines', 'Multas y sanciones', 'MUL-EXPORT', { fineNumber: 'MUL-EXPORT', reason: 'MUL-EXPORT', memberId: 'export-member', memberName: 'SOCIO-EXPORT', amountCents: 1726, balanceCents: 1726, category: 'deportes', date: referenceDate, status: 'pending' }],
+    ['driver_commission_records', 'Comisiones de conductores', 'COM-EXPORT', { driverUid: 'driver-export', driverName: 'COM-EXPORT', trackingCode: 'COM-EXPORT', commissionAmountCents: 1727, financialBranchId: 'cochabamba', originBranchId: 'punata', status: 'accrued' }],
     ['union_sports_events', 'Deportes y asistencia', 'DEP-EXPORT', { activityName: 'DEP-EXPORT', date: referenceDate, status: 'completed' }],
-    ['branch_consumables', 'Almacén logístico', 'INS-EXPORT', { code: 'INS-EXPORT', name: 'INS-EXPORT', unit: 'pieza', currentStock: 17 }],
-    ['shipment_incidents', 'Incidencias de encomiendas', 'INC-EXPORT', { trackingCode: 'INC-EXPORT', status: 'open', incidentType: 'damage' }],
+    ['branch_consumables', 'Almacén logístico', 'INS-EXPORT', { code: 'INS-EXPORT', name: 'INS-EXPORT', description: 'INS-EXPORT', unit: 'pieza', currentStock: 17 }],
+    ['shipment_incidents', 'Incidencias de encomiendas', 'INC-EXPORT', { trackingCode: 'INC-EXPORT', description: 'INC-EXPORT', status: 'open', incidentType: 'damage' }],
   ]
   await Promise.all(fixtures.map(([collection, name, marker, fields]) =>
     legacyDb.collection(collection).doc(name === 'Afiliados y obligaciones' ? 'export-member' : marker).set({ ...base, ...fields })))
@@ -84,11 +84,13 @@ try {
     const reportResponse = page.waitForResponse(response =>
       response.url().endsWith('/getSystemReport') && response.request().method() === 'POST')
     await page.getByRole('button', { name, exact: true }).click()
-    await reportResponse
+    const response = await reportResponse
     const marker = markers.get(name)
     if (name === 'Personal y Gastos') {
       await page.getByText(/17[.,]23/).first().waitFor()
     } else if (marker) {
+      const payload = await response.json()
+      assert.ok(JSON.stringify(payload).includes(marker), `${name}: la respuesta omitió ${marker} (${response.status()}, filtros: ${JSON.stringify(response.request().postDataJSON()?.data)})`)
       await page.getByText(marker, { exact: true }).first().waitFor()
     }
     for (const label of ['PDF', 'CSV', 'Excel (.xlsx)']) {

@@ -537,7 +537,7 @@ test('B3 y dashboard limitan custodia y comisiones en reportes de agencia', asyn
     memberId: 'REPORT-MEMBER-PUNATA', amountCents: 350, status: 'pending', createdAt: now,
   })
   const regionalFines = await getSystemReport.run({
-    auth: { uid: 'report-directiva' }, data: { reportType: 'fines', branchId: 'punata', startDate: day, endDate: day },
+    auth: { uid: 'report-directiva' }, data: { reportType: 'fines', branchId: 'punata', category: null, startDate: day, endDate: day },
   })
   assert.ok(regionalFines.records.some(record => record.id === 'REPORT-FINE-HISTORIC'))
 

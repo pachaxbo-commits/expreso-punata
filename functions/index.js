@@ -7347,10 +7347,10 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     endDate,
     period,
     branchId = 'all',
-    status = 'all',
+    status: requestedStatus,
     paymentCondition = 'all',
     paymentMethod = 'all',
-    category = 'all',
+    category: requestedCategory,
     patrimonialLocationId = 'all',
     operatorUid,
     driverUid,
@@ -7358,6 +7358,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     page = 1,
     pageSize = 100,
   } = request.data || {}
+  const status = requestedStatus || 'all'
+  const category = requestedCategory || 'all'
 
   // 1. RESTRICCIONES DE ACCESO POR ROL Y PRIVACIDAD
   if (role === 'conductor' && reportType !== 'drivers') {

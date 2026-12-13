@@ -64,7 +64,7 @@ test('Reportes por secciones: filtros, obligaciones separadas, deportes, inventa
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'loans', memberId } }),
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'fines', memberId, category: 'deportes', status: 'partial' } }),
     getSystemReport.run({ ...auth, data: { ...range, reportType: 'sports', status: 'completed' } }),
-    getSystemReport.run({ ...auth, data: { ...range, reportType: 'physical_inventory', patrimonialLocationId } }),
+    getSystemReport.run({ ...auth, data: { ...range, reportType: 'physical_inventory', status: null, category: null, patrimonialLocationId } }),
   ])
   assert.equal(members.summary.totalMembers, 1)
   assert.equal(members.summary.duesPaidCents, 1600)
