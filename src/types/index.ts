@@ -251,9 +251,29 @@ export interface ParcelDeliveryRecord {
   collectedAmountCents?: number
 }
 
+export interface ParcelReceptionRecord {
+  receivedAt?: string
+  receivedAtIso?: string
+  receivedByUid: string
+  receivedByName: string
+  receivedByRole?: string
+  branchId: string
+  expectedPackages: number
+  receivedPackages: number
+  condition: 'good' | 'damaged' | 'missing'
+  hasDiscrepancy?: boolean
+  notes?: string
+}
+
 export interface Shipment {
   receivedAtIso?: string | { toDate: () => Date } | null
   arrivedAt?: string | { toDate: () => Date } | null
+  arrivedAtIso?: string | null
+  arrivedAtBranchId?: string | null
+  arrivedPackages?: number | null
+  receptionCondition?: 'good' | 'damaged' | 'missing' | null
+  receptionRecord?: ParcelReceptionRecord | null
+  noPhoneContactConfirmed?: boolean
   id: string
   trackingCode: string // Inmutable (ej. 'PUN-2026-00042')
   createdAt: string
@@ -310,11 +330,31 @@ export interface Shipment {
 
   // Asignación de conductor/vehículo
   assignedVehicle?: {
+    vehicleId?: string
     mobileNumber: string
     vehiclePlate: string
-    driverUid?: string
+    driverId?: string | null
+    driverUid?: string | null
     driverName: string
-    manifestId: string
+    driverPhone?: string
+    manifestId?: string | null
+    assignedAtIso?: string
+    assignedByUid?: string
+    assignedByName?: string
+    assignmentMethod?: string
+  }
+  transportAssignment?: {
+    vehicleId: string
+    mobileNumber: string
+    vehiclePlate: string
+    driverId: string
+    driverUid?: string | null
+    driverName: string
+    driverPhone?: string
+    hasAuthAccount?: boolean
+    assignedAtIso: string
+    assignedByUid: string
+    assignedByName: string
   }
 
   // Custodia de dinero de conductor en entregas en ruta
@@ -770,8 +810,10 @@ export interface Vehicle {
   brand?: string
   model?: string
   capacityKg?: number
+  assignedDriverId?: string | null
   assignedDriverUid?: string | null
   assignedDriverName?: string | null
+  assignedDriverPhone?: string | null
   status: 'active' | 'in_maintenance' | 'inactive'
   notes?: string
   createdAt?: string
@@ -860,12 +902,26 @@ export interface StorageLocationAssignment {
 }
 
 export interface DriverDirectoryEntry {
+  id?: string
+  driverId?: string
   uid: string
+  authUid?: string | null
+  hasAuthAccount?: boolean
+  recordType?: 'administrative' | 'auth_user'
   fullName: string
   phone: string
+  mobileNumber?: string | null
+  plate?: string | null
+  vehicleId?: string | null
   assignedVehiclePlate?: string | null
   assignedMobileNumber?: string | null
+  branchId?: 'punata' | 'cochabamba' | 'both' | string
+  unionMemberId?: string | null
   isActive: boolean
+  status?: 'active' | 'inactive'
+  notes?: string
+  createdAtIso?: string
+  updatedAtIso?: string
 }
 
 export interface DriverCustodyAccount {

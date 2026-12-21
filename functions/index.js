@@ -2442,13 +2442,95 @@ export const collectShipmentPayment = onCall({ cors: true }, async (request) => 
  */
 const singleTransfer = Symbol('singleTransfer')
 
-async function getOperationalDriver(transaction, uid, allowDirectory = true) {
-  const profile = (await transaction.get(db.collection('users').doc(uid))).data()
-  if (['retiring', 'retired', 'auth_deleted'].includes(profile?.syncStatus)) return null
-  if (profile?.role === 'conductor') return profile.isActive === true ? profile : null
-  if (!allowDirectory) return null
-  const directory = (await transaction.get(db.collection('driver_directory').doc(uid))).data()
-  return directory?.isActive === true ? directory : null
+function validateOptionalPhoneServer(rawPhone) {
+  const value = typeof rawPhone === 'string' ? rawPhone.trim() : ''
+  if (!value) return { valid: true, normalized: '' }
+  if (!/^[+\d()\s-]+$/.test(value)) {
+    return { valid: false, normalized: value, error: 'El teléfono solo puede contener dígitos, espacios y los símbolos + - ( ).' }
+  }
+  const digits = value.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15) {
+    return { valid: false, normalized: value, error: 'El teléfono debe tener entre 7 y 15 dígitos.' }
+  }
+  return { valid: true, normalized: value }
+}
+
+function normalizePlateKeyServer(plate) {
+  return String(plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function normalizeMobileKeyServer(mobileNumber) {
+  return String(mobileNumber || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function normalizeOperationalDriver(driverId, data, source) {
+  const isAuth = source === 'users' || data.recordType === 'auth_user' || Boolean(data.authUid)
+  const authUid = source === 'users' ? driverId : (data.authUid || (data.recordType === 'auth_user' ? driverId : null))
+  const mobileNumber = data.mobileNumber || data.assignedMobileNumber || ''
+  const plate = data.plate || data.assignedVehiclePlate || ''
+  return {
+    id: driverId,
+    driverId,
+    uid: driverId,
+    authUid,
+    hasAuthAccount: isAuth && Boolean(authUid),
+    recordType: isAuth ? 'auth_user' : 'administrative',
+    fullName: data.fullName || 'Conductor',
+    phone: data.phone || '',
+    mobileNumber,
+    assignedMobileNumber: mobileNumber || null,
+    plate,
+    assignedVehiclePlate: plate || null,
+    vehicleId: data.vehicleId || null,
+    branchId: data.branchId || 'both',
+    unionMemberId: data.unionMemberId || null,
+    isActive: data.isActive === true && data.status !== 'inactive',
+    status: data.status || (data.isActive === true ? 'active' : 'inactive'),
+    notes: data.notes || '',
+  }
+}
+
+async function getOperationalDriver(transaction, driverId, allowDirectory = true) {
+  if (!driverId || typeof driverId !== 'string') return null
+  const cleanId = driverId.trim()
+  if (!cleanId) return null
+
+  const directoryRef = db.collection('driver_directory').doc(cleanId)
+  const userRef = db.collection('users').doc(cleanId)
+  const [directorySnap, userSnap] = await Promise.all([
+    allowDirectory ? transaction.get(directoryRef) : Promise.resolve(null),
+    transaction.get(userRef),
+  ])
+
+  const directoryData = directorySnap?.exists ? directorySnap.data() : null
+  const profile = userSnap?.exists ? userSnap.data() : null
+
+  if (directoryData) {
+    if (directoryData.recordType === 'administrative' || !directoryData.authUid && directoryData.recordType !== 'auth_user') {
+      if (directoryData.isActive === true && directoryData.status !== 'inactive') {
+        return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
+      }
+      if (!profile) return null
+    }
+  }
+
+  if (profile) {
+    if (['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
+    if (profile.role === 'conductor') {
+      if (profile.isActive !== true) return null
+      return normalizeOperationalDriver(cleanId, {
+        ...profile,
+        mobileNumber: profile.assignedMobileNumber || directoryData?.mobileNumber || directoryData?.assignedMobileNumber || '',
+        plate: profile.assignedVehiclePlate || directoryData?.plate || directoryData?.assignedVehiclePlate || '',
+        vehicleId: directoryData?.vehicleId || null,
+      }, 'users')
+    }
+  }
+
+  if (allowDirectory && directoryData && directoryData.isActive === true && directoryData.status !== 'inactive') {
+    return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
+  }
+  return null
 }
 
 async function createDispatch(request) {
@@ -3492,6 +3574,7 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
       brand = '',
       model = '',
       capacityKg = 1000,
+      assignedDriverId = null,
       assignedDriverUid = null,
       assignedDriverName = null,
       notes = '',
@@ -3503,54 +3586,63 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
 
     const cleanMobile = String(mobileNumber).trim()
     const cleanPlate = String(plate).trim().toUpperCase()
-
-    // Validar que no exista un vehículo con la misma placa
-    const existingSnap = await db.collection('vehicles')
-      .where('plate', '==', cleanPlate)
-      .limit(1)
-      .get()
-
-    if (!existingSnap.empty) {
-      throw new HttpsError('already-exists', `Ya existe un vehículo registrado con la placa ${cleanPlate}.`)
+    const plateKey = normalizePlateKeyServer(cleanPlate)
+    const mobileKey = normalizeMobileKeyServer(cleanMobile)
+    if (!plateKey || !mobileKey) {
+      throw new HttpsError('invalid-argument', 'Número de móvil o placa inválidos.')
     }
 
-    // Validar que no exista un vehículo activo con el mismo número de móvil
-    const existingMobileSnap = await db.collection('vehicles')
-      .where('mobileNumber', '==', cleanMobile)
-      .limit(1)
-      .get()
+    const plateLockRef = db.collection('system_locks').doc(`vehicle_plate_${plateKey}`)
+    const mobileLockRef = db.collection('system_locks').doc(`vehicle_mobile_${mobileKey}`)
 
-    if (!existingMobileSnap.empty) {
-      throw new HttpsError('already-exists', `Ya existe un vehículo registrado con el número de móvil ${cleanMobile}.`)
-    }
+    return await db.runTransaction(async (transaction) => {
+      const [plateLock, mobileLock, existingSnap, existingMobileSnap] = await Promise.all([
+        transaction.get(plateLockRef),
+        transaction.get(mobileLockRef),
+        transaction.get(db.collection('vehicles').where('plate', '==', cleanPlate).limit(1)),
+        transaction.get(db.collection('vehicles').where('mobileNumber', '==', cleanMobile).limit(1)),
+      ])
 
-    const newVehicleRef = db.collection('vehicles').doc()
-    const id = newVehicleRef.id
+      if (plateLock.exists || !existingSnap.empty) {
+        throw new HttpsError('already-exists', `Ya existe un vehículo registrado con la placa ${cleanPlate}.`)
+      }
+      if (mobileLock.exists || !existingMobileSnap.empty) {
+        throw new HttpsError('already-exists', `Ya existe un vehículo registrado con el número de móvil ${cleanMobile}.`)
+      }
 
-    await newVehicleRef.set({
-      id,
-      mobileNumber: cleanMobile,
-      plate: cleanPlate,
-      branchId,
-      brand: brand || '',
-      model: model || '',
-      capacityKg: Number(capacityKg) || 1000,
-      assignedDriverUid,
-      assignedDriverName,
-      status: 'active',
-      notes,
-      createdAt: now,
-      createdAtIso: nowIso,
-      updatedAt: now,
-      updatedAtIso: nowIso,
+      const newVehicleRef = db.collection('vehicles').doc()
+      const id = newVehicleRef.id
+
+      transaction.set(plateLockRef, { type: 'vehicle_plate', plate: cleanPlate, vehicleId: id, updatedAt: now })
+      transaction.set(mobileLockRef, { type: 'vehicle_mobile', mobileNumber: cleanMobile, vehicleId: id, updatedAt: now })
+      transaction.set(newVehicleRef, {
+        id,
+        mobileNumber: cleanMobile,
+        plate: cleanPlate,
+        plateKey,
+        mobileKey,
+        branchId,
+        brand: brand || '',
+        model: model || '',
+        capacityKg: Number(capacityKg) || 1000,
+        assignedDriverId: assignedDriverId || assignedDriverUid || null,
+        assignedDriverUid: assignedDriverUid || null,
+        assignedDriverName,
+        status: 'active',
+        notes,
+        createdAt: now,
+        createdAtIso: nowIso,
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      })
+
+      return {
+        success: true,
+        vehicleId: id,
+        mobileNumber: cleanMobile,
+        plate: cleanPlate,
+      }
     })
-
-    return {
-      success: true,
-      vehicleId: id,
-      mobileNumber: cleanMobile,
-      plate: cleanPlate,
-    }
   } else if (action === 'update') {
     if (!vehicleId) {
       throw new HttpsError('invalid-argument', 'Debe especificar el ID del vehículo.')
@@ -3572,6 +3664,10 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
     if (vehicleData.brand !== undefined) updateFields.brand = vehicleData.brand
     if (vehicleData.model !== undefined) updateFields.model = vehicleData.model
     if (vehicleData.capacityKg !== undefined) updateFields.capacityKg = Number(vehicleData.capacityKg)
+    if (vehicleData.assignedDriverId !== undefined) {
+      updateFields.assignedDriverId = vehicleData.assignedDriverId || null
+      updateFields.assignedDriverName = vehicleData.assignedDriverName || null
+    }
     if (vehicleData.assignedDriverUid !== undefined) {
       updateFields.assignedDriverUid = vehicleData.assignedDriverUid
       updateFields.assignedDriverName = vehicleData.assignedDriverName || null
@@ -3591,8 +3687,444 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
 })
 
 /**
+ * Gestión administrativa independiente de conductores y móviles para encomiendas (sin requerir Firebase Auth).
+ * Evita duplicados de placa y móvil mediante candados transaccionales, preserva el historial (solo desactiva)
+ * y mantiene explícitamente separado el padrón de afiliados.
+ */
+export const manageOperationalDriver = onCall({ cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Debe iniciar sesión para gestionar conductores y móviles.')
+  }
+
+  const callerUid = request.auth.uid
+  const userDoc = await db.collection('users').doc(callerUid).get()
+  if (!userDoc.exists || userDoc.data()?.isActive === false) {
+    throw new HttpsError('permission-denied', 'Perfil de usuario no encontrado o inactivo.')
+  }
+  const callerData = userDoc.data() || {}
+  const allowedRoles = ['secretaria', 'encargado_agencia', 'directiva_admin']
+  if (!hasOperationalRole(callerData, allowedRoles)) {
+    throw new HttpsError('permission-denied', 'No tiene permiso para gestionar conductores y móviles.')
+  }
+
+  const isManager = isOperationalAdmin(callerData) || callerData.role === 'encargado_agencia'
+  const userAllowedBranches = new Set([
+    callerData.primaryBranchId,
+    ...(Array.isArray(callerData.allowedBranchIds) ? callerData.allowedBranchIds : []),
+  ])
+
+  const { action = 'create', driverId: rawDriverId, driverData = {}, isActive, syncVehicleStatus = true } = request.data || {}
+  const now = FieldValue.serverTimestamp()
+  const nowIso = new Date().toISOString()
+
+  const assertBranchScope = (branchScope) => {
+    if (!['punata', 'cochabamba', 'both'].includes(branchScope)) {
+      throw new HttpsError('invalid-argument', 'Agencia u ámbito operativo inválido.')
+    }
+    if (!isOperationalAdmin(callerData) && branchScope !== 'both' && !userAllowedBranches.has(branchScope)) {
+      throw new HttpsError('permission-denied', `No está autorizado para operar conductores de la agencia '${branchScope}'.`)
+    }
+  }
+
+  if (action === 'create') {
+    const fullName = String(driverData.fullName || '').trim()
+    const mobileNumber = String(driverData.mobileNumber || '').trim()
+    const plate = String(driverData.plate || '').trim().toUpperCase()
+    const branchId = driverData.branchId || 'both'
+    const notes = String(driverData.notes || '').trim().slice(0, 300)
+    const brand = String(driverData.brand || '').trim().slice(0, 60)
+    const model = String(driverData.model || '').trim().slice(0, 60)
+    const unionMemberId = driverData.unionMemberId ? String(driverData.unionMemberId).trim() : null
+    const existingVehicleId = driverData.existingVehicleId ? String(driverData.existingVehicleId).trim() : null
+
+    if (fullName.length < 3 || fullName.length > 120) {
+      throw new HttpsError('invalid-argument', 'El nombre completo del conductor es obligatorio (mínimo 3 caracteres).')
+    }
+    if (!mobileNumber || mobileNumber.length > 20) {
+      throw new HttpsError('invalid-argument', 'El número de móvil es obligatorio (máximo 20 caracteres).')
+    }
+    if (plate.length < 4 || plate.length > 20) {
+      throw new HttpsError('invalid-argument', 'La placa del vehículo es obligatoria (mínimo 4 caracteres).')
+    }
+    const phoneCheck = validateOptionalPhoneServer(driverData.phone)
+    if (!phoneCheck.valid) {
+      throw new HttpsError('invalid-argument', phoneCheck.error)
+    }
+    assertBranchScope(branchId)
+
+    const plateKey = normalizePlateKeyServer(plate)
+    const mobileKey = normalizeMobileKeyServer(mobileNumber)
+    if (!plateKey || !mobileKey) {
+      throw new HttpsError('invalid-argument', 'El número de móvil y la placa deben contener caracteres alfanuméricos válidos.')
+    }
+
+    const driverId = `drv_${crypto.randomBytes(6).toString('hex')}`
+    const driverRef = db.collection('driver_directory').doc(driverId)
+    const plateLockRef = db.collection('system_locks').doc(`vehicle_plate_${plateKey}`)
+    const mobileLockRef = db.collection('system_locks').doc(`vehicle_mobile_${mobileKey}`)
+
+    return await db.runTransaction(async (transaction) => {
+      // TODAS LAS LECTURAS PRIMERO
+      const [
+        plateLockSnap,
+        mobileLockSnap,
+        existingPlateSnap,
+        existingMobileSnap,
+        existingVehicleSnap,
+        unionMemberSnap,
+      ] = await Promise.all([
+        transaction.get(plateLockRef),
+        transaction.get(mobileLockRef),
+        transaction.get(db.collection('vehicles').where('plate', '==', plate).limit(1)),
+        transaction.get(db.collection('vehicles').where('mobileNumber', '==', mobileNumber).limit(1)),
+        existingVehicleId ? transaction.get(db.collection('vehicles').doc(existingVehicleId)) : Promise.resolve(null),
+        unionMemberId ? transaction.get(db.collection('union_members').doc(unionMemberId)) : Promise.resolve(null),
+      ])
+
+      if (unionMemberId && !unionMemberSnap?.exists) {
+        throw new HttpsError('not-found', 'El afiliado vinculado no existe en el padrón.')
+      }
+
+      let vehicleRef
+      let vehicleId
+      let vehiclePayload
+
+      if (existingVehicleId) {
+        if (!existingVehicleSnap?.exists) {
+          throw new HttpsError('not-found', 'El vehículo seleccionado no existe.')
+        }
+        const vData = existingVehicleSnap.data() || {}
+        if (vData.status === 'inactive') {
+          throw new HttpsError('failed-precondition', 'El vehículo seleccionado está inactivo.')
+        }
+        if (vData.assignedDriverId || vData.assignedDriverUid) {
+          throw new HttpsError('already-exists', `El vehículo ${vData.plate} ya está vinculado a otro conductor (${vData.assignedDriverName || 'asignado'}).`)
+        }
+        vehicleRef = existingVehicleSnap.ref
+        vehicleId = existingVehicleSnap.id
+        vehiclePayload = {
+          ...vData,
+          assignedDriverId: driverId,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        }
+        transaction.update(vehicleRef, {
+          assignedDriverId: driverId,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        })
+      } else {
+        if (plateLockSnap.exists || !existingPlateSnap.empty) {
+          throw new HttpsError('already-exists', `Ya existe un móvil registrado con la placa ${plate}.`)
+        }
+        if (mobileLockSnap.exists || !existingMobileSnap.empty) {
+          throw new HttpsError('already-exists', `Ya existe un móvil registrado con el número de móvil ${mobileNumber}.`)
+        }
+        vehicleRef = db.collection('vehicles').doc()
+        vehicleId = vehicleRef.id
+        vehiclePayload = {
+          id: vehicleId,
+          mobileNumber,
+          plate,
+          plateKey,
+          mobileKey,
+          branchId: branchId === 'both' ? (callerData.primaryBranchId || 'punata') : branchId,
+          operatingScope: branchId,
+          brand,
+          model,
+          capacityKg: 1000,
+          assignedDriverId: driverId,
+          assignedDriverUid: null,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          status: 'active',
+          notes,
+          createdByUid: callerUid,
+          createdByName: callerData.fullName || 'Operador',
+          createdAt: now,
+          createdAtIso: nowIso,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        }
+        transaction.set(plateLockRef, { type: 'vehicle_plate', plate, vehicleId, driverId, updatedAt: now })
+        transaction.set(mobileLockRef, { type: 'vehicle_mobile', mobileNumber, vehicleId, driverId, updatedAt: now })
+        transaction.set(vehicleRef, vehiclePayload)
+      }
+
+      const driverDocPayload = {
+        id: driverId,
+        driverId,
+        uid: driverId,
+        authUid: null,
+        hasAuthAccount: false,
+        recordType: 'administrative',
+        fullName,
+        phone: phoneCheck.normalized,
+        mobileNumber: existingVehicleId ? (vehiclePayload.mobileNumber || mobileNumber) : mobileNumber,
+        assignedMobileNumber: existingVehicleId ? (vehiclePayload.mobileNumber || mobileNumber) : mobileNumber,
+        plate: existingVehicleId ? (vehiclePayload.plate || plate) : plate,
+        assignedVehiclePlate: existingVehicleId ? (vehiclePayload.plate || plate) : plate,
+        vehicleId,
+        branchId,
+        unionMemberId: unionMemberId || null,
+        isActive: true,
+        status: 'active',
+        notes,
+        createdByUid: callerUid,
+        createdByName: callerData.fullName || 'Operador',
+        createdAt: now,
+        createdAtIso: nowIso,
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      }
+      transaction.set(driverRef, driverDocPayload)
+
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: driverId,
+        action: 'manage_operational_driver_create',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId, vehicleId, fullName, mobileNumber: driverDocPayload.mobileNumber, plate: driverDocPayload.plate, branchId, unionMemberId },
+        timestamp: now,
+      })
+
+      return {
+        success: true,
+        action: 'create',
+        driverId,
+        vehicleId,
+        driver: { ...driverDocPayload, createdAt: nowIso, updatedAt: nowIso },
+        vehicle: { ...vehiclePayload, createdAt: nowIso, updatedAt: nowIso },
+      }
+    })
+  }
+
+  if (action === 'update') {
+    const cleanDriverId = String(rawDriverId || '').trim()
+    if (!cleanDriverId) {
+      throw new HttpsError('invalid-argument', 'Debe especificar el identificador del conductor.')
+    }
+    const driverRef = db.collection('driver_directory').doc(cleanDriverId)
+
+    return await db.runTransaction(async (transaction) => {
+      const driverSnap = await transaction.get(driverRef)
+      if (!driverSnap.exists) {
+        throw new HttpsError('not-found', 'Conductor no encontrado en el directorio operativo.')
+      }
+      const current = driverSnap.data() || {}
+      const currentBranch = current.branchId || 'both'
+      if (!isOperationalAdmin(callerData) && currentBranch !== 'both' && !userAllowedBranches.has(currentBranch)) {
+        throw new HttpsError('permission-denied', 'No tiene autorización para editar un conductor de otra agencia.')
+      }
+
+      const updates = {
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      }
+      const vehicleUpdates = { updatedAt: now, updatedAtIso: nowIso }
+      let changedIdentity = false
+
+      if (driverData.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(driverData.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', phoneCheck.error)
+        updates.phone = phoneCheck.normalized
+        vehicleUpdates.assignedDriverPhone = phoneCheck.normalized
+      }
+      if (driverData.notes !== undefined) {
+        const cleanNotes = String(driverData.notes || '').trim().slice(0, 300)
+        updates.notes = cleanNotes
+        vehicleUpdates.notes = cleanNotes
+      }
+
+      const wantsIdentityChange =
+        (driverData.fullName !== undefined && String(driverData.fullName).trim() !== current.fullName) ||
+        (driverData.mobileNumber !== undefined && String(driverData.mobileNumber).trim() !== (current.mobileNumber || current.assignedMobileNumber || '')) ||
+        (driverData.plate !== undefined && String(driverData.plate).trim().toUpperCase() !== (current.plate || current.assignedVehiclePlate || '')) ||
+        (driverData.branchId !== undefined && driverData.branchId !== currentBranch) ||
+        (driverData.unionMemberId !== undefined && (driverData.unionMemberId || null) !== (current.unionMemberId || null))
+
+      if (wantsIdentityChange && !isManager) {
+        throw new HttpsError('permission-denied', 'Solo Encargado de Agencia o Administración puede cambiar nombre, móvil, placa o ámbito.')
+      }
+
+      if (driverData.fullName !== undefined && isManager) {
+        const cleanName = String(driverData.fullName).trim()
+        if (cleanName.length < 3 || cleanName.length > 120) {
+          throw new HttpsError('invalid-argument', 'El nombre completo debe tener entre 3 y 120 caracteres.')
+        }
+        updates.fullName = cleanName
+        vehicleUpdates.assignedDriverName = cleanName
+        changedIdentity = true
+      }
+
+      if (driverData.branchId !== undefined && isManager) {
+        assertBranchScope(driverData.branchId)
+        updates.branchId = driverData.branchId
+        vehicleUpdates.operatingScope = driverData.branchId
+        if (driverData.branchId !== 'both') vehicleUpdates.branchId = driverData.branchId
+        changedIdentity = true
+      }
+
+      if (driverData.unionMemberId !== undefined && isManager) {
+        const cleanMemberId = driverData.unionMemberId ? String(driverData.unionMemberId).trim() : null
+        if (cleanMemberId) {
+          const memberSnap = await transaction.get(db.collection('union_members').doc(cleanMemberId))
+          if (!memberSnap.exists) throw new HttpsError('not-found', 'El afiliado vinculado no existe.')
+        }
+        updates.unionMemberId = cleanMemberId
+      }
+
+      const currentVehicleId = current.vehicleId || null
+      const vehicleSnap = currentVehicleId ? await transaction.get(db.collection('vehicles').doc(currentVehicleId)) : null
+
+      const oldPlate = current.plate || current.assignedVehiclePlate || ''
+      const oldPlateKey = normalizePlateKeyServer(oldPlate)
+      const oldMobile = current.mobileNumber || current.assignedMobileNumber || ''
+      const oldMobileKey = normalizeMobileKeyServer(oldMobile)
+
+      const newPlate = driverData.plate !== undefined && isManager ? String(driverData.plate).trim().toUpperCase() : oldPlate
+      const newPlateKey = normalizePlateKeyServer(newPlate)
+      const newMobile = driverData.mobileNumber !== undefined && isManager ? String(driverData.mobileNumber).trim() : oldMobile
+      const newMobileKey = normalizeMobileKeyServer(newMobile)
+
+      const plateChanged = isManager && driverData.plate !== undefined && newPlateKey !== oldPlateKey
+      const mobileChanged = isManager && driverData.mobileNumber !== undefined && newMobileKey !== oldMobileKey
+
+      if (plateChanged && (newPlate.length < 4 || !newPlateKey)) {
+        throw new HttpsError('invalid-argument', 'La placa del vehículo es inválida.')
+      }
+      if (mobileChanged && (!newMobile || !newMobileKey)) {
+        throw new HttpsError('invalid-argument', 'El número de móvil es inválido.')
+      }
+
+      const newPlateLockRef = plateChanged ? db.collection('system_locks').doc(`vehicle_plate_${newPlateKey}`) : null
+      const newMobileLockRef = mobileChanged ? db.collection('system_locks').doc(`vehicle_mobile_${newMobileKey}`) : null
+      const [newPlateLockSnap, newMobileLockSnap, dupPlateSnap, dupMobileSnap] = await Promise.all([
+        newPlateLockRef ? transaction.get(newPlateLockRef) : Promise.resolve(null),
+        newMobileLockRef ? transaction.get(newMobileLockRef) : Promise.resolve(null),
+        plateChanged ? transaction.get(db.collection('vehicles').where('plate', '==', newPlate).limit(1)) : Promise.resolve(null),
+        mobileChanged ? transaction.get(db.collection('vehicles').where('mobileNumber', '==', newMobile).limit(1)) : Promise.resolve(null),
+      ])
+
+      if (plateChanged) {
+        if ((newPlateLockSnap?.exists && newPlateLockSnap.data()?.vehicleId !== currentVehicleId) ||
+            (dupPlateSnap && !dupPlateSnap.empty && dupPlateSnap.docs[0].id !== currentVehicleId)) {
+          throw new HttpsError('already-exists', `Ya existe otro móvil con la placa ${newPlate}.`)
+        }
+        updates.plate = newPlate
+        updates.assignedVehiclePlate = newPlate
+        vehicleUpdates.plate = newPlate
+        vehicleUpdates.plateKey = newPlateKey
+        changedIdentity = true
+      }
+
+      if (mobileChanged) {
+        if ((newMobileLockSnap?.exists && newMobileLockSnap.data()?.vehicleId !== currentVehicleId) ||
+            (dupMobileSnap && !dupMobileSnap.empty && dupMobileSnap.docs[0].id !== currentVehicleId)) {
+          throw new HttpsError('already-exists', `Ya existe otro móvil con el número ${newMobile}.`)
+        }
+        updates.mobileNumber = newMobile
+        updates.assignedMobileNumber = newMobile
+        vehicleUpdates.mobileNumber = newMobile
+        vehicleUpdates.mobileKey = newMobileKey
+        changedIdentity = true
+      }
+
+      // TODAS LAS ESCRITURAS DESPUÉS DE TODAS LAS LECTURAS
+      if (plateChanged) {
+        if (oldPlateKey) transaction.delete(db.collection('system_locks').doc(`vehicle_plate_${oldPlateKey}`))
+        transaction.set(newPlateLockRef, { type: 'vehicle_plate', plate: newPlate, vehicleId: currentVehicleId, driverId: cleanDriverId, updatedAt: now })
+      }
+      if (mobileChanged) {
+        if (oldMobileKey) transaction.delete(db.collection('system_locks').doc(`vehicle_mobile_${oldMobileKey}`))
+        transaction.set(newMobileLockRef, { type: 'vehicle_mobile', mobileNumber: newMobile, vehicleId: currentVehicleId, driverId: cleanDriverId, updatedAt: now })
+      }
+
+      transaction.update(driverRef, updates)
+      if (vehicleSnap?.exists) {
+        transaction.update(vehicleSnap.ref, vehicleUpdates)
+      }
+
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: cleanDriverId,
+        action: 'manage_operational_driver_update',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId: cleanDriverId, vehicleId: currentVehicleId, changedIdentity, fields: Object.keys(updates) },
+        timestamp: now,
+      })
+
+      return {
+        success: true,
+        action: 'update',
+        driverId: cleanDriverId,
+        vehicleId: currentVehicleId,
+        driver: { ...current, ...updates, updatedAt: nowIso },
+      }
+    })
+  }
+
+  if (action === 'set_status') {
+    if (!isManager) {
+      throw new HttpsError('permission-denied', 'Solo Encargado de Agencia o Administración puede activar o desactivar conductores.')
+    }
+    const cleanDriverId = String(rawDriverId || '').trim()
+    if (!cleanDriverId || typeof isActive !== 'boolean') {
+      throw new HttpsError('invalid-argument', 'Debe especificar conductor y nuevo estado activo/inactivo.')
+    }
+    const driverRef = db.collection('driver_directory').doc(cleanDriverId)
+
+    return await db.runTransaction(async (transaction) => {
+      const driverSnap = await transaction.get(driverRef)
+      if (!driverSnap.exists) {
+        throw new HttpsError('not-found', 'Conductor no encontrado.')
+      }
+      const current = driverSnap.data() || {}
+      const vehicleSnap = current.vehicleId && syncVehicleStatus
+        ? await transaction.get(db.collection('vehicles').doc(current.vehicleId))
+        : null
+
+      const nextStatus = isActive ? 'active' : 'inactive'
+      transaction.update(driverRef, {
+        isActive,
+        status: nextStatus,
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      })
+      if (vehicleSnap?.exists) {
+        transaction.update(vehicleSnap.ref, { status: nextStatus, updatedAt: now, updatedAtIso: nowIso })
+      }
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: cleanDriverId,
+        action: isActive ? 'manage_operational_driver_reactivate' : 'manage_operational_driver_deactivate',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId: cleanDriverId, vehicleId: current.vehicleId || null, isActive },
+        timestamp: now,
+      })
+      return { success: true, action: 'set_status', driverId: cleanDriverId, vehicleId: current.vehicleId || null, isActive }
+    })
+  }
+
+  throw new HttpsError('invalid-argument', `Acción '${action}' no soportada.`)
+})
+
+/**
  * A4: Cloud Function Callable para listar conductores activos protegiendo la privacidad de los empleados.
- * Sincroniza y expone únicamente campos operativos públicos en /driver_directory.
+ * Sincroniza conductores históricos con rol Auth 'conductor' SIN sobrescribir ni borrar conductores administrativos.
  */
 export const listActiveDrivers = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
@@ -3609,32 +4141,68 @@ export const listActiveDrivers = onCall({ cors: true }, async (request) => {
     throw new HttpsError('permission-denied', 'No tiene acceso al directorio de conductores.')
   }
 
-  const snapshot = await db.collection('users')
-    .where('role', '==', 'conductor')
-    .get()
+  const [snapshot, directory] = await Promise.all([
+    db.collection('users').where('role', '==', 'conductor').get(),
+    db.collection('driver_directory').get(),
+  ])
 
-  const directory = await db.collection('driver_directory').where('isActive', '==', true).get()
   const drivers = new Map()
-  const driverEntry = (uid, data) => ({
-    uid, fullName: data.fullName || 'Conductor', phone: data.phone || '',
-    assignedVehiclePlate: data.assignedVehiclePlate || null,
-    assignedMobileNumber: data.assignedMobileNumber || null, isActive: true,
-  })
-  for (const doc of directory.docs) drivers.set(doc.id, driverEntry(doc.id, doc.data()))
+  const existingDirectoryMap = new Map()
+  for (const doc of directory.docs) {
+    const data = doc.data() || {}
+    existingDirectoryMap.set(doc.id, data)
+    if (data.isActive === true && data.status !== 'inactive') {
+      drivers.set(doc.id, normalizeOperationalDriver(doc.id, data, 'driver_directory'))
+    }
+  }
+
   const batch = db.batch()
+  let hasBatchWrites = false
 
   snapshot.forEach((doc) => {
     const data = doc.data() || {}
-    if (data.isActive !== true) {
+    const existingDir = existingDirectoryMap.get(doc.id)
+    // Nunca sobrescribir un registro administrativo independiente
+    if (existingDir?.recordType === 'administrative') return
+
+    if (data.isActive !== true || ['retiring', 'retired', 'auth_deleted'].includes(data.syncStatus)) {
       drivers.delete(doc.id)
+      if (existingDir?.isActive === true) {
+        batch.set(db.collection('driver_directory').doc(doc.id), {
+          isActive: false,
+          status: 'inactive',
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true })
+        hasBatchWrites = true
+      }
       return
     }
-    const entry = driverEntry(doc.id, data)
+    const mobileNumber = data.assignedMobileNumber || existingDir?.mobileNumber || existingDir?.assignedMobileNumber || ''
+    const plate = data.assignedVehiclePlate || existingDir?.plate || existingDir?.assignedVehiclePlate || ''
+    const entry = {
+      id: doc.id,
+      driverId: doc.id,
+      uid: doc.id,
+      authUid: doc.id,
+      hasAuthAccount: true,
+      recordType: 'auth_user',
+      fullName: data.fullName || 'Conductor',
+      phone: data.phone || '',
+      mobileNumber,
+      assignedMobileNumber: mobileNumber || null,
+      plate,
+      assignedVehiclePlate: plate || null,
+      vehicleId: existingDir?.vehicleId || null,
+      branchId: existingDir?.branchId || 'both',
+      isActive: true,
+      status: 'active',
+    }
     drivers.set(doc.id, entry)
     batch.set(db.collection('driver_directory').doc(doc.id), { ...entry, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+    hasBatchWrites = true
   })
 
-  await batch.commit()
+  if (hasBatchWrites) await batch.commit()
 
   return { success: true, drivers: [...drivers.values()] }
 })
