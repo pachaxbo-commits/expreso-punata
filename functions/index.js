@@ -3377,6 +3377,268 @@ export const confirmShipmentReception = onCall({ cors: true }, async (request) =
 })
 
 /**
+ * Recepción física directa y simplificada en la agencia de destino (Acuerdos 20 de diciembre).
+ * No requiere crear un manifiesto manual. Si la guía histórica pertenece a un manifiesto,
+ * lo concilia de forma segura sin fingir aceptación previa de custodia por el conductor.
+ */
+export const receiveShipmentAtDestination = onCall({ cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Debe iniciar sesión para recibir encomiendas.')
+  }
+  const callerUid = request.auth.uid
+  const {
+    shipmentId,
+    receivedPackages: rawReceivedPackages,
+    condition = 'good',
+    notes = '',
+  } = request.data || {}
+
+  if (!shipmentId || typeof shipmentId !== 'string') {
+    throw new HttpsError('invalid-argument', 'Debe especificar la encomienda a recibir.')
+  }
+  if (!['good', 'damaged', 'missing'].includes(condition)) {
+    throw new HttpsError('invalid-argument', 'Condición física inválida.')
+  }
+  if (typeof notes !== 'string') {
+    throw new HttpsError('invalid-argument', 'Observación inválida.')
+  }
+
+  return await db.runTransaction(async (transaction) => {
+    // 1. TODAS LAS LECTURAS PRIMERO
+    const userRef = db.collection('users').doc(callerUid)
+    const shipmentRef = db.collection('shipments').doc(shipmentId.trim())
+    const [userSnap, shipmentSnap] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(shipmentRef),
+    ])
+
+    if (!userSnap.exists || userSnap.data()?.isActive !== true) {
+      throw new HttpsError('permission-denied', 'Perfil de usuario no encontrado o inactivo.')
+    }
+    const callerData = userSnap.data() || {}
+    if (!hasOperationalRole(callerData, ['secretaria', 'encargado_agencia', 'directiva_admin'])) {
+      throw new HttpsError('permission-denied', `El rol '${callerData.role}' no puede confirmar recepción en destino.`)
+    }
+    if (!shipmentSnap.exists) {
+      throw new HttpsError('not-found', 'La encomienda no existe.')
+    }
+    const sData = shipmentSnap.data() || {}
+
+    // Solo personal autorizado de la agencia de destino (o administración general)
+    if (!isOperationalAdmin(callerData)) {
+      const isAllowed = callerData.primaryBranchId === sData.destinationBranchId ||
+        (Array.isArray(callerData.allowedBranchIds) && callerData.allowedBranchIds.includes(sData.destinationBranchId))
+      if (!isAllowed) {
+        throw new HttpsError('permission-denied', `No tiene permiso para recibir encomiendas destinadas a '${sData.destinationBranchId}'.`)
+      }
+    }
+
+    // Evitar auto-recepción por conductor histórico con cuenta Auth
+    if (sData.assignedVehicle?.driverUid && sData.assignedVehicle.driverUid === callerUid) {
+      throw new HttpsError('permission-denied', 'El conductor asignado no puede auto-confirmar la recepción en la agencia de destino.')
+    }
+
+    const receivableStatuses = ['received', 'pending_dispatch', 'dispatched', 'in_transit']
+    if (!receivableStatuses.includes(sData.status)) {
+      throw new HttpsError('failed-precondition', 'Esta encomienda ya fue recibida o no está pendiente de recepción.')
+    }
+
+    const expectedPkg = Number(sData.packageCount) || 1
+    const recPkg = rawReceivedPackages === undefined || rawReceivedPackages === null
+      ? expectedPkg
+      : Number(rawReceivedPackages)
+
+    if (!Number.isInteger(recPkg) || recPkg < 0) {
+      throw new HttpsError('invalid-argument', 'La cantidad de bultos recibidos debe ser un número entero mayor o igual a 0.')
+    }
+
+    const cleanNotes = notes.trim().slice(0, 500)
+    const hasDiscrepancy = recPkg !== expectedPkg || condition !== 'good'
+    if (hasDiscrepancy && cleanNotes.length < 5) {
+      throw new HttpsError('invalid-argument', 'Si hay diferencia de bultos o daño visible, indica una observación de al menos 5 caracteres.')
+    }
+
+    // Leer manifiesto histórico (si existe) y notificación de destino ANTES de escribir
+    const manifestId = sData.manifestId || null
+    const manifestRef = manifestId ? db.collection('manifests').doc(manifestId) : null
+    const trackingCode = sData.trackingCode || shipmentId.trim()
+    const notificationRef = db.collection('shipment_notifications').doc(trackingCode)
+    const [manifestSnap, notificationSnap] = await Promise.all([
+      manifestRef ? transaction.get(manifestRef) : Promise.resolve(null),
+      transaction.get(notificationRef),
+    ])
+
+    let siblingShipmentSnaps = []
+    const manifestData = manifestSnap?.exists ? manifestSnap.data() || {} : null
+    if (manifestData && Array.isArray(manifestData.shipmentIds)) {
+      const siblingIds = manifestData.shipmentIds.filter((id) => id !== shipmentSnap.id)
+      if (siblingIds.length > 0) {
+        siblingShipmentSnaps = await Promise.all(
+          siblingIds.map((id) => transaction.get(db.collection('shipments').doc(id))),
+        )
+      }
+    }
+
+    // 2. DETERMINAR ESTADO DE RECEPCIÓN
+    const now = FieldValue.serverTimestamp()
+    const nowIso = new Date().toISOString()
+
+    let newStatus = 'received_at_dest'
+    let statusNote = `Recibido físicamente en ${sData.destinationBranchId} (${recPkg}/${expectedPkg} bultos conformes).`
+    if (recPkg === 0 || condition === 'missing') {
+      newStatus = 'incident_investigation'
+      statusNote = `RECEPCIÓN OBSERVADA: Paquete no localizado o faltante total (${recPkg}/${expectedPkg} bultos). ${cleanNotes}`
+    } else if (recPkg > 0 && recPkg < expectedPkg) {
+      newStatus = 'partially_received'
+      statusNote = `RECEPCIÓN PARCIAL: Llegaron ${recPkg} de ${expectedPkg} bultos. ${cleanNotes}`
+    } else if (recPkg > expectedPkg) {
+      newStatus = 'incident_investigation'
+      statusNote = `RECEPCIÓN OBSERVADA: Excedente de bultos (${recPkg}/${expectedPkg}). ${cleanNotes}`
+    } else if (condition === 'damaged') {
+      newStatus = 'received_at_dest'
+      statusNote = `Recibido en ${sData.destinationBranchId} con daño reportado (${recPkg}/${expectedPkg} bultos). ${cleanNotes}`
+    }
+
+    const receptionRecord = {
+      receivedAt: nowIso,
+      receivedAtIso: nowIso,
+      receivedByUid: callerUid,
+      receivedByName: callerData.fullName || 'Operador',
+      receivedByRole: callerData.role,
+      branchId: sData.destinationBranchId,
+      expectedPackages: expectedPkg,
+      receivedPackages: recPkg,
+      condition,
+      hasDiscrepancy,
+      notes: cleanNotes,
+    }
+
+    const shipmentUpdate = {
+      status: newStatus,
+      currentLocation: sData.destinationBranchId,
+      arrivedAt: now,
+      arrivedAtIso: nowIso,
+      arrivedAtBranchId: sData.destinationBranchId,
+      arrivedPackages: recPkg,
+      receptionCondition: condition,
+      receptionRecord,
+      updatedAt: now,
+      updatedAtIso: nowIso,
+      auditHistory: FieldValue.arrayUnion(transferAudit({
+        action: 'receive_shipment_at_destination',
+        previousStatus: sData.status,
+        newStatus,
+        callerUid,
+        callerData,
+        branchId: sData.destinationBranchId,
+        nowIso,
+        reason: cleanNotes || 'Recepción física confirmada en agencia de destino.',
+        newValues: { receivedPackages: recPkg, expectedPackages: expectedPkg, condition, hasDiscrepancy },
+      })),
+    }
+
+    if (hasDiscrepancy) {
+      shipmentUpdate.incidentNotes = cleanNotes
+    }
+
+    // 3. ESCRITURAS ATÓMICAS
+    transaction.update(shipmentRef, shipmentUpdate)
+
+    transaction.set(shipmentRef.collection('status_logs').doc(), {
+      status: newStatus,
+      previousStatus: sData.status,
+      receivedPackages: recPkg,
+      expectedPackages: expectedPkg,
+      condition,
+      hasDiscrepancy,
+      operatorUid: callerUid,
+      operatorName: callerData.fullName || 'Operador',
+      branchId: sData.destinationBranchId,
+      note: statusNote,
+      createdAt: now,
+      createdAtIso: nowIso,
+    })
+
+    // Conciliar manifiesto histórico sin fingir aceptación previa de custodia
+    if (manifestRef && manifestData && (manifestData.status === 'dispatched' || manifestData.status === 'in_transit')) {
+      const previouslyReceived = new Set(Array.isArray(manifestData.receivedShipmentIds) ? manifestData.receivedShipmentIds : [])
+      previouslyReceived.add(shipmentSnap.id)
+      const allSiblingsReceived = siblingShipmentSnaps.every((snap) => {
+        if (!snap.exists) return true
+        const st = snap.data()?.status
+        return ['received_at_dest', 'partially_received', 'incident_investigation', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered', 'cancelled', 'returned'].includes(st)
+      })
+      const manifestUpdate = {
+        receivedShipmentIds: FieldValue.arrayUnion(shipmentSnap.id),
+        updatedAt: now,
+      }
+      if (hasDiscrepancy) {
+        manifestUpdate.discrepancies = FieldValue.arrayUnion({
+          shipmentId: shipmentSnap.id,
+          trackingCode,
+          issueType: condition === 'good' ? (recPkg < expectedPkg ? 'missing' : 'excess') : condition,
+          expectedPackages: expectedPkg,
+          receivedPackages: recPkg,
+          notes: cleanNotes,
+          reportedAt: nowIso,
+          reportedByUid: callerUid,
+        })
+      }
+      if (allSiblingsReceived) {
+        manifestUpdate.status = 'received'
+        manifestUpdate.receivedAt = now
+        manifestUpdate.receivedAtIso = nowIso
+        manifestUpdate.receivedByUid = callerUid
+        manifestUpdate.receivedByName = callerData.fullName || 'Operador'
+        manifestUpdate.reconciledViaDirectReception = true
+      }
+      transaction.update(manifestRef, manifestUpdate)
+    }
+
+    if (notificationSnap.exists) {
+      transaction.update(notificationRef, {
+        status: newStatus,
+        receivedAtIso: nowIso,
+        readByUids: FieldValue.arrayUnion(callerUid),
+      })
+    }
+
+    transaction.set(db.collection('audit_logs').doc(), {
+      entityType: 'shipment',
+      entityId: shipmentSnap.id,
+      action: 'receive_shipment_at_destination',
+      performedByUid: callerUid,
+      performedByName: callerData.fullName || 'Operador',
+      details: {
+        trackingCode,
+        originBranchId: sData.originBranchId,
+        destinationBranchId: sData.destinationBranchId,
+        previousStatus: sData.status,
+        newStatus,
+        expectedPackages: expectedPkg,
+        receivedPackages: recPkg,
+        condition,
+        hasDiscrepancy,
+        manifestReconciled: Boolean(manifestData),
+      },
+      timestamp: now,
+    })
+
+    return {
+      success: true,
+      shipmentId: shipmentSnap.id,
+      trackingCode,
+      status: newStatus,
+      receivedPackages: recPkg,
+      expectedPackages: expectedPkg,
+      condition,
+      hasDiscrepancy,
+      receivedAtIso: nowIso,
+    }
+  })
+})
+
+/**
  * Cloud Function Callable para asignar físicamente una encomienda a un estante y módulo de almacén.
  * Valida estado de recepción formal, existencia dinámica de estante y módulo, y trazabilidad física.
  */

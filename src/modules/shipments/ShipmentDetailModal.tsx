@@ -19,10 +19,17 @@ import {
   AlertCircle,
   AlertTriangle,
   Save,
+  PackageCheck,
+  Settings,
 } from 'lucide-react'
 import type { Shipment, UserProfile } from '../../types'
 import { formatStorageLocation } from '../../utils/storageLocation.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine'
+import {
+  getFriendlyShipmentStatusLabel,
+  isShipmentPendingDestinationReception,
+  isShipmentReadyForCounterDelivery,
+} from '../../domain/shipmentValidation.ts'
 import { printShipmentGuidePdf, printDeliveryProofPdf } from '../../services/pdfService'
 import { printEngine } from '../../services/printing/printEngineService'
 import { cancelShipmentThroughBackend, updateShipmentThroughBackend } from '../../services/shipmentService'
@@ -39,6 +46,7 @@ interface ShipmentDetailModalProps {
   currentUser: UserProfile
   currentBranchId: string
   onShipmentUpdated?: (updated: Shipment) => void
+  onReceiveShipment?: (shipment: Shipment) => void
   onDeliverShipment?: (shipment: Shipment) => void
 }
 
@@ -56,9 +64,11 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   currentUser,
   currentBranchId,
   onShipmentUpdated,
+  onReceiveShipment,
   onDeliverShipment,
 }) => {
   const [activeTab, setActiveTab] = useState<'info' | 'history' | 'edit' | 'incidents' | 'contacts'>('info')
+  const [showTechnicalPanel, setShowTechnicalPanel] = useState(false)
   const [incidentType, setIncidentType] = useState<ReportedIncidentType>('damaged')
   const [incidentDesc, setIncidentDesc] = useState('')
   const [incidentResponsible, setIncidentResponsible] = useState('')
@@ -167,8 +177,13 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   const isPostDispatch = ['dispatched', 'in_transit', 'received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered'].includes(shipment.status)
   const isDelivered = shipment.status === 'delivered'
   const canEdit = isOperationalAdmin(currentUser) || currentUser.role === 'encargado_agencia' || (!isDelivered && currentUser.role === 'secretaria' && (isOriginBranch || isDestBranch))
-  const canDeliver = !isDelivered && ['received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery'].includes(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser))
+  const canReceive = isShipmentPendingDestinationReception(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser)) && isDestBranch
+  const canDeliver = !isDelivered && isShipmentReadyForCounterDelivery(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser))
   const canCancel = !isPaid && ['received', 'pending_dispatch'].includes(shipment.status) && (isOperationalAdmin(currentUser) || isOriginBranch)
+  const friendlyStatus = getFriendlyShipmentStatusLabel(shipment.status, {
+    isOrigin: currentBranchId === shipment.originBranchId,
+    isDestination: currentBranchId === shipment.destinationBranchId,
+  })
 
   const dateFormatted = shipment.createdAtIso
     ? new Date(shipment.createdAtIso).toLocaleString('es-BO', {
@@ -325,13 +340,13 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 <span className="font-mono text-lg font-black tracking-wider text-[#facc15]">
                   {shipment.trackingCode}
                 </span>
-                <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
                   shipment.status === 'delivered' ? 'bg-emerald-100 text-emerald-900' :
-                  shipment.status === 'in_transit' ? 'bg-blue-100 text-blue-900' :
+                  isShipmentPendingDestinationReception(shipment.status) ? 'bg-amber-100 text-amber-900' :
                   shipment.status === 'stored' ? 'bg-purple-100 text-purple-900' :
-                  'bg-amber-100 text-amber-900'
+                  'bg-blue-100 text-blue-900'
                 }`}>
-                  {shipment.status.replace(/_/g, ' ')}
+                  {friendlyStatus}
                 </span>
               </div>
               <p className="text-xs text-emerald-200">
@@ -349,67 +364,33 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
           </button>
         </div>
 
-        {/* Barra de pestañas secundarias */}
-        <div className="bg-slate-100 px-5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1">
+        {/* Barra de pestañas: principal limpia + controles técnicos secundarios */}
+        <div className="bg-slate-100 px-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('info')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
+              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                 activeTab === 'info'
                   ? 'border-[#064e3b] text-[#064e3b] bg-white'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Detalles del Envío</span>
+              <span>Resumen de la encomienda</span>
             </button>
-            {!localTransfer && <button
-              type="button"
-              onClick={() => setActiveTab('contacts')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${activeTab === 'contacts' ? 'border-[#064e3b] text-[#064e3b] bg-white' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
-            >
-              <Phone className="w-3.5 h-3.5" />
-              <span>Seguimiento del destinatario ({contacts.length})</span>
-            </button>}
             <button
               type="button"
-              onClick={() => setActiveTab('history')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
-                activeTab === 'history'
-                  ? 'border-[#064e3b] text-[#064e3b] bg-white'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              onClick={() => setShowTechnicalPanel(v => !v)}
+              className={`px-3 py-2 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${
+                showTechnicalPanel || activeTab !== 'info'
+                  ? 'bg-slate-200 text-slate-900'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'
               }`}
             >
-              <History className="w-3.5 h-3.5" />
-              <span>Auditoría & Trazabilidad ({shipment.auditHistory?.length || 0})</span>
+              <Settings className="w-3.5 h-3.5" />
+              <span>Opciones administrativas y técnicas</span>
             </button>
-            {!localTransfer && <button
-              type="button"
-              onClick={() => setActiveTab('incidents')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
-                activeTab === 'incidents'
-                  ? 'border-[#064e3b] text-[#064e3b] bg-white'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              <span>Incidencias & Rezagos</span>
-            </button>}
-            {!localTransfer && canEdit && (
-              <button
-                type="button"
-                onClick={handleStartEdit}
-                className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
-                  activeTab === 'edit'
-                    ? 'border-[#064e3b] text-[#064e3b] bg-white'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>Editar Encomienda</span>
-              </button>
-            )}
           </div>
 
           <span className="text-[11px] text-slate-500 font-mono hidden sm:inline">
@@ -417,113 +398,191 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
           </span>
         </div>
 
+        {(showTechnicalPanel || activeTab !== 'info') && (
+          <div className="bg-slate-50 px-5 py-1.5 border-b border-slate-200 flex flex-wrap items-center gap-1.5 shrink-0">
+            {!localTransfer && <button
+              type="button"
+              onClick={() => setActiveTab('contacts')}
+              className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${activeTab === 'contacts' ? 'bg-[#064e3b] text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'}`}
+            >
+              <Phone className="w-3 h-3" />
+              <span>Seguimiento ({contacts.length})</span>
+            </button>}
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${
+                activeTab === 'history'
+                  ? 'bg-[#064e3b] text-white'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <History className="w-3 h-3" />
+              <span>Auditoría ({shipment.auditHistory?.length || 0})</span>
+            </button>
+            {!localTransfer && <button
+              type="button"
+              onClick={() => setActiveTab('incidents')}
+              className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${
+                activeTab === 'incidents'
+                  ? 'bg-[#064e3b] text-white'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3 text-amber-600" />
+              <span>Incidencias</span>
+            </button>}
+            {!localTransfer && canEdit && (
+              <button
+                type="button"
+                onClick={handleStartEdit}
+                className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${
+                  activeTab === 'edit'
+                    ? 'bg-[#064e3b] text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Edit3 className="w-3 h-3" />
+                <span>Editar / Rectificar</span>
+              </button>
+            )}
+            {!localTransfer && canCancel && (
+              <button
+                type="button"
+                onClick={() => { setCancellationError(null); setShowCancelDialog(true) }}
+                className="px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-lg font-bold text-[11px]"
+              >
+                Anular guía
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Contenido scrolleable */}
-        <div className="p-5 overflow-y-auto space-y-5 text-xs flex-1">
-          {/* TAB 1: DETALLES */}
+        <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+          {/* TAB 1: RESUMEN PRIORITARIO (1–8) */}
           {activeTab === 'info' && (localTransfer || transfer)}
           {activeTab === 'info' && (
-            <div className="space-y-4">
-              {/* Tarjeta de Ruta y Precio */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Ruta y Servicio
-                  </span>
-                  <div className="flex items-center gap-2 text-sm font-black text-slate-800">
-                    <MapPin className="w-4 h-4 text-[#064e3b]" />
-                    <span>{shipment.originCity}</span>
-                    <span className="text-slate-400 font-normal">➔</span>
-                    <span>{shipment.destinationCity}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600">
-                    Modalidad: <strong className="text-slate-800">{shipment.deliveryType === 'home' ? '🏠 Entrega a Domicilio' : '🏢 Retiro en Ventanilla'}</strong>
-                  </p>
-                  {shipment.deliveryType === 'home' && shipment.deliveryAddress && (
-                    <p className="text-[11px] text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 font-medium">
-                      Dirección: {shipment.deliveryAddress}
-                    </p>
-                  )}
+            <div className="space-y-3.5">
+              {/* 1. Estado actual y acción contextual principal */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">1. Estado actual</span>
+                  <div className="text-sm font-black text-[#064e3b]">{friendlyStatus}</div>
                 </div>
-
-                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 space-y-1 text-right">
-                  <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-                    Precio y Condición Financiera
-                  </span>
-                  <div className="text-2xl font-black text-[#064e3b] font-mono">
-                    {formatCurrencyBob(shipment.finalAmountCents, true)}
-                  </div>
-                  <div className="flex items-center justify-end gap-1.5">
-                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-                      isPaid ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-100 text-amber-800 border border-amber-300'
-                    }`}>
-                      {isPaid ? `PAGADO (${shipment.paymentMethod || 'Efectivo'})` : 'POR COBRAR (COD)'}
-                    </span>
-                    {shipment.isPriceAdjusted && (
-                      <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded border border-blue-200">
-                        Tarifa Acordada
-                      </span>
-                    )}
-                  </div>
-                  {shipment.suggestedAmountCents && shipment.suggestedAmountCents !== shipment.finalAmountCents && (
-                    <p className="text-[10px] text-slate-500">
-                      Tarifa sugerida de tabla: {formatCurrencyBob(shipment.suggestedAmountCents, true)}
-                    </p>
+                <div className="flex flex-wrap gap-2">
+                  {!localTransfer && canReceive && onReceiveShipment && (
+                    <button
+                      type="button"
+                      onClick={() => onReceiveShipment(shipment)}
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow flex items-center gap-1.5"
+                    >
+                      <PackageCheck className="w-4 h-4 text-[#facc15]" />
+                      RECIBIDO
+                    </button>
                   )}
-                  {shipment.priceAdjustmentReason && (
-                    <p className="text-[10px] text-slate-600 italic">
-                      Motivo: "{shipment.priceAdjustmentReason}"
-                    </p>
+                  {!localTransfer && canDeliver && onDeliverShipment && (
+                    <button
+                      type="button"
+                      onClick={() => onDeliverShipment(shipment)}
+                      className="px-4 py-2 rounded-xl bg-[#064e3b] hover:bg-emerald-900 text-[#facc15] text-xs font-extrabold shadow flex items-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      ENTREGAR
+                    </button>
                   )}
                 </div>
               </div>
 
-              {/* Remitente y Destinatario */}
+              {/* 2. Origen y destino */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  2. Origen y destino
+                </span>
+                <div className="flex items-center gap-2 text-sm font-black text-slate-800">
+                  <MapPin className="w-4 h-4 text-[#064e3b]" />
+                  <span>{shipment.originCity}</span>
+                  <span className="text-slate-400 font-normal">→</span>
+                  <span>{shipment.destinationCity}</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Modalidad: <strong className="text-slate-800">{shipment.deliveryType === 'home' ? 'Entrega a domicilio' : shipment.deliveryType === 'direct_driver' ? 'Entrega por conductor (histórica)' : 'Retiro en agencia'}</strong>
+                </p>
+                {shipment.deliveryType === 'home' && shipment.deliveryAddress && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 font-medium">
+                    Dirección: {shipment.deliveryAddress}
+                  </p>
+                )}
+              </div>
+
+              {/* 3. Remitente y destinatario */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                  <div className="flex items-center gap-1.5 text-[#064e3b] font-bold text-xs uppercase tracking-wide">
+                  <div className="flex items-center gap-1.5 text-[#064e3b] font-bold text-[10px] uppercase tracking-wider">
                     <User className="w-3.5 h-3.5" />
-                    <span>Remitente</span>
+                    <span>3. Remitente</span>
                   </div>
                   <p className="text-sm font-bold text-slate-800">{shipment.sender.name}</p>
-                  <p className="text-slate-600 flex items-center gap-1">
-                    <Phone className="w-3 h-3 text-slate-400" />
-                    <span>{shipment.sender.phone}</span>
-                  </p>
                   {shipment.sender.docNumber && (
-                    <p className="text-[11px] text-slate-500 font-mono">
+                    <p className="text-[11px] text-slate-600 font-mono">
                       {shipment.sender.docType || 'CI'}: {shipment.sender.docNumber}
                     </p>
                   )}
+                  <p className="text-slate-600 flex items-center gap-1 text-[11px]">
+                    <Phone className="w-3 h-3 text-slate-400" />
+                    <span>{shipment.sender.phone || 'Sin teléfono registrado'}</span>
+                  </p>
                 </div>
 
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                  <div className="flex items-center gap-1.5 text-[#064e3b] font-bold text-xs uppercase tracking-wide">
+                  <div className="flex items-center gap-1.5 text-[#064e3b] font-bold text-[10px] uppercase tracking-wider">
                     <User className="w-3.5 h-3.5" />
-                    <span>Destinatario</span>
+                    <span>3. Destinatario</span>
                   </div>
                   <p className="text-sm font-bold text-slate-800">{shipment.recipient.name}</p>
-                  <p className="text-slate-600 flex items-center gap-1">
-                    <Phone className="w-3 h-3 text-slate-400" />
-                    <span>{shipment.recipient.phone}</span>
-                  </p>
                   {shipment.recipient.docNumber && (
-                    <p className="text-[11px] text-slate-500 font-mono">
+                    <p className="text-[11px] text-slate-600 font-mono">
                       {shipment.recipient.docType || 'CI'}: {shipment.recipient.docNumber}
                     </p>
                   )}
+                  <p className="text-slate-600 flex items-center gap-1 text-[11px]">
+                    <Phone className="w-3 h-3 text-slate-400" />
+                    <span>{shipment.recipient.phone || 'Sin teléfono registrado'}</span>
+                  </p>
                 </div>
               </div>
 
-              {/* Bultos y Mercadería */}
+              {/* 4. Móvil, placa y conductor */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  4. Móvil, placa y conductor
+                </span>
+                {shipment.assignedVehicle ? (
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                      <Truck className="w-4 h-4 text-[#064e3b]" />
+                      <span>Móvil {shipment.assignedVehicle.mobileNumber} · Placa <span className="font-mono">{shipment.assignedVehicle.vehiclePlate}</span></span>
+                    </p>
+                    <p className="text-slate-700 font-semibold">Conductor: {shipment.assignedVehicle.driverName}</p>
+                    {shipment.assignedVehicle.driverPhone && (
+                      <p className="text-[11px] text-slate-600">Tel. conductor: {shipment.assignedVehicle.driverPhone}</p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-slate-500 italic">Sin móvil ni conductor registrado (guía histórica).</p>
+                )}
+              </div>
+
+              {/* 5. Contenido y bultos */}
               <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm space-y-2">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Contenido Declarado ({shipment.packageCount} bulto(s) • {shipment.totalWeightKg} kg total)
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  5. Contenido y bultos ({shipment.packageCount} bulto(s) • {shipment.totalWeightKg} kg total)
                 </span>
                 <div className="divide-y divide-slate-100">
                   {shipment.items?.map((it, idx) => (
                     <div key={idx} className="py-1.5 flex items-center justify-between text-slate-700">
                       <div>
-                        <span className="font-bold text-slate-800">{it.quantity}x {it.description}</span>
+                        <span className="font-bold text-slate-800">{it.quantity}× {it.description}</span>
                         <span className="text-slate-400 text-[11px] ml-2 font-mono">({it.packaging})</span>
                         {it.handlingNotes && (
                           <p className="text-[11px] text-amber-800 mt-0.5">Nota: {it.handlingNotes}</p>
@@ -535,71 +594,91 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Logística, Almacén y Asignación */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Despacho / Conductor
+              {/* 6. Pago, deuda o saldo */}
+              <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+                    6. Pago, deuda o saldo
                   </span>
-                  {shipment.assignedVehicle ? (
-                    <div className="space-y-0.5">
-                      <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                        <Truck className="w-3.5 h-3.5 text-blue-700" />
-                        <span>Móvil {shipment.assignedVehicle.mobileNumber} • {shipment.assignedVehicle.vehiclePlate}</span>
-                      </p>
-                      <p className="text-slate-600">Chofer: {shipment.assignedVehicle.driverName}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">Manifiesto: {shipment.assignedVehicle.manifestId}</p>
-                    </div>
-                  ) : (
-                    <p className="text-slate-500 italic">No asignado a vehículo aún (en espera de manifiesto).</p>
-                  )}
+                  <span className={`inline-block mt-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded ${
+                    isPaid ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  }`}>
+                    {isPaid ? `PAGADO (${shipment.paymentMethod || 'Efectivo'})` : 'POR PAGAR EN DESTINO (SALDO PENDIENTE)'}
+                  </span>
                 </div>
-
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Almacén de Destino
-                  </span>
-                  {shipment.storageLocation ? (
-                    <div className="space-y-0.5">
-                      <p className="font-bold text-emerald-900 flex items-center gap-1.5">
-                        <Boxes className="w-3.5 h-3.5 text-[#064e3b]" />
-                        <span>
-                          {formatStorageLocation(shipment.storageLocation)}
-                        </span>
-                      </p>
-                      <p className="text-slate-500 text-[10px]">Asignado por: {shipment.storageLocation.storedByName}</p>
+                <div className="text-right">
+                  <div className="text-2xl font-black text-[#064e3b] font-mono">
+                    {formatCurrencyBob(shipment.finalAmountCents, true)}
+                  </div>
+                  {!isPaid && (
+                    <div className="text-[10px] font-bold text-amber-900">
+                      Saldo por cobrar: {formatCurrencyBob(shipment.finalAmountCents, true)}
                     </div>
-                  ) : (
-                    <p className="text-slate-500 italic">Sin ubicación física asignada.</p>
                   )}
                 </div>
               </div>
 
-              {/* Registro de Entrega si está entregada */}
-              {shipment.deliveryRecord && (
-                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-emerald-900 font-bold text-xs uppercase">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                    <span>Constancia de Entrega Conforme</span>
+              {/* 7. Ubicación en almacén (solo si existe) */}
+              {shipment.storageLocation && (
+                <div className="bg-purple-50 p-3.5 rounded-xl border border-purple-200 space-y-0.5">
+                  <span className="text-[10px] font-bold text-purple-800 uppercase tracking-wider block">
+                    7. Ubicación en almacén
+                  </span>
+                  <p className="font-bold text-purple-950 flex items-center gap-1.5">
+                    <Boxes className="w-3.5 h-3.5" />
+                    <span>{formatStorageLocation(shipment.storageLocation)}</span>
+                  </p>
+                  <p className="text-purple-800/80 text-[10px]">Asignado por: {shipment.storageLocation.storedByName}</p>
+                </div>
+              )}
+
+              {/* 8. Historial de recepción y entrega */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  8. Historial de recepción y entrega
+                </span>
+                <div className="space-y-1.5 text-[11px] text-slate-700">
+                  <div>
+                    <strong>Registro en origen ({shipment.originCity}):</strong> {shipment.registeredByName || 'Operador'} · {dateFormatted}
                   </div>
-                  <p className="text-slate-700">
-                    Recibido por: <strong className="text-slate-900">{shipment.deliveryRecord.receivedByName}</strong> (CI: {shipment.deliveryRecord.receivedByDoc || shipment.deliveryRecord.receivedByDocNumber || 'N/A'}) • Relación: {shipment.deliveryRecord.recipientRelationship}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Fecha: {new Date(shipment.deliveryRecord.deliveredAt).toLocaleString('es-BO')} • Entregado por: {shipment.deliveryRecord.deliveredByName}
-                  </p>
-                  {shipment.deliveryRecord.signatureUrl && (
-                    <div className="mt-2">
-                      <span className="text-[10px] font-bold text-slate-500 block mb-1">Firma Digital Capturada:</span>
-                      <img
-                        src={shipment.deliveryRecord.signatureUrl}
-                        alt="Firma del receptor"
-                        className="h-14 bg-white p-1 rounded border border-emerald-300 object-contain"
-                      />
+                  {(shipment.receptionRecord || shipment.arrivedAtIso) ? (
+                    <div className="text-emerald-900">
+                      <strong>Recibido en destino ({shipment.destinationCity}):</strong>{' '}
+                      {shipment.receptionRecord?.receivedByName || 'Personal destino'} ·{' '}
+                      {shipment.receptionRecord?.receivedAtIso || shipment.arrivedAtIso
+                        ? new Date(shipment.receptionRecord?.receivedAtIso || String(shipment.arrivedAtIso)).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })
+                        : 'Confirmado'}
+                      {shipment.receptionRecord ? ` · ${shipment.receptionRecord.receivedPackages}/${shipment.receptionRecord.expectedPackages} bultos` : ''}
+                      {shipment.receptionRecord?.notes ? ` · "${shipment.receptionRecord.notes}"` : ''}
+                    </div>
+                  ) : (
+                    <div className="text-amber-800">
+                      <strong>Recepción en destino:</strong> Pendiente de confirmación física.
+                    </div>
+                  )}
+                  {shipment.deliveryRecord ? (
+                    <div className="pt-1 border-t border-slate-200 space-y-1 text-emerald-900">
+                      <div>
+                        <strong>Entregado a:</strong> {shipment.deliveryRecord.receivedByName} (CI: {shipment.deliveryRecord.receivedByDoc || shipment.deliveryRecord.receivedByDocNumber || 'N/A'}) · {shipment.deliveryRecord.recipientRelationship}
+                      </div>
+                      <div>
+                        <strong>Operador y fecha:</strong> {shipment.deliveryRecord.deliveredByName} · {new Date(shipment.deliveryRecord.deliveredAt).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}
+                      </div>
+                      {shipment.deliveryRecord.signatureUrl && (
+                        <img
+                          src={shipment.deliveryRecord.signatureUrl}
+                          alt="Firma del receptor"
+                          className="h-14 bg-white p-1 rounded border border-emerald-300 object-contain mt-1"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-slate-500">
+                      <strong>Entrega final:</strong> Pendiente.
                     </div>
                   )}
                 </div>
-              )}
+              </div>
             </div>
           )}
 
@@ -1028,8 +1107,15 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {!localTransfer && canCancel && (
-              <button type="button" onClick={() => { setCancellationError(null); setShowCancelDialog(true) }} className="px-3 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl font-bold text-xs">Anular encomienda</button>
+            {!localTransfer && canReceive && onReceiveShipment && (
+              <button
+                type="button"
+                onClick={() => onReceiveShipment(shipment)}
+                className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-black flex items-center gap-1.5 shadow text-xs transition"
+              >
+                <PackageCheck className="w-4 h-4 text-[#facc15]" />
+                <span>RECIBIDO</span>
+              </button>
             )}
             {!localTransfer && canDeliver && (
               <button
@@ -1041,7 +1127,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 className="px-4 py-2 bg-[#064e3b] hover:bg-[#065f46] text-[#facc15] rounded-xl font-black flex items-center gap-1.5 shadow text-xs transition"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>Entregar Encomienda</span>
+                <span>ENTREGAR</span>
               </button>
             )}
             <button
