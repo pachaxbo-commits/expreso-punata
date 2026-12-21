@@ -57,7 +57,7 @@ const GENERIC_REPORTS: ReportType[] = ['members', 'loans', 'fines', 'sports', 'p
 const GENERIC_REPORT_LABELS: Record<string, string> = {
   members: 'Afiliados y obligaciones', loans: 'Préstamos', fines: 'Multas y sanciones',
   sports: 'Deportes y asistencia', physical_inventory: 'Patrimonio y documentos',
-  commissions: 'Comisiones de conductores', consumables: 'Almacén logístico', incidents: 'Incidencias de encomiendas',
+  commissions: 'Comisiones de conductores (histórico)', consumables: 'Almacén logístico', incidents: 'Incidencias de encomiendas',
 }
 const REPORT_OPTIONAL_ALLOWED: Record<string, string[]> = {
   members: ['memberNumber', 'fullName', 'category', 'branchId', 'status'],

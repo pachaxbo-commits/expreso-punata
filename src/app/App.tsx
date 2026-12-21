@@ -44,7 +44,8 @@ import { EXPRESO_PUNATA_LOGO_PATH, EXPRESO_PUNATA_COMPANY, INITIAL_BRANCHES } fr
 import { FixedAssetsView } from '../modules/assets/FixedAssetsView'
 import { WorkersAndExpensesView } from '../modules/workers/WorkersAndExpensesView'
 import { UnionMembersView } from '../modules/union/UnionMembersView.tsx'
-import { canAccessUnionManagement } from './navigation'
+import { canAccessUnionManagement, getDailyNavigationTabIds } from './navigation'
+import { OperationalDriversManagementView } from '../modules/drivers/OperationalDriversManagementView'
 import { AffiliateAccountView } from '../modules/union/AffiliateAccountView.tsx'
 import { subscribeShipmentsByBranch } from '../services/shipmentService'
 import { isEmulatedEnvironment } from '../firebase/config'
@@ -53,13 +54,11 @@ import { ShipmentsManagementView } from '../modules/shipments/ShipmentsManagemen
 import { NewShipmentWizardModal } from '../modules/shipments/NewShipmentWizardModal'
 import { ShipmentDeliveryModal } from '../modules/shipments/ShipmentDeliveryModal'
 import { CashManagementView, CounterCashShift, type CashShiftAvailability } from '../modules/cash/CashManagementView'
-import { DispatchManifestView } from '../modules/dispatch/DispatchManifestView'
 import { StorageManagementView } from '../modules/storage/StorageManagementView'
 import { UserManagementView } from '../modules/users/UserManagementView'
 import { UserProfileModal } from '../modules/users/UserProfileModal'
 import { PrinterOperationsView } from '../modules/admin/printers/PrinterOperationsView.tsx'
 import { viteEnv } from '../config/viteEnv.ts'
-import { DriverCommissionsView } from '../modules/dispatch/DriverCommissionsView'
 import { PassengerTicketsView } from '../modules/tickets/PassengerTicketsView'
 import { ConsumablesManagementView } from '../modules/assets/ConsumablesManagementView'
 import { PhysicalInventoryDocumentsView } from '../modules/assets/PhysicalInventoryDocumentsView'
@@ -78,15 +77,13 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
   const { signOut, currentBranchId, switchBranch, hasRole } = useAuth()
   const simpleTransferEnabled = viteEnv.VITE_SIMPLE_SHIPMENT_TRANSFER === 'true'
   const advancedContingency = viteEnv.VITE_ADVANCED_DISPATCH === 'true'
-  const advancedDispatchVisible = !simpleTransferEnabled || advancedContingency
-  const [counterDispatchOpen, setCounterDispatchOpen] = useState(false)
-  const [requestedTab, setActiveTab] = useState(() => (userProfile.role === 'conductor' ? (simpleTransferEnabled ? 'shipment-custody' : 'manifests') : 'shipments'))
+  const [driversModalOpen, setDriversModalOpen] = useState(false)
+  const [requestedTab, setActiveTab] = useState(() => (userProfile.role === 'conductor' ? (simpleTransferEnabled ? 'shipment-custody' : 'tickets') : 'shipments'))
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try { return window.localStorage.getItem('expreso-sidebar-collapsed') === 'true' } catch { return false }
   })
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
-  const [configSubTab, setConfigSubTab] = useState<'users' | 'general' | 'tariffs' | 'printers'>('users')
-  const [manifestSubTab, setManifestSubTab] = useState<'manifests' | 'commisiones'>('manifests')
+  const [configSubTab, setConfigSubTab] = useState<'users' | 'drivers' | 'general' | 'tariffs' | 'printers'>('users')
   const [assetSubTab, setAssetSubTab] = useState<'fixed' | 'documents' | 'consumables'>('fixed')
   const [unionTutorialSubTab, setUnionTutorialSubTab] = useState('members')
   const [isWizardOpen, setIsWizardOpen] = useState(false)
@@ -189,12 +186,11 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
       uid: userProfile.uid,
       primaryBranchId: userProfile.primaryBranchId,
     },
-    simplifiedTransfer: !advancedDispatchVisible,
+    simplifiedTransfer: true,
     onNavigateToTab: (tabId) => { if (tabs.some(tab => tab.id === tabId)) setActiveTab(tabId) },
     onSetSubTab: (module, subTabId) => {
-      if (module === 'manifests' && (subTabId === 'manifests' || subTabId === 'commisiones')) setManifestSubTab(subTabId)
       if (module === 'assets' && (subTabId === 'fixed' || subTabId === 'documents' || subTabId === 'consumables')) setAssetSubTab(subTabId)
-      if (module === 'config' && (subTabId === 'users' || subTabId === 'general' || subTabId === 'tariffs' || subTabId === 'printers')) setConfigSubTab(subTabId)
+      if (module === 'config' && (subTabId === 'users' || subTabId === 'drivers' || subTabId === 'general' || subTabId === 'tariffs' || subTabId === 'printers')) setConfigSubTab(subTabId)
       if (module === 'dues') setUnionTutorialSubTab(subTabId)
     },
     onOpenModalContext: (modalId, wizardStep) => {
@@ -252,25 +248,27 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
   })
 
   // Pestañas filtradas por rol del usuario (RBAC en interfaz)
+  // Retirados de la operación cotidiana: Despachos y Ruta (manifests) y Comisiones de conductores (commissions)
+  const dailyTabIds = new Set(getDailyNavigationTabIds(userProfile.role, {
+    commissionAdministrationApproved: userProfile.commissionAdministrationApproved,
+    isOperationalAdminUser: isOperationalAdmin(userProfile),
+  }))
   const tabs = [
     { id: 'shipment-custody', label: 'Encomiendas asignadas', icon: Package, visible: simpleTransferEnabled && userProfile.role === 'conductor' },
-    { id: 'tickets', label: userProfile.role === 'conductor' ? 'Validar pasajes' : 'Pasajes', icon: Ticket, visible: hasRole(['secretaria', 'encargado_agencia', 'directiva_admin', 'tesoreria', 'conductor']) },
-    { id: 'shipments', label: 'Encomiendas', icon: Package, visible: hasRole(['secretaria', 'encargado_agencia', 'directiva_admin']) },
-    { id: 'storage', label: 'Módulos de Almacén', icon: Boxes, visible: hasRole(['secretaria', 'encargado_agencia', 'directiva_admin']) },
-    { id: 'manifests', label: 'Despachos y Ruta', icon: Truck, visible: advancedDispatchVisible && hasRole(['secretaria', 'encargado_agencia', 'directiva_admin', 'conductor']) },
-    { id: 'branch-commissions', label: 'Devengos de la agencia', icon: Coins, visible: userProfile.role === 'afiliado_admin' && !isOperationalAdmin(userProfile) && userProfile.commissionAdministrationApproved === true },
-    { id: 'commissions', label: 'Comisiones de conductores', icon: Coins, visible: simpleTransferEnabled && hasRole(['directiva_admin']) },
-    { id: 'cash', label: 'Caja del Turno', icon: Wallet, visible: hasRole(['secretaria', 'encargado_agencia', 'tesoreria', 'directiva_admin']) },
-    { id: 'dues', label: 'Afiliados & Aportes', icon: Users, visible: canAccessUnionManagement(userProfile.role) },
-    { id: 'sports-fines', label: 'Multas', icon: AlertTriangle, visible: hasRole(['secretaria']) },
-    { id: 'affiliate-operations', label: 'Consultas', icon: BarChart3, visible: userProfile.role === 'afiliado' },
-    { id: 'my-account', label: 'Mi cuenta', icon: UserCircle, visible: hasRole(['afiliado']) },
-    { id: 'workers', label: 'Personal & Gastos', icon: Briefcase, visible: hasRole(['directiva_admin', 'tesoreria', 'encargado_agencia']) },
-    { id: 'assets', label: 'Inventario / Bienes Fijos', icon: Building2, visible: hasRole(['encargado_agencia', 'directiva_admin', 'tesoreria']) },
-    { id: 'reports', label: userProfile.role === 'secretaria' ? 'Reporte del día' : 'Reportes & Estadísticas', icon: BarChart3, visible: hasRole(['secretaria', 'encargado_agencia', 'tesoreria', 'directiva_admin', 'conductor']) },
-    { id: 'config', label: 'Configuración', icon: Settings, visible: hasRole(['directiva_admin']) },
-  ].filter(t => t.visible && (userProfile.role !== 'secretaria' ||
-    ['shipments', 'tickets', 'storage', 'manifests', 'cash', 'dues', 'sports-fines', 'reports'].includes(t.id)))
+    { id: 'tickets', label: userProfile.role === 'conductor' ? 'Validar pasajes' : 'Pasajes', icon: Ticket, visible: dailyTabIds.has('tickets') },
+    { id: 'shipments', label: 'Encomiendas', icon: Package, visible: dailyTabIds.has('shipments') },
+    { id: 'storage', label: 'Módulos de Almacén', icon: Boxes, visible: dailyTabIds.has('storage') },
+    { id: 'branch-commissions', label: 'Devengos de la agencia', icon: Coins, visible: dailyTabIds.has('branch-commissions') },
+    { id: 'cash', label: 'Caja del Turno', icon: Wallet, visible: dailyTabIds.has('cash') },
+    { id: 'dues', label: 'Afiliados & Aportes', icon: Users, visible: dailyTabIds.has('dues') && canAccessUnionManagement(userProfile.role) },
+    { id: 'sports-fines', label: 'Multas', icon: AlertTriangle, visible: dailyTabIds.has('sports-fines') },
+    { id: 'affiliate-operations', label: 'Consultas', icon: BarChart3, visible: dailyTabIds.has('affiliate-operations') },
+    { id: 'my-account', label: 'Mi cuenta', icon: UserCircle, visible: dailyTabIds.has('my-account') },
+    { id: 'workers', label: 'Personal & Gastos', icon: Briefcase, visible: dailyTabIds.has('workers') },
+    { id: 'assets', label: 'Inventario / Bienes Fijos', icon: Building2, visible: dailyTabIds.has('assets') },
+    { id: 'reports', label: userProfile.role === 'secretaria' ? 'Historial y Reporte' : 'Reportes & Estadísticas', icon: BarChart3, visible: dailyTabIds.has('reports') },
+    { id: 'config', label: 'Configuración', icon: Settings, visible: dailyTabIds.has('config') },
+  ].filter(t => t.visible)
 
   const activeTab = tabs.some(tab => tab.id === requestedTab) ? requestedTab : tabs[0]?.id
 
@@ -505,18 +503,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
           />
         )}
 
-        {activeTab === 'shipments' && userProfile.role === 'secretaria' && !simpleTransferEnabled && (
-          <section className="mb-4 rounded-xl border bg-white p-3">
-            <button type="button" aria-expanded={counterDispatchOpen} onClick={() => setCounterDispatchOpen(open => !open)}
-              className="rounded-lg border px-3 py-2 text-sm font-semibold text-emerald-900">
-              {counterDispatchOpen ? 'Ocultar despacho por manifiesto' : 'Despacho por manifiesto'}
-            </button>
-            {counterDispatchOpen && <DispatchManifestView
-              currentUser={userProfile} currentBranch={currentBranch} shipments={displayedShipments} />}
-          </section>
-        )}
-
-        {/* PESTAÑA 1: ENCOMIENDAS (VENTANILLA DEFINITIVA REDISEÑADA) */}
+        {/* PESTAÑA 1: ENCOMIENDAS (VENTANILLA SIMPLIFICADA) */}
         {activeTab === 'shipments' && (
           <ShipmentsManagementView
             simpleTransferEnabled={simpleTransferEnabled}
@@ -524,6 +511,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
             currentUser={userProfile}
             currentBranch={currentBranch}
             onOpenNewWizard={() => requestNewShipment()}
+            onOpenDrivers={() => setDriversModalOpen(true)}
             onOpenDeliveryModal={(target) => {
               setDeliveryTargetShipment(target || null)
               setIsDeliveryModalOpen(true)
@@ -534,6 +522,27 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
             backendConnected={backendConnected}
             isCloudEnvironment={!isEmulatedEnvironment}
           />
+        )}
+
+        {driversModalOpen && (
+          <div className="fixed inset-0 z-[65] flex items-start justify-center overflow-y-auto bg-slate-900/70 backdrop-blur-sm p-3 sm:p-6">
+            <div className="w-full max-w-5xl rounded-2xl bg-slate-50 shadow-2xl border border-slate-200 overflow-hidden">
+              <div className="bg-[#064e3b] text-white px-5 py-3 flex items-center justify-between">
+                <h2 className="text-sm font-extrabold">Directorio de Conductores y Móviles</h2>
+                <button
+                  type="button"
+                  onClick={() => setDriversModalOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-emerald-800 text-emerald-100 hover:text-white"
+                  aria-label="Cerrar directorio de conductores"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4">
+                <OperationalDriversManagementView currentUser={userProfile} currentBranchId={currentBranch.id} />
+              </div>
+            </div>
+          </div>
         )}
 
             {cashGateDialog && (
@@ -639,52 +648,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
         )}
 
         {activeTab === 'branch-commissions' && <BranchCommissionView key={currentBranch.id} branchId={currentBranch.id} />}
-        {activeTab === 'commissions' && tabs.some(tab => tab.id === 'commissions') && (
-          <DriverCommissionsView currentUser={userProfile} currentBranch={currentBranch} />
-        )}
-        {activeTab === 'manifests' && advancedDispatchVisible && (
-          <div className="space-y-4">
-            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm flex flex-wrap gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setManifestSubTab('manifests')}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
-                  manifestSubTab === 'manifests'
-                    ? 'bg-[#064e3b] text-white shadow'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Truck className="w-4 h-4" />
-                <span>Manifiestos y Despacho</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setManifestSubTab('commisiones')}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
-                  manifestSubTab === 'commisiones'
-                    ? 'bg-[#064e3b] text-white shadow'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Coins className="w-4 h-4" />
-                <span>Comisiones de Choferes</span>
-              </button>
-            </div>
-
-            {manifestSubTab === 'manifests' ? (
-              <DispatchManifestView
-                currentUser={userProfile}
-                currentBranch={currentBranch}
-                shipments={displayedShipments}
-              />
-            ) : (
-              <DriverCommissionsView
-                currentUser={userProfile}
-                currentBranch={currentBranch}
-              />
-            )}
-          </div>
-        )}
 
         {/* PESTAÑA 4: CAJA DEL TURNO */}
         {activeTab === 'cash' && (
@@ -812,6 +775,19 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
 
               <button
                 type="button"
+                onClick={() => setConfigSubTab('drivers')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
+                  configSubTab === 'drivers'
+                    ? 'bg-[#064e3b] text-white shadow'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                <span>Conductores y Móviles</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setConfigSubTab('general')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-bold transition ${
                   configSubTab === 'general'
@@ -833,7 +809,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
                 }`}
               >
                 <Wallet className="w-4 h-4" />
-                <span>Tarifas y comisiones</span>
+                <span>Tarifas y aportes</span>
               </button>
 
               <button
@@ -852,6 +828,13 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
 
             {/* Contenido de cada subpestaña */}
             {configSubTab === 'users' && <UserManagementView />}
+
+            {configSubTab === 'drivers' && (
+              <OperationalDriversManagementView
+                currentUser={userProfile}
+                currentBranchId={currentBranchId}
+              />
+            )}
 
             {configSubTab === 'general' && (
               <div className="space-y-4">
