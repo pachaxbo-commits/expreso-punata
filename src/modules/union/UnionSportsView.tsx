@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, RefreshCw, ShieldCheck, UserCheck, UserX } from 'lucide-react'
+import { CalendarDays, Check, RefreshCw, ShieldCheck, UserCheck, UserX } from 'lucide-react'
 import type { UnionMember, UnionSportsAttendance, UnionSportsEvent } from '../../types/index.ts'
 import {
   completeUnionSportsEventThroughBackend,
@@ -11,6 +11,7 @@ import {
 } from '../../services/unionService.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { readableError } from '../../utils/readableError.ts'
+import { memberMatchesSearch, unionCard, unionField, unionLabel, unionPrimary } from './UnionFormUi.tsx'
 
 const attendanceLabels: Record<UnionSportsAttendance, string> = {
   pending: 'Pendiente de control', present: 'Presente', late: 'Tardanza', absent: 'Ausente', exempt: 'Exento autorizado',
@@ -35,8 +36,11 @@ export const UnionSportsView: React.FC<{
   const [dateFilter, setDateFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [justificationReasons, setJustificationReasons] = useState<Record<string, string>>({})
+  const [memberSearch, setMemberSearch] = useState('')
+  const [attendancePending, setAttendancePending] = useState<{ event: UnionSportsEvent; memberId: string; attendance: UnionSportsAttendance } | null>(null)
   const [form, setForm] = useState({ date: '', scheduledTime: '09:00', activityName: '', place: '', notes: '', memberIds: [] as string[] })
   const createOperationRef = useRef<{ fingerprint: string; key: string } | null>(null)
+  const visibleMembers = members.filter((member) => member.status === 'active' && memberMatchesSearch(member, memberSearch))
 
   const reload = useCallback(async () => {
     setLoading(true); setError('')
@@ -61,6 +65,7 @@ export const UnionSportsView: React.FC<{
       await createUnionSportsEventThroughBackend({ ...form, idempotencyKey: createOperationRef.current.key })
       setNotice('Jornada creada y afiliados convocados. La asistencia quedó pendiente de control.')
       setForm((current) => ({ ...current, activityName: '', place: '', notes: '', memberIds: [] }))
+      setMemberSearch('')
       createOperationRef.current = null
       await reload()
     } catch (e: unknown) { setError(readableError(e, 'No se pudo crear la jornada.')) }
@@ -114,15 +119,32 @@ export const UnionSportsView: React.FC<{
   }
 
   return <div className="space-y-4">
-    {canManage && <form onSubmit={(event) => void createEvent(event)} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 lg:grid-cols-4">
-      <h3 className="text-sm font-extrabold text-emerald-900 md:col-span-2 lg:col-span-4">Crear jornada deportiva</h3>
-      <label className="text-xs font-bold">Fecha<input required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full rounded-lg border p-2" /></label>
-      <label className="text-xs font-bold">Hora programada<input required type="time" value={form.scheduledTime} onChange={(e) => setForm({ ...form, scheduledTime: e.target.value })} className="mt-1 w-full rounded-lg border p-2" /></label>
-      <label className="text-xs font-bold">Actividad<input required maxLength={200} value={form.activityName} onChange={(e) => setForm({ ...form, activityName: e.target.value })} className="mt-1 w-full rounded-lg border p-2" placeholder="Ej. Campeonato de fútbol" /></label>
-      <label className="text-xs font-bold">Lugar (opcional)<input maxLength={300} value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })} className="mt-1 w-full rounded-lg border p-2" /></label>
-      <label className="text-xs font-bold md:col-span-2">Afiliados convocados<select required multiple value={form.memberIds} onChange={(e) => setForm({ ...form, memberIds: Array.from(e.target.selectedOptions, (option) => option.value) })} className="mt-1 h-32 w-full rounded-lg border p-2">{members.filter((member) => member.status === 'active').map((member) => <option key={member.id} value={member.id}>{member.memberNumber} · {member.fullName}</option>)}</select><span className="mt-1 block font-normal text-slate-500">Usa Ctrl/Cmd para elegir varios afiliados. Solo las personas convocadas tendrán control de asistencia.</span></label>
-      <label className="text-xs font-bold md:col-span-2">Observaciones<textarea maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 w-full rounded-lg border p-2" /></label>
-      <button disabled={saving || form.memberIds.length === 0} className="rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{saving ? 'Guardando…' : 'Crear y convocar'}</button>
+    {canManage && <form onSubmit={(event) => void createEvent(event)} className={unionCard + ' space-y-4'}>
+      <div><h3 className="text-lg font-extrabold text-emerald-950">Crear jornada deportiva</h3><p className="text-sm text-slate-600">Los campos con * son obligatorios.</p></div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <label className={unionLabel}>Fecha *<input required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={unionField} /></label>
+        <label className={unionLabel}>Hora programada *<input required type="time" value={form.scheduledTime} onChange={(e) => setForm({ ...form, scheduledTime: e.target.value })} className={unionField} /></label>
+        <label className={unionLabel}>Actividad *<input required maxLength={200} value={form.activityName} onChange={(e) => setForm({ ...form, activityName: e.target.value })} className={unionField} placeholder="Ej. Campeonato de fútbol" /></label>
+        <label className={unionLabel}>Lugar (opcional)<input maxLength={300} value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })} className={unionField} /></label>
+      </div>
+      <fieldset className="space-y-3 rounded-lg border border-slate-300 p-3">
+        <legend className={unionLabel}>Afiliados convocados *</legend>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className={unionLabel + ' min-w-0 basis-full sm:flex-1 sm:basis-auto'}><span className="sr-only">Buscar afiliados activos</span><input type="search" placeholder="Buscar por nombre o código" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} className={unionField} /></label>
+          <button type="button" onClick={() => setForm((current) => ({ ...current, memberIds: Array.from(new Set([...current.memberIds, ...visibleMembers.map((m) => m.id)])).slice(0, 300) }))} className="rounded-lg border border-emerald-700 px-3 py-2 text-sm font-bold text-emerald-900">Seleccionar todos los resultados</button>
+          <button type="button" onClick={() => setForm((current) => ({ ...current, memberIds: [] }))} className="rounded-lg border border-slate-400 px-3 py-2 text-sm font-bold">Deseleccionar todos</button>
+        </div>
+        <p role="status" className="text-sm font-bold text-emerald-900">{form.memberIds.length} convocados · {visibleMembers.length} resultados</p>
+        <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-300">
+          {visibleMembers.length ? visibleMembers.map((member) => <label key={member.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2 text-sm text-slate-900 hover:bg-emerald-50">
+            <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={form.memberIds.includes(member.id)} disabled={form.memberIds.length >= 300 && !form.memberIds.includes(member.id)}
+              onChange={(e) => setForm((current) => ({ ...current, memberIds: e.target.checked ? [...current.memberIds, member.id] : current.memberIds.filter((id) => id !== member.id) }))} />
+            {member.memberNumber} · {member.fullName}</label>) : <p className="p-3 text-sm text-slate-600">Sin resultados.</p>}
+        </div>
+        <p className="text-xs text-slate-600">Seleccionar resultados añade los visibles hasta un máximo de 300. La búsqueda conserva las selecciones.</p>
+      </fieldset>
+      <label className={unionLabel}>Observaciones (opcional)<textarea maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={unionField} /></label>
+      <button disabled={saving || form.memberIds.length === 0} className={unionPrimary}><Check className="h-4 w-4" />{saving ? 'Guardando…' : 'Crear y convocar'}</button>
     </form>}
 
     <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-3">
@@ -140,7 +162,29 @@ export const UnionSportsView: React.FC<{
         <div className="divide-y divide-slate-100">{event.participants.map((participant) => {
           const key = `${event.id}:${participant.memberId}`
           return <section key={participant.memberId} className="space-y-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><strong className="text-sm">{participant.memberNumber} · {participant.memberName}</strong><p className={`mt-1 text-xs font-bold ${attendanceTone[participant.attendance]}`}>{attendanceLabels[participant.attendance]}</p></div>{canManage && <label className="text-xs font-bold">Asistencia<select disabled={saving || (participant.attendance === 'exempt' && !canDecide)} value={participant.attendance === 'exempt' ? 'exempt' : participant.attendance} onChange={(e) => void setAttendance(event, participant.memberId, e.target.value as UnionSportsAttendance)} className="ml-2 rounded border p-2"><option value="pending">Pendiente de control</option><option value="present">Presente</option><option value="late">Tardanza · Bs {(event.finePolicy?.lateFineCents ?? 5000) / 100}</option><option value="absent">Ausente · Bs {(event.finePolicy?.absentFineCents ?? 10000) / 100}</option>{participant.attendance === 'exempt' && <option value="exempt">Exento autorizado</option>}</select></label>}</div>
+            <div className="space-y-2">
+              <div><strong className="text-sm">{participant.memberNumber} · {participant.memberName}</strong><p className={'mt-1 text-xs font-bold ' + attendanceTone[participant.attendance]}>{attendanceLabels[participant.attendance]}</p></div>
+              {canManage && <div className="flex flex-wrap gap-2" aria-label="Registrar asistencia">
+                {(['present', 'late', 'absent', 'pending'] as UnionSportsAttendance[]).map((attendance) => <button key={attendance} type="button"
+                  aria-pressed={participant.attendance === attendance} disabled={saving || participant.attendance === 'exempt' && !canDecide}
+                  onClick={() => {
+                    if (participant.attendance === attendance) return
+                    if (attendance === 'late' || attendance === 'absent' || participant.attendance === 'late' || participant.attendance === 'absent' || participant.sportsFine)
+                      setAttendancePending({ event, memberId: participant.memberId, attendance })
+                    else void setAttendance(event, participant.memberId, attendance)
+                  }}
+                  className={'rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50 ' + (participant.attendance === attendance ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-slate-400 bg-white text-slate-800 hover:bg-emerald-50')}>
+                  {attendanceLabels[attendance]}</button>)}
+                {participant.attendance === 'exempt' && <span className="rounded-lg bg-blue-100 px-3 py-2 text-xs font-bold text-blue-800">Exento autorizado</span>}
+              </div>}
+              {attendancePending?.event.id === event.id && attendancePending.memberId === participant.memberId && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+                <p>Este cambio puede generar, modificar o anular una multa deportiva. ¿Desea continuar?</p>
+                <div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={saving} className={unionPrimary} onClick={() => {
+                  const pending = attendancePending; setAttendancePending(null)
+                  if (pending) void setAttendance(pending.event, pending.memberId, pending.attendance)
+                }}>Confirmar asistencia</button><button type="button" onClick={() => setAttendancePending(null)} className="rounded-lg border border-slate-400 px-3 py-2">Cancelar</button></div>
+              </div>}
+            </div>
             {participant.sportsFine && <div className={`rounded-lg border p-3 text-xs ${participant.sportsFine.financialReviewRequired ? 'border-red-300 bg-red-50' : 'border-amber-200 bg-amber-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><strong>Multa deportiva {participant.sportsFine.fineNumber}</strong><span>Importe {formatCurrencyBob(participant.sportsFine.amountCents, true)} · Pagado {formatCurrencyBob(participant.sportsFine.paidCents, true)} · Saldo {formatCurrencyBob(participant.sportsFine.balanceCents, true)}</span></div><p className="mt-1">Estado: {participant.sportsFine.status === 'voided' ? 'Anulada por corrección' : participant.sportsFine.status === 'paid' ? 'Pagada' : participant.sportsFine.status === 'partial' ? 'Parcialmente pagada' : 'Pendiente'} · Visible en Multas y en la ficha del afiliado.</p>{participant.sportsFine.financialReviewRequired && <p className="mt-1 font-bold text-red-800">Requiere una decisión financiera autorizada. No se borraron pagos ni movimientos.</p>}</div>}
             {canManage && <details className="rounded-lg border p-3"><summary className="cursor-pointer text-xs font-bold">Registrar justificación deportiva</summary><div className="mt-2 flex flex-col gap-2 sm:flex-row"><input value={justificationReasons[key] || ''} onChange={(e) => setJustificationReasons((current) => ({ ...current, [key]: e.target.value }))} maxLength={1500} placeholder="Motivo de la justificación" className="min-w-0 flex-1 rounded border p-2 text-xs" /><button type="button" disabled={saving} onClick={() => void requestJustification(event, participant.memberId)} className="rounded-lg border border-emerald-700 px-3 py-2 text-xs font-bold text-emerald-800 disabled:opacity-50">Registrar solicitud</button></div></details>}
             {participant.justifications?.map((justification) => <div key={justification.id} className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 text-xs"><div className="flex flex-wrap items-center justify-between gap-2"><strong>Justificación: {justification.reason}</strong><span className="font-bold">{justification.status === 'pending' ? 'Pendiente del Directorio' : justification.status === 'approved' ? 'Aprobada' : 'Rechazada'}</span></div><p className="mt-1 text-slate-600">Registrada {justification.requestDate} por {justification.requestedByName}{justification.decisionByName ? ` · Decidió ${justification.decisionByName} el ${justification.decisionAtIso?.slice(0, 10)}` : ''}{justification.decisionNotes ? ` · ${justification.decisionNotes}` : ''}</p>{canDecide && justification.status === 'pending' && <div className="mt-2 flex gap-2"><button type="button" disabled={saving} onClick={() => void decideJustification(event, participant.memberId, justification.id, 'approved')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 font-bold text-white disabled:opacity-50"><ShieldCheck className="h-3.5 w-3.5" />Aprobar exención</button><button type="button" disabled={saving} onClick={() => void decideJustification(event, participant.memberId, justification.id, 'rejected')} className="inline-flex items-center gap-1 rounded-lg border border-red-300 px-3 py-2 font-bold text-red-800 disabled:opacity-50"><UserX className="h-3.5 w-3.5" />Rechazar</button></div>}</div>)}
