@@ -1,6 +1,6 @@
 import { hasOperationalRole } from '../auth/operationalRoles'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleDollarSign, FileText, Plus, Printer, RefreshCw, Search } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleDollarSign, FileText, Minus, Plus, Printer, RefreshCw, Search } from 'lucide-react'
 import type { Branch, CashShift, UnionMember, UserProfile } from '../../types/index.ts'
 import { formatCurrencyBob, parseBobToCents } from '../../domain/parcelEngine.ts'
 import {
@@ -12,6 +12,8 @@ import {
 } from '../../services/unionService.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
 import { readableError } from '../../utils/readableError.ts'
+import { MemberPicker, unionCard, unionField, unionLabel, unionPrimary } from './UnionFormUi.tsx'
+import { buildLoanSchedulePreview } from './loanSchedulePreview.ts'
 
 interface UnionLoansViewProps {
   members: UnionMember[]
@@ -31,6 +33,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | UnionLoan['status']>('all')
   const [creating, setCreating] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [savingLoan, setSavingLoan] = useState(false)
   const [payingLoanId, setPayingLoanId] = useState<string | null>(null)
   const [savingPayment, setSavingPayment] = useState(false)
@@ -74,6 +77,9 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
     return matchesStatus && matchesSearch
   }), [loans, search, statusFilter])
 
+  const preview = useMemo(() => buildLoanSchedulePreview(parseBobToCents(principalBob) || 0, Number(installmentCount), firstDueDate),
+    [principalBob, installmentCount, firstDueDate])
+
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault()
     if (savingLoan || !memberId) return
@@ -82,12 +88,14 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
     const count = Number(installmentCount)
     if (!Number.isInteger(count) || count < 1 || count > 120) { setError('El número de cuotas debe estar entre 1 y 120.'); return }
     if (!firstDueDate) { setError('Selecciona la fecha de vencimiento de la primera cuota.'); return }
+    if (!reviewing) { setError(''); setReviewing(true); return }
     setSavingLoan(true)
     setError('')
     try {
       const result = await createUnionLoanThroughBackend({ memberId, principalCents: amountCents, installmentCount: count, grantDate, firstDueDate, notes: loanNotes })
       setNotice(`Préstamo ${result.loan.loanNumber} registrado. El otorgamiento no se contabilizó como ingreso.`)
       setCreating(false)
+      setReviewing(false)
       setPrincipalBob(''); setInstallmentCount('1'); setLoanNotes('')
       await loadLoans()
     } catch (err: unknown) {
@@ -136,7 +144,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
       <div><h3 className="text-base font-extrabold text-slate-800">Préstamos internos</h3><p className="mt-1 text-xs text-slate-500">Saldos, vencimientos y cobros asociados a afiliados.</p></div>
       <div className="flex gap-2">
         <button type="button" onClick={() => void loadLoans()} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700"><RefreshCw className="h-4 w-4" />Actualizar</button>
-        {canCreateLoan && <button type="button" onClick={() => { setError(''); setCreating((value) => !value) }} className="flex items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white"><Plus className="h-4 w-4" />Crear préstamo</button>}
+        {canCreateLoan && <button type="button" onClick={() => { setError(''); setReviewing(false); setCreating((value) => !value) }} className={unionPrimary}><Plus className="h-4 w-4" />Crear préstamo</button>}
       </div>
     </div>
 
@@ -147,17 +155,38 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
 
     {completedPayment && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs"><div><strong className="block text-emerald-900">Comprobante generado: {completedPayment.result.payment.receiptNumber}</strong><span>Pago: {formatCurrencyBob(completedPayment.result.payment.amountCents, true)} · Saldo restante: {formatCurrencyBob(completedPayment.result.balanceCents, true)}</span></div><button type="button" onClick={async () => { const doc = printEngine.buildFromUnionLoanPayment(completedPayment.result, completedPayment.loan, members.find((member) => member.id === completedPayment.loan.memberId), currentBranch.id, currentUser.fullName); await printEngine.printDocument(doc) }} className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 font-bold text-white"><Printer className="h-4 w-4" />Imprimir comprobante</button><button type="button" onClick={() => setCompletedPayment(null)} className="rounded-lg border border-emerald-300 px-3 py-2 font-bold text-emerald-900">Cerrar</button></div>}
 
-    {creating && <form onSubmit={handleCreate} className="grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 sm:grid-cols-2 lg:grid-cols-3">
-      <label className="text-xs font-bold text-slate-700">Afiliado beneficiario<select required value={memberId} onChange={(event) => setMemberId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2"><option value="">Seleccionar afiliado</option>{members.map((member) => <option key={member.id} value={member.id}>{member.memberNumber} · {member.fullName}</option>)}</select></label>
-      <label className="text-xs font-bold text-slate-700">Monto original (Bs)<input required inputMode="decimal" placeholder="0,00" value={principalBob} onChange={(event) => setPrincipalBob(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Número de cuotas<input required type="number" min="1" max="120" value={installmentCount} onChange={(event) => setInstallmentCount(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Fecha de otorgamiento<input required type="date" value={grantDate} onChange={(event) => setGrantDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Primer vencimiento<input required type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" /></label>
-      <label className="text-xs font-bold text-slate-700 sm:col-span-2 lg:col-span-1">Observaciones<input maxLength={2000} value={loanNotes} onChange={(event) => setLoanNotes(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" /></label>
-      <p className="text-[11px] text-slate-500 sm:col-span-2 lg:col-span-3">Sin intereses ni recargos. Las diferencias de redondeo se distribuyen en el cronograma para cuadrar exactamente el monto original.</p>
-      <div className="flex gap-2 sm:col-span-2 lg:col-span-3"><button disabled={savingLoan} className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{savingLoan ? 'Guardando…' : 'Guardar préstamo'}</button><button type="button" onClick={() => setCreating(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button></div>
+    {creating && <form onSubmit={handleCreate} onChange={() => setReviewing(false)} className={`${unionCard} space-y-4`}>
+      <div><h3 className="text-lg font-extrabold text-emerald-950">Crear préstamo</h3><p className="text-sm text-slate-600">Los campos con * son obligatorios.</p></div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <MemberPicker label="Afiliado beneficiario" members={members} value={memberId} onChange={(id) => { setMemberId(id); setReviewing(false) }} />
+        <label className={unionLabel}>Monto original (Bs) *<input required inputMode="decimal" placeholder="0,00" value={principalBob} onChange={(event) => setPrincipalBob(event.target.value)} className={`${unionField} font-bold`} /></label>
+        <div><label htmlFor="loan-installment-count" className={unionLabel}>Número de cuotas *</label>
+          <div className="mt-1 flex items-center gap-2">
+            <button type="button" aria-label="Reducir cuotas" disabled={Number(installmentCount) <= 1} onClick={() => { setInstallmentCount(String(Math.max(1, (Number(installmentCount) || 1) - 1))); setReviewing(false) }} className="rounded-lg border border-slate-400 p-2.5 disabled:opacity-40"><Minus className="h-4 w-4" /></button>
+            <input id="loan-installment-count" required type="number" min="1" max="120" value={installmentCount} onChange={(event) => setInstallmentCount(event.target.value)} className={unionField} />
+            <button type="button" aria-label="Aumentar cuotas" disabled={Number(installmentCount) >= 120} onClick={() => { setInstallmentCount(String(Math.min(120, (Number(installmentCount) || 0) + 1))); setReviewing(false) }} className="rounded-lg border border-slate-400 p-2.5 disabled:opacity-40"><Plus className="h-4 w-4" /></button>
+          </div>
+        </div>
+        <label className={unionLabel}>Fecha de otorgamiento *<input required type="date" value={grantDate} onChange={(event) => setGrantDate(event.target.value)} className={unionField} /></label>
+        <label className={unionLabel}>Primer vencimiento *<input required type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} className={unionField} /></label>
+        <label className={unionLabel}>Observaciones (opcional)<input maxLength={2000} value={loanNotes} onChange={(event) => setLoanNotes(event.target.value)} className={unionField} /></label>
+      </div>
+      <p className="text-sm text-slate-600">Sin intereses ni recargos. El servidor confirma el cronograma definitivo.</p>
+      {preview.length > 0 && <details open className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+        <summary className="cursor-pointer font-bold text-emerald-950">Vista previa del cronograma · {preview.length} cuotas</summary>
+        <div className="mt-2 max-h-52 overflow-y-auto"><table className="w-full text-left text-sm text-slate-800"><thead><tr><th>Cuota</th><th>Vencimiento</th><th>Importe</th></tr></thead><tbody>
+          {preview.map((item) => <tr key={item.sequence} className="border-t border-emerald-200"><td>{item.sequence}</td><td>{item.dueDate}</td><td>{formatCurrencyBob(item.amountCents, true)}</td></tr>)}
+        </tbody></table></div>
+      </details>}
+      {reviewing && <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-slate-900">
+        <strong>Confirmar préstamo</strong><p>{members.find((member) => member.id === memberId)?.fullName} · {formatCurrencyBob(parseBobToCents(principalBob) || 0, true)} · {installmentCount} cuotas</p>
+        <p>Otorgamiento {grantDate} · Primer vencimiento {firstDueDate}</p>
+      </div>}
+      <div className="flex flex-wrap gap-2"><button disabled={savingLoan} className={unionPrimary}>{savingLoan ? 'Guardando…' : reviewing ? 'Confirmar y guardar' : 'Revisar préstamo'}</button><button type="button" onClick={() => { setCreating(false); setReviewing(false) }} className="rounded-lg border border-slate-400 px-4 py-2 text-sm font-bold">Cancelar</button></div>
     </form>}
 
+    <section aria-label="Historial de préstamos" className="space-y-3">
+    <h3 className="text-base font-extrabold text-slate-900">Historial de préstamos</h3>
     <div className="flex flex-col gap-2 sm:flex-row">
       <label className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar préstamo o afiliado" className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs" /></label>
       <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"><option value="all">Todos los estados</option><option value="active">Vigentes</option><option value="overdue">Vencidos</option><option value="paid">Pagados</option></select>
@@ -183,5 +212,6 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
         <div><h5 className="mb-2 text-xs font-extrabold text-slate-700">Historial de pagos</h5>{loan.payments.length === 0 ? <p className="text-xs text-slate-500">Todavía no se registraron pagos.</p> : <div className="space-y-2">{loan.payments.map((payment) => <div key={payment.id} className="rounded-lg border bg-white p-2 text-[11px]"><div className="flex justify-between gap-2"><strong>{payment.receiptNumber}</strong><strong>{formatCurrencyBob(payment.amountCents, true)}</strong></div><p className="mt-1 text-slate-500">{new Date(payment.paidAtIso).toLocaleString('es-BO')} · {payment.paymentMethod} · {payment.collectedByName}</p>{payment.notes && <p className="mt-1 text-slate-600">{payment.notes}</p>}</div>)}</div>}</div>
       </div></details>
     </article>)}</div>}
+    </section>
   </section>
 }
