@@ -30,9 +30,10 @@ test('Avisos entre agencias: creación atómica, acceso por destino, lectura, id
   const idempotencyKey = `notice-create-${suffix}`
   const payload = {
     originBranchId: 'punata', destinationBranchId: 'cochabamba', deliveryType: 'agency',
-    sender: { name: 'Remitente Ficticio', phone: '+1 202 555 0123' },
-    recipient: { name: 'Destinataria Ficticia', phone: '71234567' },
+    sender: { name: 'Remitente Ficticio', docNumber: '4567890', phone: '+1 202 555 0123' },
+    recipient: { name: 'Destinataria Ficticia', docNumber: '7894561', phone: '71234567' },
     items: [{ description: 'Sobre de prueba', quantity: 1, weightKg: 0.1, packaging: 'sobre' }],
+    vehicleId, driverId: driverUid,
     agreedAmountCents: 1500,
     paymentTiming: 'destination_cod', paymentMethod: 'cash', prohibitedGoodsNoticeAccepted: true, idempotencyKey,
   }

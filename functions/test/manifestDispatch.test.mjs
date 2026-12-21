@@ -24,6 +24,8 @@ async function clearCollections() {
   const collections = [
     'users',
     'vehicles',
+    'system_locks',
+    'driver_directory',
     'manifests',
     'shipments',
     'counters',

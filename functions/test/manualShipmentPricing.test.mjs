@@ -17,11 +17,25 @@ test('El precio manual es obligatorio, no lee tarifas ni permite activar el cál
     fullName: 'Secretaría de prueba', isActive: true,
   })
   const shift = await openCashShift.run({ auth: { uid }, data: { branchId: 'punata', initialCashCents: 5000 } })
+  const vehicleId = `manual-veh-${suffix}`
+  const driverId = `manual-drv-${suffix}`
+  await Promise.all([
+    db.collection('vehicles').doc(vehicleId).set({
+      id: vehicleId, mobileNumber: `M${suffix.slice(-5)}`, plate: `MP-${suffix.slice(-4)}`.toUpperCase(),
+      branchId: 'both', status: 'active', assignedDriverId: driverId, assignedDriverName: 'Conductor Manual',
+    }),
+    db.collection('driver_directory').doc(driverId).set({
+      driverId, fullName: 'Conductor Manual', recordType: 'administrative', hasAuthAccount: false,
+      mobileNumber: `M${suffix.slice(-5)}`, plate: `MP-${suffix.slice(-4)}`.toUpperCase(),
+      vehicleId, branchId: 'both', isActive: true, status: 'active',
+    }),
+  ])
   const basePayload = {
     originBranchId: 'punata', destinationBranchId: 'cochabamba', deliveryType: 'agency',
-    sender: { name: 'Remitente de prueba', phone: '70011111' },
-    recipient: { name: 'Destinatario de prueba', phone: '70022222' },
+    sender: { name: 'Remitente de prueba', docNumber: '4567890', phone: '70011111' },
+    recipient: { name: 'Destinatario de prueba', docNumber: '7894561', phone: '70022222' },
     items: [{ description: 'Paquete de prueba', quantity: 1, weightKg: 25 }],
+    vehicleId, driverId,
     paymentTiming: 'origin_paid', paymentMethod: 'cash', cashShiftId: shift.shift.id,
     prohibitedGoodsNoticeAccepted: true,
   }

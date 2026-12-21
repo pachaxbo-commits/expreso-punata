@@ -2601,8 +2601,12 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
   const directoryData = directorySnap?.exists ? directorySnap.data() : null
   const profile = userSnap?.exists ? userSnap.data() : null
 
+  // Bloquear siempre cualquier cuenta de usuario en proceso de baja o eliminada,
+  // aunque todavía exista una entrada compartida en driver_directory.
+  if (profile && ['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
+
   if (directoryData) {
-    if (directoryData.recordType === 'administrative' || !directoryData.authUid && directoryData.recordType !== 'auth_user') {
+    if (directoryData.recordType === 'administrative' || (!directoryData.authUid && directoryData.recordType !== 'auth_user')) {
       if (directoryData.isActive === true && directoryData.status !== 'inactive') {
         return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
       }
@@ -2611,7 +2615,6 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
   }
 
   if (profile) {
-    if (['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
     if (profile.role === 'conductor') {
       if (profile.isActive !== true) return null
       return normalizeOperationalDriver(cleanId, {

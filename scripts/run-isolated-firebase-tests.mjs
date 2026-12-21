@@ -20,6 +20,8 @@ const hosts = {
 const tests = {
   rules: { services: 'firestore,auth,storage', command: 'node --import ./scripts/firebase-emulator-env-guard.mjs --test --test-concurrency=1 tests/rules/*.test.mjs' },
   functions: { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/*.test.mjs' },
+  'dec20-functions': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/dec20Agreements.test.mjs' },
+  'dec20-e2e': { services: 'firestore,auth,storage,functions', command: 'node --import ./scripts/firebase-emulator-env-guard.mjs scripts/build-emulator.mjs && node --import ./scripts/firebase-emulator-env-guard.mjs tests/e2e/runDec20AgreementsJourney.mjs' },
   'finance-authorization': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/cashShift.test.mjs functions/test/affiliateOperations.test.mjs functions/test/unionDebtAlerts.test.mjs functions/test/unionLoanBranchAccess.test.mjs functions/test/unionFineSecretaryCreation.test.mjs functions/test/collectMemberDueSecretary.test.mjs' },
   'secretary-office': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/secretaryUnionOfficeData.test.mjs functions/test/unionDebtAlerts.test.mjs functions/test/unionFineSecretaryCreation.test.mjs functions/test/collectMemberDueSecretary.test.mjs' },
   'report-scope': { services: 'firestore,auth,storage', command: 'node --import ./functions/test/setupEmulatorEnv.mjs --test --test-concurrency=1 functions/test/reports.test.mjs functions/test/commissionsAndConsumables.test.mjs' },
@@ -88,7 +90,7 @@ Object.assign(env, {
   E2E_FIREBASE_PROJECT_ID: project,
   E2E_EVIDENCE_DIR: path.join(root, '.runtime', 'evidence', 'browser-verification'),
 })
-if (['browser', 'journey', 'deep-journey', 'tickets', 'tutorial', 'support-center', 'user-security', 'block-b-config', 'ticket-templates', 'manual-pricing-nav', 'legacy-admin-followup', 'legacy-demo-tutorial', 'legacy-payment-choices', 'legacy-reports', 'legacy-transfer-browser', 'legacy-transfer-demo', 'local-preview-check'].includes(name) && hostUserProfile) env.E2E_BROWSER_USERPROFILE = hostUserProfile
+if (['browser', 'dec20-e2e', 'journey', 'deep-journey', 'tickets', 'tutorial', 'support-center', 'user-security', 'block-b-config', 'ticket-templates', 'manual-pricing-nav', 'legacy-admin-followup', 'legacy-demo-tutorial', 'legacy-payment-choices', 'legacy-reports', 'legacy-transfer-browser', 'legacy-transfer-demo', 'local-preview-check'].includes(name) && hostUserProfile) env.E2E_BROWSER_USERPROFILE = hostUserProfile
 if (name === 'integration') {
   // Exercise the server-calculated tariff path with an explicit demo tariff fixture.
   env.ENABLE_AUTOMATIC_PARCEL_PRICING = 'true'
