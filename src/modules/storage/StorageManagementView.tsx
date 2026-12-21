@@ -10,7 +10,7 @@ import {
   AlertCircle,
   Move,
 } from 'lucide-react'
-import type { Shipment, Branch, UserProfile } from '../../types/index.ts'
+import type { Shipment, Branch, UserProfile, StorageShelf } from '../../types/index.ts'
 import { assignShipmentStorageThroughBackend, getShipmentStoragePhotoUrl, uploadShipmentStoragePhoto, manageShelfThroughBackend } from '../../services/dispatchService.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { printShipmentStorageLabelPdf } from '../../services/pdfService.ts'
@@ -55,6 +55,19 @@ const PHYSICAL_MODULES = Array.from({ length: 5 }, (_, index) => {
   }
 })
 
+const shelfDisplayName = (shelf: Pick<StorageShelf, 'id' | 'name'>) => {
+  const match = /^ESTANTE-([A-Z]|\d+)$/.exec(shelf.id)
+  if (!match) return shelf.name
+  const number = /^[A-Z]$/.test(match[1]) ? match[1].charCodeAt(0) - 64 : Number(match[1])
+  const description = shelf.name.replace(/^Estante\s+[A-Z0-9]+\s*[-–—:]?\s*/i, '').trim()
+  return `Estante ${number}${description ? ` · ${description}` : ''}`
+}
+
+const shelfModuleNumbers = (shelf: Pick<StorageShelf, 'id' | 'moduleCount'>) => {
+  const physical = /^MODULO-(\d+)$/.exec(shelf.id)
+  return physical ? [Number(physical[1])] : Array.from({ length: Math.max(1, Math.min(20, shelf.moduleCount || 1)) }, (_, i) => i + 1)
+}
+
 type ModuleConfiguration = {
   floorCount?: number
   rowCountPerFloor?: number
@@ -91,6 +104,14 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
   const [configSpaceCount, setConfigSpaceCount] = useState<number | ''>('')
   const [configSaving, setConfigSaving] = useState(false)
   const [moduleConfigurations, setModuleConfigurations] = useState<Record<string, ModuleConfiguration>>({})
+  const [shelves, setShelves] = useState<StorageShelf[]>([])
+  const shelfOptions: StorageShelf[] = [
+    ...shelves,
+    ...PHYSICAL_MODULES.filter((module) => !shelves.some((shelf) => shelf.id === module.id))
+      .map((module) => ({ ...module, branchId: currentBranch.id, moduleCount: 1 })),
+  ]
+  const targetShelf = shelves.find((shelf) => shelf.id === targetShelfId)
+  const targetShelfConfigured = !!targetShelf && (targetShelf.floorCount || 0) > 0 && (targetShelf.spaceCountPerFloor || 0) > 0
   const canConfigureModules = currentUser.role === 'encargado_agencia' || isOperationalAdmin(currentUser)
 
   useEffect(() => {
@@ -100,7 +121,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
         if (cancelled) return
         const next: Record<string, ModuleConfiguration> = {}
         for (const shelf of result.shelves || []) {
-          if (shelf.id?.startsWith('MODULO-')) {
+          if (shelf.id) {
             next[shelf.id] = {
               floorCount: shelf.floorCount,
               rowCountPerFloor: shelf.rowCountPerFloor,
@@ -109,6 +130,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
             }
           }
         }
+        setShelves(result.shelves || [])
         setModuleConfigurations(next)
       })
       .catch(() => undefined)
@@ -133,22 +155,30 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
     }
     try {
       setConfigSaving(true)
-      await manageShelfThroughBackend({
+      const selectedShelf = shelfOptions.find((shelf) => shelf.id === selectedShelfId)
+      const result = await manageShelfThroughBackend({
         action: 'create_or_update',
         branchId: currentBranch.id,
         shelfData: {
           id: selectedShelfId,
-          name: PHYSICAL_MODULES.find((module) => module.id === selectedShelfId)?.name || selectedShelfId,
-          code: selectedShelfId.replace('MODULO-', 'MOD-'),
-          moduleCount: 1,
+          name: selectedShelf?.name || selectedShelfId,
+          code: selectedShelf?.code || selectedShelfId.replace('MODULO-', 'MOD-'),
+          description: selectedShelf?.description || '',
+          moduleCount: selectedShelf?.moduleCount || 1,
           floorCount: Number(configFloorCount),
           rowCountPerFloor: Number(configRowCount),
           spaceCountPerFloor: Number(configSpaceCount),
-          capacityPerSpace: 1,
-          physicalWarehouseId: 'ALMACEN-1',
-          physicalWarehouseName: 'Almacén 1',
+          capacityPerSpace: selectedShelf?.capacityPerSpace || 1,
+          physicalWarehouseId: selectedShelf?.physicalWarehouseId || 'ALMACEN-1',
+          physicalWarehouseName: selectedShelf?.physicalWarehouseName || 'Almacén 1',
         },
       })
+      if (result.shelf) {
+        const saved = result.shelf
+        setShelves((current) => current.some((shelf) => shelf.id === saved.id)
+          ? current.map((shelf) => shelf.id === saved.id ? saved : shelf)
+          : [...current, saved])
+      }
       setModuleConfigurations((current) => ({
         ...current,
         [selectedShelfId]: {
@@ -248,10 +278,14 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
   }
 
   const openAssignModal = (shipment: Shipment) => {
+    const shelf = shelves.find((item) => item.id === shipment.storageLocation?.shelfId)
+      || shelves.find((item) => (item.floorCount || 0) > 0 && (item.spaceCountPerFloor || 0) > 0)
+      || shelves[0]
     setShipmentToAssign(shipment)
-    setTargetShelfId(shipment.storageLocation?.shelfId || 'MODULO-1')
-    setTargetModuleNum(shipment.storageLocation?.moduleNumber || 1)
-    setTargetWarehouseId(shipment.storageLocation?.warehouseId || 'ALMACEN-1')
+    setTargetShelfId(shelf?.id || '')
+    setTargetModuleNum(shelf && shelfModuleNumbers(shelf).includes(shipment.storageLocation?.moduleNumber || 1)
+      ? shipment.storageLocation?.moduleNumber || 1 : shelf ? shelfModuleNumbers(shelf)[0] : 1)
+    setTargetWarehouseId(shelf?.physicalWarehouseId || 'ALMACEN-1')
     setTargetRowNumber(shipment.storageLocation?.rowNumber || 1)
     setTargetFloorNumber(shipment.storageLocation?.floorNumber || 1)
     setTargetSpaceNumber(shipment.storageLocation?.spaceNumber || 1)
@@ -269,7 +303,11 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
     setErrorMsg(null)
     setSuccessMsg(null)
 
-    const shelf = PHYSICAL_MODULES.find((s) => s.id === targetShelfId) || PHYSICAL_MODULES[0]
+    const shelf = targetShelf
+    if (!shelf || !targetShelfConfigured || !shelfModuleNumbers(shelf).includes(targetModuleNum)) {
+      setErrorMsg('Seleccione un estante con pisos y espacios configurados.')
+      return
+    }
 
     try {
       setLoading(true)
@@ -283,7 +321,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
       const res = await assignShipmentStorageThroughBackend({
         shipmentId: shipmentToAssign.id,
         warehouseId: targetWarehouseId,
-        warehouseName: 'Almacén 1',
+        warehouseName: shelf.physicalWarehouseName || 'Almacén 1',
         shelfId: targetShelfId,
         shelfName: shelf.name,
         moduleId: `MOD-${targetModuleNum}`,
@@ -295,7 +333,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
         photo,
       })
 
-      setSuccessMsg(`Encomienda ${res.trackingCode} asignada físicamente a ${shelf.code} / M-${targetModuleNum}.`)
+      setSuccessMsg(`Encomienda ${res.trackingCode} asignada físicamente a ${shelfDisplayName(shelf)} / M-${targetModuleNum}.`)
       setIsAssignModalOpen(false)
       setShipmentToAssign(null)
       setStoragePhoto(null)
@@ -368,7 +406,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
         {!canConfigureModules && <p className="w-full text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">Edición restringida para tu rol ({currentUser.role}). Solicita a un encargado o a Directiva que configure los pisos y espacios.</p>}
         <label className="text-xs font-bold text-slate-700">Módulo
           <select value={selectedShelfId} onChange={(e) => setSelectedShelfId(e.target.value)} className="block mt-1 p-2 border border-slate-300 rounded-lg bg-white">
-            {PHYSICAL_MODULES.map((module) => <option key={module.id} value={module.id}>{module.name}</option>)}
+            {shelfOptions.map((module) => <option key={module.id} value={module.id}>{shelfDisplayName(module)}</option>)}
           </select>
         </label>
         <label className="text-xs font-bold text-slate-700">Pisos
@@ -670,42 +708,44 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Estante de Almacenamiento *</label>
+                <label htmlFor="storage-target-shelf" className="block font-bold text-slate-700 mb-1">Estante o módulo *</label>
                 <select
+                  id="storage-target-shelf"
                   value={targetShelfId}
-                  onChange={(e) => setTargetShelfId(e.target.value)}
+                  onChange={(e) => {
+                    const shelf = shelves.find((item) => item.id === e.target.value)
+                    setTargetShelfId(shelf?.id || '')
+                    setTargetModuleNum(shelf ? shelfModuleNumbers(shelf)[0] : 1)
+                    setTargetWarehouseId(shelf?.physicalWarehouseId || 'ALMACEN-1')
+                    setTargetRowNumber(1)
+                    setTargetFloorNumber(1)
+                    setTargetSpaceNumber(1)
+                  }}
+                  required
                   className="w-full p-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#064e3b] bg-white"
                 >
-                  {PHYSICAL_MODULES.map((sh) => (
+                  {!targetShelfId && <option value="">Seleccione un estante</option>}
+                  {shelves.map((sh) => (
                     <option key={sh.id} value={sh.id}>
-                      {sh.name}
+                      {shelfDisplayName(sh)}{(sh.floorCount || 0) > 0 && (sh.spaceCountPerFloor || 0) > 0 ? '' : ' · Sin configurar'}
                     </option>
                   ))}
                 </select>
+                {!targetShelfConfigured && <div className="mt-2 text-amber-800 bg-amber-50 rounded-lg p-2">
+                  <p>Configure los pisos y espacios de este estante antes de guardar una encomienda.</p>
+                  {canConfigureModules && targetShelf && <button type="button" className="mt-2 font-bold underline" onClick={() => {
+                    setSelectedShelfId(targetShelf.id)
+                    setSelectedModuleNum(null)
+                    setIsAssignModalOpen(false)
+                  }}>Configurar este estante</button>}
+                </div>}
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Módulo del Estante (1 al 5) *</label>
-                <div className="grid grid-cols-5 gap-2">
-                  {[1, 2, 3, 4, 5].map((mNum) => (
-                    <button
-                      key={mNum}
-                      type="button"
-                      onClick={() => {
-                        setTargetModuleNum(mNum)
-                        setTargetShelfId(`MODULO-${mNum}`)
-                      }}
-                      className={`p-2.5 rounded-lg border text-center font-bold text-xs transition ${
-                        targetModuleNum === mNum
-                          ? 'bg-[#064e3b] text-[#facc15] border-[#064e3b]'
-                          : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      M-{mNum}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {targetShelf && targetShelfConfigured && <label className="block font-bold text-slate-700">Módulo *
+                <select value={targetModuleNum} onChange={(e) => setTargetModuleNum(Number(e.target.value))} className="mt-1 w-full p-2 border border-slate-300 rounded-lg bg-white">
+                  {shelfModuleNumbers(targetShelf).map((num) => <option key={num} value={num}>Módulo {num}</option>)}
+                </select>
+              </label>}
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Posición o Referencia (Opcional)</label>
@@ -747,7 +787,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || !targetShelfConfigured}
                   className="px-5 py-2 bg-[#064e3b] text-[#facc15] font-extrabold rounded-lg shadow disabled:opacity-50"
                 >
                   {loading ? 'Guardando...' : 'Asignar Ubicación'}
