@@ -145,9 +145,15 @@ async function createShipmentOperation(request) {
     paymentMethod = 'cash',
     discountCents = 0,
     prohibitedGoodsNoticeAccepted,
+    noPhoneContactConfirmed = false,
+    vehicleId: rawVehicleId = null,
+    driverId: rawDriverId = null,
+    transportAssignment: rawTransportAssignment = null,
     idempotencyKey,
     cashShiftId = null,
   } = payload
+  const requestedVehicleId = String(rawVehicleId || rawTransportAssignment?.vehicleId || '').trim()
+  const requestedDriverId = String(rawDriverId || rawTransportAssignment?.driverId || '').trim()
 
   // 3. Validar sucursal autorizada para el usuario
   const userAllowedBranches = userProfile.allowedBranchIds || [userProfile.primaryBranchId]
@@ -167,22 +173,46 @@ async function createShipmentOperation(request) {
     throw new HttpsError('invalid-argument', 'La sucursal de origen y destino deben ser distintas.')
   }
 
-  // 5. Validar datos de personas
+  // 5. Validar datos de personas (nombre y CI obligatorios; teléfonos opcionales con confirmación si faltan ambos)
   if (!sender || !sender.name || sender.name.trim().length < 2) {
     throw new HttpsError('invalid-argument', 'El nombre del remitente es obligatorio (mínimo 2 caracteres).')
   }
-  if (!sender.phone || sender.phone.trim().length < 5) {
-    throw new HttpsError('invalid-argument', 'El teléfono del remitente es obligatorio (mínimo 5 dígitos).')
+  const cleanSenderDoc = String(sender.docNumber || '').trim()
+  if (cleanSenderDoc.length < 4 || cleanSenderDoc.length > 25) {
+    throw new HttpsError('invalid-argument', 'El documento de identidad (CI) del remitente es obligatorio (mínimo 4 caracteres).')
   }
+  const senderPhoneCheck = validateOptionalPhoneServer(sender.phone)
+  if (!senderPhoneCheck.valid) {
+    throw new HttpsError('invalid-argument', `Teléfono del remitente inválido: ${senderPhoneCheck.error}`)
+  }
+
   if (!recipient || !recipient.name || recipient.name.trim().length < 2) {
     throw new HttpsError('invalid-argument', 'El nombre del destinatario es obligatorio (mínimo 2 caracteres).')
   }
-  if (!recipient.phone || recipient.phone.trim().length < 5) {
-    throw new HttpsError('invalid-argument', 'El teléfono del destinatario es obligatorio (mínimo 5 dígitos).')
+  const cleanRecipientDoc = String(recipient.docNumber || '').trim()
+  if (cleanRecipientDoc.length < 4 || cleanRecipientDoc.length > 25) {
+    throw new HttpsError('invalid-argument', 'El documento de identidad (CI) del destinatario es obligatorio (mínimo 4 caracteres).')
+  }
+  const recipientPhoneCheck = validateOptionalPhoneServer(recipient.phone)
+  if (!recipientPhoneCheck.valid) {
+    throw new HttpsError('invalid-argument', `Teléfono del destinatario inválido: ${recipientPhoneCheck.error}`)
   }
 
-  // 6. Validar modalidad de entrega
-  if (!['agency', 'home', 'direct_driver'].includes(deliveryType)) {
+  const bothPhonesEmpty = senderPhoneCheck.normalized === '' && recipientPhoneCheck.normalized === ''
+  if (bothPhonesEmpty && noPhoneContactConfirmed !== true) {
+    throw new HttpsError('invalid-argument', 'Debe ingresar al menos un teléfono (remitente o destinatario) o confirmar expresamente el registro sin contacto telefónico.')
+  }
+
+  // 5b. Validar selección obligatoria de móvil y conductor para nuevas encomiendas
+  if (!requestedVehicleId || !requestedDriverId) {
+    throw new HttpsError('invalid-argument', 'Debe seleccionar el móvil y conductor asignado para registrar la encomienda.')
+  }
+
+  // 6. Validar modalidad de entrega (direct_driver retirado para nuevas encomiendas)
+  if (deliveryType === 'direct_driver') {
+    throw new HttpsError('invalid-argument', 'La modalidad "Entrega por conductor" ya no está habilitada para nuevas encomiendas. Seleccione Retiro en agencia o Entrega a domicilio.')
+  }
+  if (!['agency', 'home'].includes(deliveryType)) {
     throw new HttpsError('invalid-argument', 'Modalidad de entrega inválida.')
   }
   if (deliveryType === 'home' && (!deliveryAddress || deliveryAddress.trim().length < 4)) {
@@ -234,14 +264,17 @@ async function createShipmentOperation(request) {
     deliveryAddress: deliveryType === 'home' ? (deliveryAddress || '').trim().toLowerCase() : null,
     sender: {
       name: sender.name.trim().toLowerCase(),
-      phone: sender.phone.trim(),
-      docNumber: sender.docNumber ? sender.docNumber.trim() : null,
+      phone: senderPhoneCheck.normalized,
+      docNumber: cleanSenderDoc,
     },
     recipient: {
       name: recipient.name.trim().toLowerCase(),
-      phone: recipient.phone.trim(),
-      docNumber: recipient.docNumber ? recipient.docNumber.trim() : null,
+      phone: recipientPhoneCheck.normalized,
+      docNumber: cleanRecipientDoc,
     },
+    noPhoneContactConfirmed: bothPhonesEmpty && noPhoneContactConfirmed === true,
+    vehicleId: requestedVehicleId,
+    driverId: requestedDriverId,
     items: items.map(it => ({
       description: it.description.trim().toLowerCase(),
       quantity: Number(it.quantity) || 1,
@@ -407,6 +440,30 @@ async function createShipmentOperation(request) {
       }
     }
 
+    // B0. Validar móvil y conductor en la misma transacción (todas las lecturas antes de escrituras)
+    const vehicleRef = db.collection('vehicles').doc(requestedVehicleId)
+    const [vehicleDoc, assignedDriver] = await Promise.all([
+      transaction.get(vehicleRef),
+      getOperationalDriver(transaction, requestedDriverId, true),
+    ])
+    if (!vehicleDoc.exists) {
+      throw new HttpsError('not-found', 'El móvil seleccionado no existe en el catálogo de vehículos.')
+    }
+    const vehicleData = vehicleDoc.data() || {}
+    if (vehicleData.status !== 'active') {
+      throw new HttpsError('failed-precondition', 'El móvil seleccionado se encuentra inactivo o en mantenimiento.')
+    }
+    if (!assignedDriver) {
+      throw new HttpsError('failed-precondition', 'El conductor seleccionado no existe o está inactivo.')
+    }
+    const vehicleAssignedId = vehicleData.assignedDriverId || vehicleData.assignedDriverUid || null
+    const matchesDriver = !vehicleAssignedId ||
+      vehicleAssignedId === assignedDriver.driverId ||
+      (assignedDriver.authUid && vehicleAssignedId === assignedDriver.authUid)
+    if (!matchesDriver) {
+      throw new HttpsError('failed-precondition', `El vehículo ${vehicleData.plate} está asignado a otro conductor (${vehicleData.assignedDriverName || 'asignado'}).`)
+    }
+
     // B. Validación estricta del turno de caja en la misma transacción
     let isDefinitivePayment = false
     let movementId = null
@@ -499,13 +556,44 @@ async function createShipmentOperation(request) {
 
       sender: {
         name: sender.name.trim(),
-        phone: sender.phone.trim(),
-        docNumber: sender.docNumber ? sender.docNumber.trim() : null,
+        phone: senderPhoneCheck.normalized,
+        docType: sender.docType || 'CI',
+        docNumber: cleanSenderDoc,
       },
       recipient: {
         name: recipient.name.trim(),
-        phone: recipient.phone.trim(),
-        docNumber: recipient.docNumber ? recipient.docNumber.trim() : null,
+        phone: recipientPhoneCheck.normalized,
+        docType: recipient.docType || 'CI',
+        docNumber: cleanRecipientDoc,
+      },
+      noPhoneContactConfirmed: bothPhonesEmpty && noPhoneContactConfirmed === true,
+
+      assignedVehicle: {
+        vehicleId: vehicleDoc.id,
+        mobileNumber: vehicleData.mobileNumber || assignedDriver.mobileNumber || '',
+        vehiclePlate: vehicleData.plate || assignedDriver.plate || '',
+        driverId: assignedDriver.driverId,
+        driverUid: assignedDriver.authUid || null,
+        driverName: assignedDriver.fullName || 'Conductor',
+        driverPhone: assignedDriver.phone || '',
+        manifestId: null,
+        assignedAtIso: nowIso,
+        assignedByUid: callerUid,
+        assignedByName: userProfile.fullName || 'Secretaria',
+        assignmentMethod: 'shipment_registration',
+      },
+      transportAssignment: {
+        vehicleId: vehicleDoc.id,
+        mobileNumber: vehicleData.mobileNumber || assignedDriver.mobileNumber || '',
+        vehiclePlate: vehicleData.plate || assignedDriver.plate || '',
+        driverId: assignedDriver.driverId,
+        driverUid: assignedDriver.authUid || null,
+        driverName: assignedDriver.fullName || 'Conductor',
+        driverPhone: assignedDriver.phone || '',
+        hasAuthAccount: Boolean(assignedDriver.hasAuthAccount),
+        assignedAtIso: nowIso,
+        assignedByUid: callerUid,
+        assignedByName: userProfile.fullName || 'Secretaria',
       },
 
       items: items.map(it => ({
@@ -835,11 +923,15 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
         updatedSender.name = sender.name.trim()
         changed = true
       }
-      if (sender.phone && sender.phone.trim().length >= 5 && sender.phone.trim() !== currentData.sender?.phone) {
-        previousValues['sender.phone'] = currentData.sender?.phone
-        newValues['sender.phone'] = sender.phone.trim()
-        updatedSender.phone = sender.phone.trim()
-        changed = true
+      if (sender.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(sender.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', `Teléfono del remitente inválido: ${phoneCheck.error}`)
+        if (phoneCheck.normalized !== (currentData.sender?.phone || '')) {
+          previousValues['sender.phone'] = currentData.sender?.phone
+          newValues['sender.phone'] = phoneCheck.normalized
+          updatedSender.phone = phoneCheck.normalized
+          changed = true
+        }
       }
       if (sender.docNumber !== undefined && sender.docNumber !== currentData.sender?.docNumber) {
         previousValues['sender.docNumber'] = currentData.sender?.docNumber
@@ -862,11 +954,15 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
         updatedRecipient.name = recipient.name.trim()
         changed = true
       }
-      if (recipient.phone && recipient.phone.trim().length >= 5 && recipient.phone.trim() !== currentData.recipient?.phone) {
-        previousValues['recipient.phone'] = currentData.recipient?.phone
-        newValues['recipient.phone'] = recipient.phone.trim()
-        updatedRecipient.phone = recipient.phone.trim()
-        changed = true
+      if (recipient.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(recipient.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', `Teléfono del destinatario inválido: ${phoneCheck.error}`)
+        if (phoneCheck.normalized !== (currentData.recipient?.phone || '')) {
+          previousValues['recipient.phone'] = currentData.recipient?.phone
+          newValues['recipient.phone'] = phoneCheck.normalized
+          updatedRecipient.phone = phoneCheck.normalized
+          changed = true
+        }
       }
       if (recipient.docNumber !== undefined && recipient.docNumber !== currentData.recipient?.docNumber) {
         previousValues['recipient.docNumber'] = currentData.recipient?.docNumber
