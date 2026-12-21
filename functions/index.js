@@ -8292,14 +8292,14 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     throw new HttpsError('permission-denied', 'Los conductores solo tienen acceso a su reporte personal de viajes y custodia.')
   }
 
-  if (role === 'secretaria') {
-    throw new HttpsError('permission-denied', 'Secretaría solo puede consultar el Reporte del día.')
+  if (role === 'secretaria' && reportType !== 'shipments') {
+    throw new HttpsError('permission-denied', 'Secretaría solo puede consultar el historial de encomiendas y el Reporte del día de su agencia.')
   }
-  if (!hasOperationalRole(caller, ['directiva_admin', 'encargado_agencia', 'tesoreria', 'conductor'])) {
+  if (!hasOperationalRole(caller, ['secretaria', 'directiva_admin', 'encargado_agencia', 'tesoreria', 'conductor'])) {
     throw new HttpsError('permission-denied', 'No tiene acceso a reportes generales.')
   }
 
-  const isBranchScopedManager = role === 'encargado_agencia'
+  const isBranchScopedManager = role === 'encargado_agencia' || role === 'secretaria'
   const branchScopedUser = isBranchScopedManager || role === 'conductor'
   const userBranchIds = [...new Set([
     caller.primaryBranchId,
@@ -8535,7 +8535,13 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE B1: ENCOMIENDAS Y LOGÍSTICA
   // =========================================================================
   if (reportType === 'shipments') {
-    let docs = await getDatedReportRecords('shipments', startIso, endIso)
+    const rawDocs = await getDatedReportRecords('shipments', startIso, endIso)
+    // Deduplicación estricta por ID para evitar dobles conteos entre agencias
+    const uniqueById = new Map()
+    for (const s of rawDocs) {
+      if (s && s.id && !uniqueById.has(s.id)) uniqueById.set(s.id, s)
+    }
+    let docs = Array.from(uniqueById.values())
 
     // Filtrado en memoria para criterios combinados
     if (effectiveBranchId && effectiveBranchId !== 'all') {
@@ -8564,6 +8570,32 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let totalBilledCents = 0
     let totalCollectedCents = 0
     let totalPendingCodCents = 0
+    let emittedCount = 0
+    let destinedCount = 0
+    let originPaidCollectedCents = 0
+    let destinationCodCollectedCents = 0
+    let agencyCollectedCents = 0
+    let otherAgencyCollectedCents = 0
+
+    const isGlobalScope = !effectiveBranchId || effectiveBranchId === 'all'
+
+    const resolveCollectionAttribution = (s, finalCents) => {
+      if (s.paymentStatus !== 'paid') return { collectedBranch: null, collectedHereCents: 0 }
+      if (s.paymentTiming === 'origin_paid') {
+        const collectedBranch = s.originBranchId || null
+        const here = isGlobalScope || collectedBranch === effectiveBranchId
+        return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+      }
+      if (s.paymentTiming === 'destination_cod') {
+        const collectedBranch = s.deliveryRecord?.branchId ||
+          (!s.collectedByDriverUid && !s.deliveryRecord?.collectedByDriverUid ? s.destinationBranchId : null)
+        const here = isGlobalScope || (collectedBranch !== null && collectedBranch === effectiveBranchId)
+        return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+      }
+      const collectedBranch = s.originBranchId || null
+      const here = isGlobalScope || collectedBranch === effectiveBranchId
+      return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+    }
 
     const byStatus = {
       received: 0,
@@ -8571,6 +8603,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       dispatched: 0,
       in_transit: 0,
       received_at_dest: 0,
+      partially_received: 0,
+      incident_investigation: 0,
       stored: 0,
       ready_for_pickup: 0,
       in_delivery: 0,
@@ -8614,8 +8648,19 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       totalWeightKg += weight
       totalBilledCents += finalCents
 
+      if (isGlobalScope || s.originBranchId === effectiveBranchId) emittedCount++
+      if (isGlobalScope || s.destinationBranchId === effectiveBranchId) destinedCount++
+
       if (s.paymentStatus === 'paid') {
         totalCollectedCents += finalCents
+        const { collectedHereCents } = resolveCollectionAttribution(s, finalCents)
+        if (collectedHereCents > 0) {
+          agencyCollectedCents += collectedHereCents
+          if (s.paymentTiming === 'origin_paid') originPaidCollectedCents += collectedHereCents
+          else if (s.paymentTiming === 'destination_cod') destinationCodCollectedCents += collectedHereCents
+        } else {
+          otherAgencyCollectedCents += finalCents
+        }
       } else if (s.paymentTiming === 'destination_cod') {
         totalPendingCodCents += finalCents
       }
@@ -8674,27 +8719,44 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     // Paginación
     const totalRecords = docs.length
     const startIndex = (safePage - 1) * safePageSize
-    const paginatedDocs = docs.slice(startIndex, startIndex + safePageSize).map(s => ({
-      id: s.id,
-      trackingCode: s.trackingCode,
-      guideNumber: s.guideNumber || s.trackingCode,
-      senderName: s.sender?.name || s.senderName || '',
-      senderPhone: s.sender?.phone || '',
-      recipientName: s.recipient?.name || s.recipientName || '',
-      recipientPhone: s.recipient?.phone || '',
-      originBranchId: s.originBranchId,
-      destinationBranchId: s.destinationBranchId,
-      status: s.status,
-      paymentTiming: s.paymentTiming,
-      paymentStatus: s.paymentStatus,
-      paymentMethod: s.paymentMethod || 'cash',
-      amountCents: s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100),
-      amountBob: (s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100)) / 100,
-      totalPackages: Array.isArray(s.items) ? s.items.length : (s.totalPackages || 1),
-      totalWeightKg: s.totalWeightKg || 0,
-      createdAt: s.createdAt,
-      deliveredAt: s.deliveredAt || null,
-    }))
+    const paginatedDocs = docs.slice(startIndex, startIndex + safePageSize).map(s => {
+      const amountCents = s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100) || 0
+      const pkgs = Number(s.packageCount) || (Array.isArray(s.items) && s.items.length > 0
+        ? s.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0)
+        : (s.totalPackages || 1))
+      const { collectedBranch, collectedHereCents } = resolveCollectionAttribution(s, amountCents)
+      const isOrig = s.originBranchId === effectiveBranchId
+      const isDest = s.destinationBranchId === effectiveBranchId
+      const agencyRole = isGlobalScope ? 'both' : isOrig && isDest ? 'both' : isOrig ? 'origin' : 'destination'
+      return {
+        id: s.id,
+        trackingCode: s.trackingCode,
+        guideNumber: s.guideNumber || s.trackingCode,
+        senderName: s.sender?.name || s.senderName || '',
+        senderPhone: s.sender?.phone || '',
+        recipientName: s.recipient?.name || s.recipientName || '',
+        recipientPhone: s.recipient?.phone || '',
+        originBranchId: s.originBranchId,
+        destinationBranchId: s.destinationBranchId,
+        mobileNumber: s.assignedVehicle?.mobileNumber || '',
+        vehiclePlate: s.assignedVehicle?.vehiclePlate || '',
+        driverName: s.assignedVehicle?.driverName || '',
+        status: s.status,
+        paymentTiming: s.paymentTiming,
+        paymentStatus: s.paymentStatus,
+        paymentMethod: s.paymentStatus === 'paid' ? (s.paymentMethod || 'cash') : '',
+        amountCents,
+        amountBob: amountCents / 100,
+        collectedBranchId: collectedBranch,
+        collectedBySelectedBranchCents: collectedHereCents,
+        agencyRole,
+        totalPackages: pkgs,
+        totalWeightKg: s.totalWeightKg || 0,
+        createdAt: s.createdAtIso || s.createdAt,
+        receivedAtIso: s.receptionRecord?.receivedAtIso || s.arrivedAtIso || null,
+        deliveredAt: s.deliveredAtIso || s.deliveredAt || null,
+      }
+    })
 
     return {
       success: true,
@@ -8703,12 +8765,19 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       branchId: effectiveBranchId,
       summary: {
         totalShipments: totalRecords,
+        emittedCount,
+        destinedCount,
         totalPackages,
         totalWeightKg: Number(totalWeightKg.toFixed(2)),
         totalBilledCents,
         totalBilledBob: totalBilledCents / 100,
         totalCollectedCents,
         totalCollectedBob: totalCollectedCents / 100,
+        agencyCollectedCents,
+        agencyCollectedBob: agencyCollectedCents / 100,
+        originPaidCollectedCents,
+        destinationCodCollectedCents,
+        otherAgencyCollectedCents,
         totalPendingCodCents,
         totalPendingCodBob: totalPendingCodCents / 100,
         averageTurnaroundHours,

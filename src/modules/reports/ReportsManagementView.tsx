@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import {
   fetchSystemReport,
+  buildShipmentsExportModel,
   exportToCsv,
   exportToXlsx,
   exportReportToPdf,
@@ -293,7 +294,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       id: 'cash_financial' as ReportType,
       label: 'Caja y Finanzas',
       icon: Wallet,
-      visible: !isConductor,
+      visible: !isConductor && !isSecretaria,
     },
     {
       id: 'drivers' as ReportType,
@@ -377,43 +378,17 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
 
     if (activeTab === 'shipments') {
       const data = reportData as ShipmentsReportResult
-      const headers = [
-        'Guía',
-        'Origen',
-        'Destino',
-        'Remitente',
-        'Destinatario',
-        'Estado',
-        'Condición',
-        'Monto',
-      ]
-      const rows = (data.records || []).map((s) => [
-        s.trackingCode,
-        reportAgency(s.originBranchId),
-        reportAgency(s.destinationBranchId),
-        s.senderName,
-        s.recipientName,
-        s.status,
-        s.paymentTiming === 'origin_paid'
-          ? 'Pagado Origen'
-          : s.paymentTiming === 'destination_cod'
-          ? (s.paymentStatus === 'paid' ? 'Contraentrega pagada' : 'Por cobrar en destino')
-          : 'Pendiente',
-        formatCurrencyBob(s.amountCents, false),
-      ])
-      exportReportToPdf({ companyName,
-        title: 'Reporte Operativo de Encomiendas y Logística',
+      const branchScope = reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch)
+      const model = buildShipmentsExportModel(data, branchScope)
+      exportReportToPdf({
+        companyName,
+        title: 'Historial y Reporte de Encomiendas',
         dateRangeStr,
         branchLabel,
         generatedByName: currentUser.fullName,
-        kpiCards: [
-          { label: 'Total Envíos', value: String(data.summary?.totalShipments || 0) },
-          { label: 'Total Facturado', value: formatCurrencyBob(data.summary?.totalBilledCents || 0, true) },
-          { label: 'Guías pagadas de esta consulta', value: formatCurrencyBob(data.summary?.totalCollectedCents || 0, true) },
-          { label: 'Por pagar en destino', value: formatCurrencyBob(data.summary?.totalPendingCodCents || 0, true) },
-        ],
-        tableHeaders: headers,
-        tableRows: rows,
+        kpiCards: model.kpiCards,
+        tableHeaders: model.headers,
+        tableRows: model.rows,
         filename: `Reporte_Encomiendas_${startDate || 'mes'}`,
       })
     } else if (activeTab === 'cash_financial') {
@@ -617,45 +592,9 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     }
     if (activeTab === 'shipments') {
       const data = reportData as ShipmentsReportResult
-      const headers = [
-        'Código Guía',
-        'Origen',
-        'Destino',
-        'Remitente',
-        'Teléfono Remitente',
-        'Destinatario',
-        'Teléfono Destinatario',
-        'Estado Operativo',
-        'Condición de Pago',
-        'Estado de Pago',
-        'Método Pago',
-        'Monto Bolivianos',
-        'Monto Centavos',
-        'Bultos',
-        'Peso Kg',
-        'Fecha Registro',
-        'Fecha Entrega',
-      ]
-      const rows = (data.records || []).map((s) => [
-        s.trackingCode,
-        s.originBranchId,
-        s.destinationBranchId,
-        s.senderName,
-        s.senderPhone || '',
-        s.recipientName,
-        s.recipientPhone || '',
-        s.status,
-        s.paymentTiming,
-        s.paymentStatus,
-        s.paymentMethod || 'cash',
-        (s.amountCents / 100).toFixed(2),
-        s.amountCents,
-        s.totalPackages,
-        s.totalWeightKg,
-        s.createdAt,
-        s.deliveredAt || '',
-      ])
-      saveExport(`Expreso_Punata_Encomiendas_${startDate || 'mes'}`, headers, rows)
+      const branchScope = reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch)
+      const model = buildShipmentsExportModel(data, branchScope)
+      saveExport(`Expreso_Punata_Encomiendas_${startDate || 'mes'}`, model.headers, model.rows)
     } else if (activeTab === 'cash_financial') {
       const data = reportData as CashFinancialReportResult
       const headers = ['ID Movimiento', 'Sucursal', 'Tipo', 'Monto Bs', 'Monto Cents', 'Método', 'Operador', 'Fecha Hora']
@@ -1141,7 +1080,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
               {/* Tarjetas KPI */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[11px] text-slate-500">Total Encomiendas</span>
+                  <span className="text-[11px] text-slate-500">Guías únicas</span>
                   <div className="text-lg font-black text-slate-900 mt-1">
                     {reportData.summary?.totalShipments || 0}
                   </div>
@@ -1151,19 +1090,29 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                 </div>
 
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[11px] text-slate-500">Facturación Total</span>
-                  <div className="text-lg font-black text-slate-900 mt-1 font-mono">
-                    {formatCurrencyBob(reportData.summary?.totalBilledCents || 0, true)}
+                  <span className="text-[11px] text-slate-500">Emitidas en agencia</span>
+                  <div className="text-lg font-black text-blue-900 mt-1">
+                    {reportData.summary?.emittedCount ?? reportData.summary?.totalShipments ?? 0}
                   </div>
-                  <span className="text-[10px] text-emerald-700 font-semibold">100% valor guías</span>
+                  <span className="text-[10px] text-slate-400">Origen seleccionado</span>
                 </div>
 
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[11px] text-slate-500">Cobrado Efectivo/QR</span>
-                  <div className="text-lg font-black text-emerald-700 mt-1 font-mono">
-                    {formatCurrencyBob(reportData.summary?.totalCollectedCents || 0, true)}
+                  <span className="text-[11px] text-slate-500">Destinadas a agencia</span>
+                  <div className="text-lg font-black text-purple-900 mt-1">
+                    {reportData.summary?.destinedCount ?? reportData.summary?.totalShipments ?? 0}
                   </div>
-                  <span className="text-[10px] text-slate-400">En ventanilla / origen</span>
+                  <span className="text-[10px] text-slate-400">Destino seleccionado</span>
+                </div>
+
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
+                  <span className="text-[11px] text-slate-500">Cobrado por esta agencia</span>
+                  <div className="text-lg font-black text-emerald-700 mt-1 font-mono">
+                    {formatCurrencyBob(reportData.summary?.agencyCollectedCents ?? reportData.summary?.totalCollectedCents ?? 0, true)}
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    Orig: {formatCurrencyBob(reportData.summary?.originPaidCollectedCents ?? 0, false)} · Dest: {formatCurrencyBob(reportData.summary?.destinationCodCollectedCents ?? 0, false)}
+                  </span>
                 </div>
 
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
@@ -1171,27 +1120,15 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                   <div className="text-lg font-black text-amber-700 mt-1 font-mono">
                     {formatCurrencyBob(reportData.summary?.totalPendingCodCents || 0, true)}
                   </div>
-                  <span className="text-[10px] text-slate-400">Cobro contraentrega</span>
+                  <span className="text-[10px] text-slate-400">Saldo pendiente COD</span>
                 </div>
 
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[11px] text-slate-500">Ruta Punata ➔ Cbba</span>
-                  <div className="text-lg font-black text-slate-800 mt-1">
-                    {reportData.summary?.byRoute?.punata_to_cochabamba?.count || 0}
+                  <span className="text-[11px] text-slate-500">Rutas</span>
+                  <div className="text-xs font-bold text-slate-800 mt-1 space-y-0.5">
+                    <div>PUN→CBB: <strong>{reportData.summary?.byRoute?.punata_to_cochabamba?.count || 0}</strong></div>
+                    <div>CBB→PUN: <strong>{reportData.summary?.byRoute?.cochabamba_to_punata?.count || 0}</strong></div>
                   </div>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    {formatCurrencyBob(reportData.summary?.byRoute?.punata_to_cochabamba?.amountCents || 0, false)}
-                  </span>
-                </div>
-
-                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[11px] text-slate-500">Ruta Cbba ➔ Punata</span>
-                  <div className="text-lg font-black text-slate-800 mt-1">
-                    {reportData.summary?.byRoute?.cochabamba_to_punata?.count || 0}
-                  </div>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    {formatCurrencyBob(reportData.summary?.byRoute?.cochabamba_to_punata?.amountCents || 0, false)}
-                  </span>
                 </div>
               </div>
 
@@ -1199,7 +1136,7 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700 uppercase">
-                    Listado de Encomiendas Registradas ({reportData.pagination?.totalRecords || 0})
+                    Listado de Encomiendas ({reportData.pagination?.totalRecords || 0})
                   </span>
                   <span className="text-xs text-slate-500">
                     Tiempo prom. entrega: <strong>{reportData.summary?.averageTurnaroundHours || 0} hrs</strong>
@@ -1213,25 +1150,31 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
                       <tr>
-                        <th className="px-4 py-2.5">Guía</th>
-                        <th className="px-4 py-2.5">Trayecto</th>
-                        <th className="px-4 py-2.5">Remitente</th>
-                        <th className="px-4 py-2.5">Destinatario</th>
-                        <th className="px-4 py-2.5">Estado</th>
-                        <th className="px-4 py-2.5">Pago</th>
-                        <th className="px-4 py-2.5 text-right">Monto</th>
+                        <th className="px-3 py-2.5">Guía</th>
+                        <th className="px-3 py-2.5">Trayecto</th>
+                        <th className="px-3 py-2.5">Remitente</th>
+                        <th className="px-3 py-2.5">Destinatario</th>
+                        <th className="px-3 py-2.5">Móvil / Conductor</th>
+                        <th className="px-3 py-2.5 text-center">Bultos</th>
+                        <th className="px-3 py-2.5">Estado</th>
+                        <th className="px-3 py-2.5">Pago</th>
+                        <th className="px-3 py-2.5 text-right">Monto</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {(reportData.records as ShipmentReportItem[] || []).map((s) => (
                         <tr key={s.id} className="hover:bg-slate-50 transition">
-                          <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{s.trackingCode}</td>
-                          <td className="px-4 py-2.5 capitalize text-slate-600">
-                            {s.originBranchId} ➔ {s.destinationBranchId}
+                          <td className="px-3 py-2.5 font-mono font-bold text-slate-900">{s.trackingCode}</td>
+                          <td className="px-3 py-2.5 capitalize text-slate-600 whitespace-nowrap">
+                            {s.originBranchId} → {s.destinationBranchId}
                           </td>
-                          <td className="px-4 py-2.5 text-slate-700">{s.senderName}</td>
-                          <td className="px-4 py-2.5 text-slate-700">{s.recipientName}</td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-3 py-2.5 text-slate-700">{s.senderName}</td>
+                          <td className="px-3 py-2.5 text-slate-700">{s.recipientName}</td>
+                          <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">
+                            {s.mobileNumber ? `Móvil ${s.mobileNumber}` : ''}{s.vehiclePlate ? ` (${s.vehiclePlate})` : ''}{s.driverName ? ` · ${s.driverName}` : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-bold">{s.totalPackages}</td>
+                          <td className="px-3 py-2.5">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                 s.status === 'delivered'

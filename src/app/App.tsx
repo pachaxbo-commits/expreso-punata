@@ -84,6 +84,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
   })
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
   const [configSubTab, setConfigSubTab] = useState<'users' | 'drivers' | 'general' | 'tariffs' | 'printers'>('users')
+  const [secretaryReportSubTab, setSecretaryReportSubTab] = useState<'history' | 'daily'>('history')
   const [assetSubTab, setAssetSubTab] = useState<'fixed' | 'documents' | 'consumables'>('fixed')
   const [unionTutorialSubTab, setUnionTutorialSubTab] = useState('members')
   const [isWizardOpen, setIsWizardOpen] = useState(false)
@@ -745,7 +746,39 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
 
         {/* PESTAÑA: REPORTES Y ESTADÍSTICAS */}
         {activeTab === 'reports' && (userProfile.role === 'secretaria' ? (
-          <DailyOperationsView key={currentBranch.id} branchId={currentBranch.id} branchName={currentBranch.name} />
+          <div className="space-y-4">
+            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm flex flex-wrap gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setSecretaryReportSubTab('history')}
+                className={`px-3.5 py-2 rounded-lg font-bold transition ${
+                  secretaryReportSubTab === 'history'
+                    ? 'bg-[#064e3b] text-[#facc15] shadow'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Historial e Impresión de Encomiendas
+              </button>
+              <button
+                type="button"
+                onClick={() => setSecretaryReportSubTab('daily')}
+                className={`px-3.5 py-2 rounded-lg font-bold transition ${
+                  secretaryReportSubTab === 'daily'
+                    ? 'bg-[#064e3b] text-[#facc15] shadow'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Resumen del día
+              </button>
+            </div>
+            {secretaryReportSubTab === 'history' ? (
+              <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Cargando historial…</div>}>
+                <ReportsManagementView currentUser={userProfile} currentBranch={currentBranch} />
+              </Suspense>
+            ) : (
+              <DailyOperationsView key={currentBranch.id} branchId={currentBranch.id} branchName={currentBranch.name} />
+            )}
+          </div>
         ) : (
           <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Cargando reportes…</div>}>
             <ReportsManagementView

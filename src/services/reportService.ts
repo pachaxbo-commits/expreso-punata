@@ -48,12 +48,19 @@ export interface PaginationMeta {
 // B1: Shipments
 export interface ShipmentsReportSummary {
   totalShipments: number
+  emittedCount?: number
+  destinedCount?: number
   totalPackages: number
   totalWeightKg: number
   totalBilledCents: number
   totalBilledBob: number
   totalCollectedCents: number
   totalCollectedBob: number
+  agencyCollectedCents?: number
+  agencyCollectedBob?: number
+  originPaidCollectedCents?: number
+  destinationCodCollectedCents?: number
+  otherAgencyCollectedCents?: number
   totalPendingCodCents: number
   totalPendingCodBob: number
   averageTurnaroundHours: number
@@ -73,15 +80,22 @@ export interface ShipmentReportItem {
   recipientPhone?: string
   originBranchId: string
   destinationBranchId: string
+  mobileNumber?: string
+  vehiclePlate?: string
+  driverName?: string
   status: string
   paymentTiming: string
   paymentStatus: string
   paymentMethod?: string
   amountCents: number
   amountBob: number
+  collectedBranchId?: string | null
+  collectedBySelectedBranchCents?: number
+  agencyRole?: 'origin' | 'destination' | 'both'
   totalPackages: number
   totalWeightKg: number
   createdAt: string
+  receivedAtIso?: string | null
   deliveredAt?: string | null
 }
 
@@ -462,6 +476,103 @@ export function exportToCsv(filename: string, headers: string[], rows: (string |
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+export interface ShipmentsExportModel {
+  headers: string[]
+  rows: (string | number)[][]
+  kpiCards: { label: string; value: string }[]
+  uniqueRecords: ShipmentReportItem[]
+}
+
+const formatBranchShort = (id?: string | null) =>
+  id === 'punata' ? 'Punata' : id === 'cochabamba' ? 'Cochabamba' : id || 'N/D'
+
+const formatPaymentConditionText = (s: ShipmentReportItem) => {
+  if (s.paymentTiming === 'origin_paid') return 'Pagado en origen'
+  if (s.paymentTiming === 'destination_cod') {
+    return s.paymentStatus === 'paid' ? 'Cobrado en destino' : 'Por pagar en destino'
+  }
+  return 'Pendiente'
+}
+
+/**
+ * Modelo unificado de exportación de encomiendas (PDF, Excel y CSV comparten exactamente
+ * las mismas filas, conteos únicos y atribución de cobro por agencia, evitando dobles conteos).
+ */
+export function buildShipmentsExportModel(
+  data: ShipmentsReportResult,
+  selectedBranchId: string,
+): ShipmentsExportModel {
+  const seen = new Set<string>()
+  const uniqueRecords: ShipmentReportItem[] = []
+  for (const item of data.records || []) {
+    const key = item.id || item.trackingCode
+    if (seen.has(key)) continue
+    seen.add(key)
+    uniqueRecords.push(item)
+  }
+
+  const isGlobal = !selectedBranchId || selectedBranchId === 'all'
+  const headers = [
+    'Guía',
+    'Origen',
+    'Destino',
+    'Remitente',
+    'Destinatario',
+    'Móvil / Conductor',
+    'Bultos',
+    'Estado',
+    'Condición',
+    'Monto (Bs)',
+    'Cobrado en esta agencia (Bs)',
+    'Fecha registro',
+  ]
+
+  const rows = uniqueRecords.map((s) => {
+    const collectedHereCents =
+      s.collectedBySelectedBranchCents !== undefined
+        ? s.collectedBySelectedBranchCents
+        : s.paymentStatus !== 'paid'
+          ? 0
+          : isGlobal
+            ? s.amountCents
+            : s.paymentTiming === 'origin_paid' && s.originBranchId === selectedBranchId
+              ? s.amountCents
+              : s.paymentTiming === 'destination_cod' && s.collectedBranchId === selectedBranchId
+                ? s.amountCents
+                : 0
+    const transport = s.mobileNumber
+      ? `Móvil ${s.mobileNumber}${s.vehiclePlate ? ` (${s.vehiclePlate})` : ''}${s.driverName ? ` · ${s.driverName}` : ''}`
+      : s.driverName || '—'
+    return [
+      s.trackingCode,
+      formatBranchShort(s.originBranchId),
+      formatBranchShort(s.destinationBranchId),
+      s.senderName,
+      s.recipientName,
+      transport,
+      s.totalPackages,
+      s.status,
+      formatPaymentConditionText(s),
+      (s.amountCents / 100).toFixed(2),
+      (collectedHereCents / 100).toFixed(2),
+      s.createdAt ? String(s.createdAt).slice(0, 10) : '',
+    ]
+  })
+
+  const sum = data.summary
+  const agencyCollectedCents = sum?.agencyCollectedCents ?? sum?.totalCollectedCents ?? 0
+  const kpiCards = [
+    { label: 'Guías únicas', value: String(sum?.totalShipments ?? uniqueRecords.length) },
+    { label: 'Emitidas en agencia', value: String(sum?.emittedCount ?? uniqueRecords.length) },
+    { label: 'Destinadas a agencia', value: String(sum?.destinedCount ?? uniqueRecords.length) },
+    { label: 'Bultos totales', value: String(sum?.totalPackages ?? 0) },
+    { label: 'Cobrado por esta agencia', value: `Bs ${(agencyCollectedCents / 100).toFixed(2)}` },
+    { label: 'Por pagar en destino', value: `Bs ${((sum?.totalPendingCodCents ?? 0) / 100).toFixed(2)}` },
+  ]
+
+  return { headers, rows, kpiCards, uniqueRecords }
 }
 
 /**

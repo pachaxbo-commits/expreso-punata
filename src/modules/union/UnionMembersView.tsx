@@ -59,6 +59,7 @@ import { UnionFinesView } from './UnionFinesView.tsx'
 import { UnionSportsView } from './UnionSportsView.tsx'
 import { AnnualBoardView } from './AnnualBoardView.tsx'
 import { UnionDebtAlertsView } from './UnionDebtAlertsView.tsx'
+import { MemberFichaModal } from './MemberFichaModal.tsx'
 
 const readableError = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message ? error.message : fallback
@@ -102,6 +103,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   const [members, setMembers] = useState<UnionMember[]>([])
   const [loadingMembers, setLoadingMembers] = useState(true)
   const [membersError, setMembersError] = useState(false)
+  const [fichaMember, setFichaMember] = useState<UnionMember | null>(null)
 
   // Período para cuotas (por defecto mes actual AAAA-MM)
   const currentPeriodStr = useMemo(() => {
@@ -692,7 +694,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleOpenStatement(m)}
@@ -701,6 +703,16 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                       >
                         <FileText className="w-3.5 h-3.5 text-emerald-700" />
                         <span>Extracto</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setFichaMember(m)}
+                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#064e3b] text-xs font-bold rounded-lg transition flex items-center gap-1"
+                        title="Vista previa e impresión de ficha administrativa individual"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Imprimir ficha</span>
                       </button>
 
                       {canManageMembers && (
@@ -975,6 +987,14 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         />
       )}
 
+      <MemberFichaModal
+        isOpen={Boolean(fichaMember)}
+        member={fichaMember}
+        operatorName={currentUser.fullName || 'Operador'}
+        branchId={currentBranch.id}
+        onClose={() => setFichaMember(null)}
+      />
+
       {childMember && (
         <AddChildModal
           member={childMember}
@@ -1152,53 +1172,21 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Nº de Afiliado *
-              </label>
-              <input
-                type="text"
-                placeholder="ej. SOC-001"
-                value={memberNumber}
-                onChange={(e) => setMemberNumber(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none uppercase"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Estado *
-              </label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as typeof status)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              >
-                <option value="active">Activo</option>
-                <option value="inactive">Inactivo</option>
-                <option value="suspended">Suspendido</option>
-                <option value="honorary">Honorario</option>
-                <option value="retired">Retirado</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              Nº de Afiliado *
+            </label>
+            <input
+              type="text"
+              placeholder="ej. SOC-001"
+              value={memberNumber}
+              onChange={(e) => setMemberNumber(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none uppercase"
+              required
+            />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs font-bold text-slate-700">Complemento de CI<input value={ciComplement} onChange={e => setCiComplement(e.target.value)} className="mt-1 w-full px-3 py-2 border rounded-xl font-normal" /></label>
-            <label className="text-xs font-bold text-slate-700">Teléfono alternativo<input value={alternatePhone} onChange={e => setAlternatePhone(e.target.value)} className="mt-1 w-full px-3 py-2 border rounded-xl font-normal" /></label>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs font-bold text-slate-700">Domicilio<input value={address} onChange={e => setAddress(e.target.value)} className="mt-1 w-full px-3 py-2 border rounded-xl font-normal" /></label>
-            <label className="text-xs font-bold text-slate-700">Ciudad o localidad<input value={locality} onChange={e => setLocality(e.target.value)} className="mt-1 w-full px-3 py-2 border rounded-xl font-normal" /></label>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border rounded-xl font-normal" /></label>
-            <label className="text-xs font-bold text-slate-700">Ingreso<input type="date" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border rounded-xl font-normal" /></label>
-            <label className="text-xs font-bold text-slate-700">Retiro<input type="date" value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border rounded-xl font-normal" /></label>
-          </div>
-
+          {/* 1. Nombre completo */}
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
               Nombre Completo *
@@ -1213,8 +1201,9 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+          {/* 2. CI */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
                 Cédula de Identidad (CI)
               </label>
@@ -1226,93 +1215,135 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Teléfono / Celular
-              </label>
-              <input
-                type="text"
-                placeholder="ej. 71712345"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              />
-            </div>
+            <label className="text-xs font-bold text-slate-700">
+              Complemento
+              <input value={ciComplement} onChange={e => setCiComplement(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl font-normal" />
+            </label>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Categoría
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as typeof category)}
-                className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              >
-                {getUnionMemberCategoryOptions(editingMember?.category).map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Nº Móvil
-              </label>
-              <input
-                type="text"
-                placeholder="ej. 14"
-                value={assignedMobileNumber}
-                onChange={(e) => setAssignedMobileNumber(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Placa Vehículo
-              </label>
-              <input
-                type="text"
-                placeholder="ej. 4055-XYZ"
-                value={vehiclePlate}
-                onChange={(e) => setVehiclePlate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none uppercase"
-              />
-            </div>
-          </div>
-
+          {/* 3. Teléfono */}
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-              Cuota Mensual Ordinaria (Bs) *
+              Teléfono / Celular
             </label>
-            <div className="relative">
-              <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Bs</span>
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={monthlyFeeBob}
-                onChange={(e) => setMonthlyFeeBob(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-              Notas u Observaciones
-            </label>
-            <textarea
-              rows={2}
-              placeholder="Detalles sobre aportes, acuerdos o antigüedad..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+            <input
+              type="text"
+              placeholder="ej. 71712345"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
               className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             />
+          </div>
+
+          {/* 4. Categoría de afiliado */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              Categoría de afiliado
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as typeof category)}
+              className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            >
+              {getUnionMemberCategoryOptions(editingMember?.category).map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* 5. Datos complementarios */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Datos complementarios
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">Teléfono alternativo<input value={alternatePhone} onChange={e => setAlternatePhone(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Ciudad o localidad<input value={locality} onChange={e => setLocality(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+            </div>
+            <label className="block text-xs font-bold text-slate-700">Domicilio<input value={address} onChange={e => setAddress(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Nº Móvil
+                </label>
+                <input
+                  type="text"
+                  placeholder="ej. 14"
+                  value={assignedMobileNumber}
+                  onChange={(e) => setAssignedMobileNumber(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Placa Vehículo
+                </label>
+                <input
+                  type="text"
+                  placeholder="ej. 4055-XYZ"
+                  value={vehiclePlate}
+                  onChange={(e) => setVehiclePlate(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Cuota (Bs) *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Bs</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={monthlyFeeBob}
+                    onChange={(e) => setMonthlyFeeBob(e.target.value)}
+                    className="w-full pl-8 pr-2 py-2 border border-slate-200 rounded-xl bg-white text-xs font-mono font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 6. Estado, fechas y observaciones */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Estado, fechas y observaciones
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Estado *
+                </label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as typeof status)}
+                  className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="active">Activo</option>
+                  <option value="inactive">Inactivo</option>
+                  <option value="suspended">Suspendido</option>
+                  <option value="honorary">Honorario</option>
+                  <option value="retired">Retirado</option>
+                </select>
+              </div>
+              <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Ingreso *<input type="date" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                Notas u Observaciones
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Detalles sobre aportes, acuerdos o antigüedad..."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
