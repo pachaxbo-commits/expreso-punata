@@ -23,7 +23,10 @@ import { buildEscPosTemplateDocument } from '../../src/adapters/printing/rawbtPr
 import { buildMemberFichaPrintPayload, buildUnionMemberFichaPdf, buildUnionMemberFichaRows, MEMBER_FICHA_ADMIN_NOTICE } from '../../src/services/unionMemberFichaPdfService.ts'
 import { buildShipmentsExportModel, type ShipmentsReportResult } from '../../src/services/reportService.ts'
 import { getDailyNavigationTabIds } from '../../src/app/navigation.ts'
-import type { Shipment, UnionMember } from '../../src/types/index.ts'
+import { formatAlternateContact, formatDriverLicenseCategory } from '../../src/modules/union/memberMetadata.ts'
+import { buildUnionRosterEntries } from '../../src/services/unionRosterPdfService.ts'
+import { buildPassengerTicketPairHtml } from '../../src/services/passengerTicketPrintService.ts'
+import type { PassengerTicketOperation, Shipment, UnionMember } from '../../src/types/index.ts'
 import type { UnifiedDocumentPayload } from '../../src/types/printing.ts'
 
 test('validación de teléfonos opcionales y CI obligatorio en encomiendas', () => {
@@ -268,4 +271,133 @@ test('modelo de exportación de encomiendas evita dobles conteos y separa cobros
   assert.equal(model.rows[1][10], '0.00') // Cobrado en Cochabamba
   assert.equal(getDailyNavigationTabIds('secretaria').includes('manifests'), false)
   assert.equal(getDailyNavigationTabIds('secretaria').includes('commissions'), false)
+})
+
+test('afiliados: parentesco de teléfono alternativo y categoría de licencia A/B/C en ficha y padrón', () => {
+  assert.equal(formatAlternateContact('', 'madre', ''), 'No registrado')
+  assert.equal(formatAlternateContact('71700011', null, null), '71700011 — No especificado')
+  assert.equal(formatAlternateContact('71700011', 'madre', null), '71700011 — Madre')
+  assert.equal(formatAlternateContact('71700011', 'otros', 'Tío'), '71700011 — Otros (Tío)')
+  assert.equal(formatDriverLicenseCategory(null), 'No registrada')
+  assert.equal(formatDriverLicenseCategory('A'), 'Categoría A')
+  assert.equal(formatDriverLicenseCategory('B'), 'Categoría B')
+  assert.equal(formatDriverLicenseCategory('C'), 'Categoría C')
+
+  const member: UnionMember = {
+    id: 'mem-meta-1',
+    memberNumber: 'SOC-101',
+    fullName: 'Pedro Quispe',
+    ci: '4561230',
+    phone: '71711111',
+    alternatePhone: '71722222',
+    alternatePhoneRelationship: 'madre',
+    driverLicenseCategory: 'B',
+    branchId: 'punata',
+    category: 'conductor',
+    status: 'active',
+    monthlyFeeBob: 50,
+    monthlyFeeCents: 5000,
+    joinedAt: '2024-01-10',
+  }
+
+  const rows = buildUnionMemberFichaRows(member)
+  assert.ok(rows.some((r) => r.label === 'Contacto alternativo' && r.value === '71722222 — Madre'))
+  assert.ok(rows.some((r) => r.label === 'Categoría de licencia' && r.value === 'Categoría B'))
+
+  const pdf = buildUnionMemberFichaPdf(member, { operatorName: 'Secretaría' })
+  const rawPage = pdf.internal.pages[1]
+  const pageText = Array.isArray(rawPage) ? rawPage.join('\n') : String(rawPage || '')
+  assert.match(pageText, /71722222/)
+  assert.match(pageText, /Madre/)
+  assert.match(pageText, /Categoría B|Categoría B/)
+
+  const payload = buildMemberFichaPrintPayload(member, 'Secretaría', 'punata')
+  assert.ok(payload.items?.some((item) => item.description.includes('71722222 — Madre')))
+  assert.ok(payload.items?.some((item) => item.description.includes('Categoría B')))
+
+  const [rosterEntry] = buildUnionRosterEntries([{ ...member, children: [] }])
+  assert.ok(rosterEntry.fields.some((f) => f.label === 'Contacto alternativo' && f.value === '71722222 — Madre'))
+  assert.ok(rosterEntry.fields.some((f) => f.label === 'Categoría de licencia' && f.value === 'Categoría B'))
+
+  // Compatibilidad con afiliado antiguo sin nuevos campos
+  const legacyRows = buildUnionMemberFichaRows({
+    ...member,
+    alternatePhone: '',
+    alternatePhoneRelationship: undefined,
+    driverLicenseCategory: undefined,
+  })
+  assert.ok(legacyRows.some((r) => r.label === 'Contacto alternativo' && r.value === 'No registrado'))
+  assert.ok(legacyRows.some((r) => r.label === 'Categoría de licencia' && r.value === 'No registrada'))
+})
+
+test('pasajes: comprobante 58/80 mm incluye conductor, móvil, agencia recaudadora y bloquea QR pendiente', async () => {
+  const verifiedOp: PassengerTicketOperation = {
+    id: 'PJE-0123456789ABCDEF0123',
+    operationNumber: 'PAS-PUN-2026-000001',
+    ticketCode: 'PJE-0123456789ABCDEF0123',
+    branchId: 'punata',
+    originBranchId: 'punata',
+    destinationBranchId: 'cochabamba',
+    travelDate: '2026-12-27',
+    driverUid: 'drv_sin_auth_1',
+    driverId: 'drv_sin_auth_1',
+    driverHasAuthAccount: false,
+    driverRecordType: 'administrative',
+    driverName: 'Juan Mamani Sin Auth',
+    vehicleId: 'veh_12',
+    vehiclePlate: '4055-EPN',
+    vehicleMobileNumber: '12',
+    passengerName: 'Pasajero Prueba',
+    quantity: 2,
+    unitAmountCents: 1500,
+    totalAmountCents: 3000,
+    paymentMethod: 'qr',
+    paymentStatus: 'paid_verified',
+    paymentVerificationStatus: 'verified',
+    paymentReference: 'QR-REF-001',
+    paymentConfirmedAmountCents: 3000,
+    paymentVerifiedAtIso: '2026-12-27T14:00:00.000Z',
+    settlementStatus: 'pending_delivery',
+    pendingSettlementCents: 3000,
+    useStatus: 'pending_boarding',
+    usedCount: 0,
+    createdAtIso: '2026-12-27T13:55:00.000Z',
+    createdByUid: 'sec-pun',
+    createdByName: 'Secretaría Punata',
+    updatedAtIso: '2026-12-27T14:00:00.000Z',
+  }
+
+  for (const paperWidth of [58, 80] as const) {
+    const fallbackHtml = await buildPassengerTicketPairHtml(verifiedOp, {
+      paperWidth,
+      companyName: 'EXPRESO PUNATA',
+      branchName: 'Agencia Punata',
+    })
+    assert.match(fallbackHtml, new RegExp(`size:${paperWidth}mm auto`))
+    assert.match(fallbackHtml, /EXPRESO PUNATA/)
+    assert.match(fallbackHtml, /PASAJE PAGADO/)
+    assert.match(fallbackHtml, /Juan Mamani Sin Auth/)
+    assert.match(fallbackHtml, /Móvil 12 · 4055-EPN/)
+    assert.match(fallbackHtml, /Agencia Punata/)
+    assert.match(fallbackHtml, /QR VERIFICADO/)
+    assert.equal((fallbackHtml.match(/data-ticket-copy=/g) || []).length, 2)
+
+    const tpl = createDefaultDocumentTemplate('passenger_ticket')
+    const tplHtml = await buildPassengerTicketPairHtml(verifiedOp, {
+      paperWidth,
+      reprint: true,
+      companyName: 'EXPRESO PUNATA',
+      branchName: 'Agencia Punata',
+      documentTemplate: tpl,
+    })
+    assert.match(tplHtml, /Juan Mamani Sin Auth/)
+    assert.match(tplHtml, /Móvil 12 · 4055-EPN/)
+    assert.match(tplHtml, /DUPLICADO · REIMPRESIÓN/)
+    assert.match(tplHtml, /Agencia recaudadora: Agencia Punata/)
+    assert.equal((tplHtml.match(/data-ticket-copy=/g) || []).length, 2)
+  }
+
+  await assert.rejects(() =>
+    buildPassengerTicketPairHtml({ ...verifiedOp, paymentStatus: 'pending_verification', paymentVerificationStatus: 'pending' }),
+  )
 })

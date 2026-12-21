@@ -25,6 +25,7 @@ const authAdmin = getAuth()
 const runId = Date.now().toString(36)
 const punSec = { uid: `sec-pun-${runId}`, email: `sec.pun.${runId}@example.test`, password: 'LocalOnly!2026', role: 'secretaria', branch: 'punata', name: 'Secretaría Punata' }
 const cbbSec = { uid: `sec-cbb-${runId}`, email: `sec.cbb.${runId}@example.test`, password: 'LocalOnly!2026', role: 'secretaria', branch: 'cochabamba', name: 'Secretaría Cochabamba' }
+const dirAdmin = { uid: `dir-adm-${runId}`, email: `dir.adm.${runId}@example.test`, password: 'LocalOnly!2026', role: 'directiva_admin', branch: 'cochabamba', name: 'Directiva Admin E2E' }
 
 function startStaticServer(port = 4178) {
   const distDir = path.resolve('dist')
@@ -47,11 +48,13 @@ async function seedAccount(account) {
     role: account.role,
     fullName: account.name,
     primaryBranchId: account.branch,
-    allowedBranchIds: [account.branch],
+    allowedBranchIds: account.role === 'directiva_admin' ? ['punata', 'cochabamba'] : [account.branch],
     isActive: true,
   })
   await authAdmin.createUser({ uid: account.uid, email: account.email, password: account.password, displayName: account.name })
-  await openCashShift.run({ auth: { uid: account.uid }, data: { branchId: account.branch, initialCashCents: 10000 } })
+  if (account.role === 'secretaria') {
+    await openCashShift.run({ auth: { uid: account.uid }, data: { branchId: account.branch, initialCashCents: 10000 } })
+  }
 }
 
 async function assertNoHorizontalOverflow(page, label) {
@@ -87,6 +90,7 @@ async function signIn(page, account) {
 async function run() {
   await seedAccount(punSec)
   await seedAccount(cbbSec)
+  await seedAccount(dirAdmin)
 
   // Seed one affiliate to verify row actions & individual sheet printing
   await db.collection('union_members').doc(`mem-${runId}`).set({
@@ -95,6 +99,9 @@ async function run() {
     fullName: 'Juan Carlos Rojas E2E',
     ci: '4567890',
     phone: '71700011',
+    alternatePhone: '71799900',
+    alternatePhoneRelationship: 'madre',
+    driverLicenseCategory: 'B',
     branchId: 'cochabamba',
     category: 'propietario_transporte',
     status: 'active',
@@ -119,6 +126,10 @@ async function run() {
     // =========================================================================
     const ctxPun = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pagePun = await ctxPun.newPage()
+    pagePun.on('pageerror', (err) => console.error('[dec20-e2e pageerror pun]', err.message))
+    pagePun.on('console', (msg) => {
+      if (msg.type() === 'error') console.error('[dec20-e2e console pun]', msg.text())
+    })
     await signIn(pagePun, punSec)
 
     const sidebarPun = pagePun.getByRole('complementary', { name: 'Navegación principal' })
@@ -172,6 +183,44 @@ async function run() {
 
     await pagePun.getByRole('button', { name: 'Cerrar', exact: true }).click()
     await pagePun.getByText(trackingCode).first().waitFor({ timeout: 10000 })
+
+    // Pasajes simplificado con el conductor sin Auth creado (Móvil 12)
+    await sidebarPun.getByRole('button', { name: 'Pasajes', exact: true }).click()
+    await pagePun.getByRole('button', { name: 'Nuevo pasaje' }).click()
+    await pagePun.locator('input[placeholder="Buscar por móvil, placa o conductor..."]').fill('Móvil 12')
+    await pagePun.getByRole('button', { name: /Móvil 12 · 4055-EPN/i }).click()
+    await pagePun.getByLabel('Cantidad de pasajes').fill('2')
+    await pagePun.getByLabel('Importe por pasaje (Bs)').fill('15')
+    await assertNoHorizontalOverflow(pagePun, 'Pasajes Nuevo Pasaje Punata')
+    await pagePun.getByRole('button', { name: 'Registrar operación' }).click()
+    await pagePun.getByRole('heading', { name: 'Confirmar pago QR recibido' }).waitFor({ timeout: 10000 })
+    await pagePun.getByLabel('Importe que aparece recibido (Bs)').fill('30')
+    await pagePun.getByLabel('Referencia bancaria (opcional)').fill('QR-E2E-81')
+    await pagePun.getByRole('checkbox').check()
+    await pagePun.getByRole('button', { name: 'Confirmar pago recibido' }).click()
+    try {
+      await pagePun.getByTitle('Vista previa de los dos comprobantes').waitFor({ timeout: 25000 })
+    } catch (waitErr) {
+      const diag = await pagePun.evaluate(() => ({
+        iframeCount: document.querySelectorAll('iframe').length,
+        iframes: Array.from(document.querySelectorAll('iframe')).map((el) => ({
+          title: el.title,
+          rect: el.getBoundingClientRect().toJSON(),
+          display: getComputedStyle(el).display,
+          visibility: getComputedStyle(el).visibility,
+          srcDocLen: el.srcdoc?.length || 0,
+        })),
+        h2s: Array.from(document.querySelectorAll('h2')).map((el) => el.textContent?.trim()),
+        alerts: Array.from(document.querySelectorAll('[role="alert"], [role="status"]')).map((el) => el.textContent?.trim()),
+      })).catch((e) => ({ evalError: e.message }))
+      console.error('[dec20-e2e debug]', JSON.stringify(diag))
+      throw waitErr
+    }
+    const ticketFrame = pagePun.frameLocator('iframe[title="Vista previa de los dos comprobantes"]')
+    assert.equal(await ticketFrame.locator('[data-ticket-copy]').count(), 2)
+    await ticketFrame.getByText(/Juan Mamani E2E/).first().waitFor()
+    await ticketFrame.getByText(/Móvil 12/).first().waitFor()
+    await pagePun.getByRole('button', { name: 'Cerrar comprobantes' }).click()
     await ctxPun.close()
 
     // =========================================================================
@@ -214,12 +263,13 @@ async function run() {
     await pageCbb.goto('http://127.0.0.1:4178', { waitUntil: 'domcontentloaded' })
     await pageCbb.getByRole('complementary', { name: 'Navegación principal' }).waitFor({ timeout: 10000 })
 
-    // Verificar Afiliados: Extracto · Imprimir ficha · Editar + orden de formulario
+    // Verificar Afiliados como Secretaría (vista protegida sin exponer datos personales)
     await sidebarCbb.getByRole('button', { name: /Afiliados/i }).click()
     await pageCbb.getByText('Juan Carlos Rojas E2E').waitFor({ timeout: 10000 })
     await pageCbb.getByRole('button', { name: /Imprimir ficha/i }).first().click()
     await pageCbb.getByRole('heading', { name: /Ficha Individual de Afiliado/i }).waitFor()
     await pageCbb.getByText(/No constituye extracto financiero/i).first().waitFor()
+    assert.equal(await pageCbb.getByText('71799900 — Madre').count(), 0, 'Secretaría no debe ver teléfono alternativo completo sin permiso de padrón')
     await pageCbb.getByRole('button', { name: 'Cerrar', exact: true }).click()
 
     // Verificar Historial y Reporte (Hoy / Esta Semana / Personalizado)
@@ -231,6 +281,25 @@ async function run() {
     await assertNoHorizontalOverflow(pageCbb, 'Historial y Reporte Cochabamba')
 
     await ctxCbb.close()
+
+    // =========================================================================
+    // 3. DIRECTIVA ADMIN: Ficha individual completa con parentesco y licencia B
+    // =========================================================================
+    const ctxAdmin = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const pageAdmin = await ctxAdmin.newPage()
+    await signIn(pageAdmin, dirAdmin)
+    const sidebarAdmin = pageAdmin.getByRole('complementary', { name: 'Navegación principal' })
+    await sidebarAdmin.getByRole('button', { name: /Afiliados/i }).click()
+    await pageAdmin.getByText('Juan Carlos Rojas E2E').waitFor({ timeout: 10000 })
+    await pageAdmin.getByText('71799900 — Madre').waitFor()
+    await pageAdmin.getByText(/Categoría B/i).first().waitFor()
+    await pageAdmin.getByRole('button', { name: /Imprimir ficha/i }).first().click()
+    await pageAdmin.getByRole('heading', { name: /Ficha Individual de Afiliado/i }).waitFor()
+    await pageAdmin.getByRole('dialog').getByText('71799900 — Madre').waitFor()
+    await pageAdmin.getByRole('dialog').getByText('Categoría B').waitFor()
+    await assertNoHorizontalOverflow(pageAdmin, 'Ficha Afiliado Admin')
+    await pageAdmin.getByRole('button', { name: 'Cerrar', exact: true }).click()
+    await ctxAdmin.close()
     console.log(JSON.stringify({ ok: true, trackingCode, message: 'E2E Acuerdos 20 Dic completado en ambas agencias y 4 tamaños de pantalla.' }))
   } finally {
     await browser.close()

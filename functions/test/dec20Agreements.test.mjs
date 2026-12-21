@@ -12,8 +12,15 @@ import {
   assignShipmentStorage,
   manageShelf,
   getSystemReport,
+  getDailyOperationsReport,
   saveDocumentPrintTemplate,
   getDocumentPrintTemplate,
+  manageUnionMember,
+  getUnionMembersRoster,
+  createPassengerTicket,
+  verifyPassengerTicketPayment,
+  validatePassengerTicket,
+  deliverPassengerTicketToDriver,
 } from '../index.js'
 
 if (getApps().length === 0) {
@@ -41,6 +48,9 @@ async function clearCollections() {
     'financial_movements',
     'shipment_notifications',
     'union_members',
+    'passenger_ticket_operations',
+    'passenger_ticket_counters',
+    'passenger_ticket_validations',
     'audit_logs',
   ]
   for (const col of flat) {
@@ -452,4 +462,277 @@ test('acuerdos 20 dic: conciliación de manifiesto histórico sin fingir custodi
   // NUNCA fingir que el conductor aceptó custodia
   assert.equal(manSnap.data().driverCustodyStatus, 'pending')
   assert.equal(manSnap.data().discrepancies.length, 1)
+})
+
+test('PR #81: afiliados persiste parentesco de teléfono alternativo, categoría de licencia A/B/C y preserva campos en ediciones parciales', async () => {
+  await seedUser('admin-pun', 'afiliado_admin', 'punata', ['punata'])
+  await seedUser('admin-cbb', 'afiliado_admin', 'cochabamba', ['cochabamba'])
+
+  // 1. Alta sin parentesco ni licencia
+  const baseMember = await manageUnionMember.run(req('admin-pun', {
+    memberNumber: 'SOC-PR81-01',
+    fullName: 'Afiliado Base Sin Extras',
+    ci: '4000001',
+    phone: '71000001',
+    monthlyFeeBob: 50,
+  }))
+  assert.equal(baseMember.member.alternatePhoneRelationship, null)
+  assert.equal(baseMember.member.driverLicenseCategory, null)
+
+  // 2. Alta con teléfono alternativo + Madre + Licencia B
+  const withMeta = await manageUnionMember.run(req('admin-pun', {
+    memberNumber: 'SOC-PR81-02',
+    fullName: 'Afiliado Con Contacto y Licencia',
+    ci: '4000002',
+    phone: '71000002',
+    alternatePhone: '71009999',
+    alternatePhoneRelationship: 'madre',
+    driverLicenseCategory: 'B',
+    monthlyFeeBob: 50,
+  }))
+  assert.equal(withMeta.member.alternatePhoneRelationship, 'madre')
+  assert.equal(withMeta.member.alternatePhoneRelationshipOther, null)
+  assert.equal(withMeta.member.driverLicenseCategory, 'B')
+
+  // No debe crear automáticamente conductor operativo
+  await seedUser('dir-1', 'directiva_admin', 'punata', ['punata', 'cochabamba'])
+  const driversAfter = await listActiveDrivers.run(req('dir-1', {}))
+  assert.equal(driversAfter.drivers.some((d) => d.fullName === 'Afiliado Con Contacto y Licencia'), false)
+
+  // 3. Validaciones estrictas
+  await assert.rejects(
+    () => manageUnionMember.run(req('admin-pun', {
+      id: withMeta.member.id,
+      memberNumber: 'SOC-PR81-02',
+      fullName: 'Afiliado Con Contacto y Licencia',
+      alternatePhoneRelationship: 'otros',
+      alternatePhoneRelationshipOther: '',
+    })),
+    /Especifique el parentesco/i,
+  )
+  await assert.rejects(
+    () => manageUnionMember.run(req('admin-pun', {
+      id: withMeta.member.id,
+      memberNumber: 'SOC-PR81-02',
+      fullName: 'Afiliado Con Contacto y Licencia',
+      alternatePhoneRelationship: 'primo_invalido',
+    })),
+    /parentesco.*no es válido/i,
+  )
+  await assert.rejects(
+    () => manageUnionMember.run(req('admin-pun', {
+      id: withMeta.member.id,
+      memberNumber: 'SOC-PR81-02',
+      fullName: 'Afiliado Con Contacto y Licencia',
+      driverLicenseCategory: 'D',
+    })),
+    /categoría de licencia/i,
+  )
+
+  // 4. Edición parcial cambiando solo teléfono principal NO borra parentesco ni licencia
+  const partialEdit = await manageUnionMember.run(req('admin-pun', {
+    id: withMeta.member.id,
+    memberNumber: 'SOC-PR81-02',
+    fullName: 'Afiliado Con Contacto y Licencia',
+    phone: '71005555',
+  }))
+  assert.equal(partialEdit.member.phone, '71005555')
+  assert.equal(partialEdit.member.alternatePhone, '71009999')
+  assert.equal(partialEdit.member.alternatePhoneRelationship, 'madre')
+  assert.equal(partialEdit.member.driverLicenseCategory, 'B')
+
+  // 5. Cambiar a Otros + texto personalizado y probar licencias A y C y limpiar a null
+  const updatedOtros = await manageUnionMember.run(req('admin-pun', {
+    id: withMeta.member.id,
+    memberNumber: 'SOC-PR81-02',
+    fullName: 'Afiliado Con Contacto y Licencia',
+    alternatePhoneRelationship: 'otros',
+    alternatePhoneRelationshipOther: 'Tío',
+    driverLicenseCategory: 'A',
+  }))
+  assert.equal(updatedOtros.member.alternatePhoneRelationship, 'otros')
+  assert.equal(updatedOtros.member.alternatePhoneRelationshipOther, 'Tío')
+  assert.equal(updatedOtros.member.driverLicenseCategory, 'A')
+
+  const updatedC = await manageUnionMember.run(req('admin-pun', {
+    id: withMeta.member.id,
+    memberNumber: 'SOC-PR81-02',
+    fullName: 'Afiliado Con Contacto y Licencia',
+    driverLicenseCategory: 'C',
+  }))
+  assert.equal(updatedC.member.driverLicenseCategory, 'C')
+  assert.equal(updatedC.member.alternatePhoneRelationshipOther, 'Tío')
+
+  // 6. Permiso por agencia: admin de Cochabamba no puede editar afiliado de Punata
+  await assert.rejects(
+    () => manageUnionMember.run(req('admin-cbb', {
+      id: withMeta.member.id,
+      memberNumber: 'SOC-PR81-02',
+      fullName: 'Intento Otra Agencia',
+    })),
+    { code: 'permission-denied' },
+  )
+
+  // 7. Padrón agrupado devuelve los nuevos campos
+  const roster = await getUnionMembersRoster.run(req('dir-1', { memberIds: [withMeta.member.id, baseMember.member.id] }))
+  const foundMeta = roster.members.find((m) => m.id === withMeta.member.id)
+  assert.equal(foundMeta.alternatePhoneRelationship, 'otros')
+  assert.equal(foundMeta.alternatePhoneRelationshipOther, 'Tío')
+  assert.equal(foundMeta.driverLicenseCategory, 'C')
+  const foundBase = roster.members.find((m) => m.id === baseMember.member.id)
+  assert.equal(foundBase.driverLicenseCategory, null)
+})
+
+test('PR #81: pasajes funciona con conductores sin Auth, valida vehículo/conductor, QR manual, caja y rendición', async () => {
+  await seedUser('sec-pun', 'secretaria', 'punata')
+  await seedUser('sec-cbb', 'secretaria', 'cochabamba')
+  await seedUser('legacy-drv', 'conductor', 'punata')
+
+  const drv1 = await manageOperationalDriver.run(req('sec-pun', {
+    action: 'create',
+    driverData: { fullName: 'Juan Pasajes Sin Auth', mobileNumber: '21', plate: '2121-EPN', branchId: 'both' },
+  }))
+  const drv2 = await manageOperationalDriver.run(req('sec-pun', {
+    action: 'create',
+    driverData: { fullName: 'Luis Otro Móvil', mobileNumber: '22', plate: '2222-EPN', branchId: 'both' },
+  }))
+
+  // Rechazar combinación incompatible: conductor 1 con vehículo asignado al conductor 2 (assignedDriverId)
+  await assert.rejects(
+    () => createPassengerTicket.run(req('sec-pun', {
+      branchId: 'punata',
+      originBranchId: 'punata',
+      destinationBranchId: 'cochabamba',
+      travelDate: '2026-12-27',
+      driverId: drv1.driverId,
+      driverUid: drv1.driverId,
+      vehicleId: drv2.vehicleId,
+      quantity: 1,
+      unitAmountCents: 1500,
+      idempotencyKey: 'pasaje-mismatch-drv-1',
+    })),
+    /otro conductor/i,
+  )
+
+  // Venta válida con conductor sin Auth (3 pasajes × Bs 15 = Bs 45)
+  const created = await createPassengerTicket.run(req('sec-pun', {
+    branchId: 'punata',
+    originBranchId: 'punata',
+    destinationBranchId: 'cochabamba',
+    travelDate: '2026-12-27',
+    driverId: drv1.driverId,
+    driverUid: drv1.driverId,
+    vehicleId: drv1.vehicleId,
+    quantity: 3,
+    unitAmountCents: 1500,
+    idempotencyKey: 'pasaje-noauth-ok-1',
+  }))
+  assert.equal(created.success, true)
+  assert.equal(created.operation.driverId, drv1.driverId)
+  assert.equal(created.operation.driverHasAuthAccount, false)
+  assert.equal(created.operation.driverRecordType, 'administrative')
+  assert.equal(created.operation.vehiclePlate, '2121-EPN')
+  assert.equal(created.operation.vehicleMobileNumber, '21')
+  assert.equal(created.operation.totalAmountCents, 4500)
+  assert.equal(created.operation.paymentStatus, 'pending_verification')
+  // Cero egresos automáticos al emitir
+  assert.equal((await db.collection('financial_movements').where('ticketOperationId', '==', created.operation.id).get()).size, 0)
+
+  // Venta válida en sentido inverso con conductor histórico Auth
+  const legacyCreated = await createPassengerTicket.run(req('sec-cbb', {
+    branchId: 'cochabamba',
+    originBranchId: 'cochabamba',
+    destinationBranchId: 'punata',
+    travelDate: '2026-12-27',
+    driverUid: 'legacy-drv',
+    quantity: 1,
+    unitAmountCents: 1500,
+    idempotencyKey: 'pasaje-legacy-ok-1',
+  }))
+  assert.equal(legacyCreated.operation.driverHasAuthAccount, true)
+  assert.equal(legacyCreated.operation.driverRecordType, 'auth_user')
+
+  // Caja cerrada -> rechaza verificar QR
+  await assert.rejects(
+    () => verifyPassengerTicketPayment.run(req('sec-pun', {
+      operationId: created.operation.id,
+      confirmedAmountCents: 4500,
+      idempotencyKey: 'pasaje-verify-closed-1',
+    })),
+    /turno de caja/i,
+  )
+
+  // Abrir cajas separadas
+  const shiftPun = await openCashShift.run(req('sec-pun', { branchId: 'punata', initialCashCents: 10000 }))
+  await openCashShift.run(req('sec-cbb', { branchId: 'cochabamba', initialCashCents: 10000 }))
+
+  // Caja de otra agencia -> rechaza verificar
+  await assert.rejects(
+    () => verifyPassengerTicketPayment.run(req('sec-cbb', {
+      operationId: created.operation.id,
+      confirmedAmountCents: 4500,
+      idempotencyKey: 'pasaje-verify-wrong-branch',
+    })),
+    { code: 'permission-denied' },
+  )
+
+  // Importe incorrecto -> rechaza verificar
+  await assert.rejects(
+    () => verifyPassengerTicketPayment.run(req('sec-pun', {
+      operationId: created.operation.id,
+      confirmedAmountCents: 4000,
+      idempotencyKey: 'pasaje-verify-bad-amount',
+    })),
+    /no coincide/i,
+  )
+
+  // Confirmación QR válida + replay idempotente
+  const verified = await verifyPassengerTicketPayment.run(req('sec-pun', {
+    operationId: created.operation.id,
+    confirmedAmountCents: 4500,
+    paymentReference: 'REF-PR81-QR',
+    idempotencyKey: 'pasaje-verify-ok-1',
+  }))
+  assert.equal(verified.operation.paymentStatus, 'paid_verified')
+  const verifyReplay = await verifyPassengerTicketPayment.run(req('sec-pun', {
+    operationId: created.operation.id,
+    confirmedAmountCents: 4500,
+    paymentReference: 'REF-PR81-QR',
+    idempotencyKey: 'pasaje-verify-ok-1',
+  }))
+  assert.equal(verifyReplay.cached, true)
+  assert.equal((await db.collection('financial_movements').where('ticketOperationId', '==', created.operation.id).get()).size, 1)
+
+  // Conductor con Auth NO puede validar el pasaje de un conductor sin Auth
+  await assert.rejects(
+    () => validatePassengerTicket.run(req('legacy-drv', {
+      ticketCode: created.operation.ticketCode,
+      idempotencyKey: 'pasaje-validate-wrong-drv',
+    })),
+    { code: 'permission-denied' },
+  )
+
+  // Personal de ventanilla SÍ valida pasaje sin simular login del conductor
+  const validated = await validatePassengerTicket.run(req('sec-pun', {
+    ticketCode: created.operation.ticketCode,
+    idempotencyKey: 'pasaje-validate-counter-1',
+  }))
+  assert.equal(validated.usedCount, 1)
+  assert.equal(validated.remainingCount, 2)
+  const valDoc = (await db.collection('passenger_ticket_validations').doc(validated.validationId).get()).data()
+  assert.equal(valDoc.validatedByUid, 'sec-pun')
+  assert.equal(valDoc.validatedByRole, 'secretaria')
+  assert.equal(valDoc.driverId, drv1.driverId)
+
+  // Entrega de efectivo al conductor descuenta exactamente de caja de Punata
+  const payout = await deliverPassengerTicketToDriver.run(req('sec-pun', {
+    operationId: created.operation.id,
+    idempotencyKey: 'pasaje-payout-1',
+  }))
+  assert.equal(payout.newExpectedCashCents, 5500) // 10000 - 4500
+  const shiftSnap = await db.collection('cash_shifts').doc(shiftPun.shift.id).get()
+  assert.equal(shiftSnap.data().expectedCashCents, 5500)
+
+  const daily = await getDailyOperationsReport.run(req('sec-pun', { branchId: 'punata' }))
+  assert.equal(daily.income.tickets, 4500)
 })

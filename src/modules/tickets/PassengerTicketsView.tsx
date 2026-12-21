@@ -296,7 +296,7 @@ export const PassengerTicketsView: React.FC<Props> = ({
     const term = normalizeSearch(driverSearch)
     if (!term) return transportOptions
     return transportOptions.filter((opt) =>
-      normalizeSearch(`${opt.mobileNumber} ${opt.plate} ${opt.driverName}`).includes(term),
+      normalizeSearch(`${opt.mobileNumber ? `movil ${opt.mobileNumber} ` : ''}${opt.mobileNumber} ${opt.plate} ${opt.driverName}`).includes(term),
     )
   }, [transportOptions, driverSearch])
 
