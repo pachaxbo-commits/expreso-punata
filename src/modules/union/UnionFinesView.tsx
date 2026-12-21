@@ -7,6 +7,7 @@ import { collectUnionFinePaymentThroughBackend, createUnionFineThroughBackend, l
 import type { CashShift } from '../../types/index.ts'
 import { getUnionFinePaymentBalanceAfter, printEngine } from '../../services/printing/printEngineService.ts'
 import { readableError } from '../../utils/readableError.ts'
+import { MemberPicker, unionCard, unionField, unionLabel, unionPrimary } from './UnionFormUi.tsx'
 
 const categories: Array<{ value: UnionFineCategory; label: string }> = [
   { value: 'transporte', label: 'Transporte' }, { value: 'conflictos', label: 'Conflictos' },
@@ -97,16 +98,30 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
     }
   }
   return <div className="space-y-4">
-    {canCreate && <form onSubmit={(event) => void submit(event)} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 lg:grid-cols-4">
-      <label className="text-xs font-bold text-slate-700">Afiliado<select required value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2"><option value="">Seleccionar afiliado</option>{members.map((m) => <option key={m.id} value={m.id}>{m.memberNumber} · {m.fullName}</option>)}</select></label>
-      <label className="text-xs font-bold text-slate-700">Categoría<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as UnionFineCategory })} className="mt-1 w-full rounded-lg border border-slate-200 p-2">{categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
-      <label className="text-xs font-bold text-slate-700">Motivo<input required maxLength={300} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Fecha<input required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Importe (Bs)<input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2" /></label>
-      <label className="text-xs font-bold text-slate-700 md:col-span-2">Descripción<textarea maxLength={2000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2" /></label>
-      <label className="text-xs font-bold text-slate-700">Observaciones<input maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 p-2" /></label>
-      <button disabled={saving} className="self-end rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50"><PlusCircle className="mr-1 inline h-4 w-4" />{saving ? 'Guardando…' : 'Registrar multa'}</button>
+    {canCreate && <form onSubmit={(event) => void submit(event)} className={`${unionCard} space-y-4`}>
+      <div><h3 className="text-lg font-extrabold text-emerald-950">Registrar multa</h3><p className="text-sm text-slate-600">Los campos con * son obligatorios.</p></div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <MemberPicker members={members} value={form.memberId} onChange={(memberId) => setForm({ ...form, memberId })} />
+        <label className={unionLabel}>Fecha *<input required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={unionField} /></label>
+        <fieldset className="md:col-span-2"><legend className={unionLabel}>Categoría *</legend>
+          <div className="mt-2 flex flex-wrap gap-2">{categories.map((category) => <button key={category.value} type="button"
+            aria-pressed={form.category === category.value} onClick={() => setForm({ ...form, category: category.value })}
+            className={`rounded-lg border px-3 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-emerald-800 ${form.category === category.value ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-slate-400 bg-white text-slate-800 hover:bg-emerald-50'}`}>
+            {category.label}</button>)}</div>
+        </fieldset>
+        <label className={unionLabel}>Motivo *<input required maxLength={300} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={unionField} /></label>
+        <label className={unionLabel}>Importe (Bs) *<input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className={unionField} /></label>
+      </div>
+      <details className="rounded-lg border border-slate-300 p-3"><summary className="cursor-pointer text-sm font-bold text-emerald-900">Descripción y observaciones (opcionales)</summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <label className={unionLabel}>Descripción<textarea maxLength={2000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={unionField} /></label>
+          <label className={unionLabel}>Observaciones<input maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={unionField} /></label>
+        </div>
+      </details>
+      <button disabled={saving} className={unionPrimary}><PlusCircle className="h-4 w-4" />{saving ? 'Guardando…' : 'Registrar multa'}</button>
     </form>}
+    <section aria-label="Historial de multas" className={`${unionCard} space-y-4`}>
+    <h3 className="text-base font-extrabold text-slate-900">Historial de multas</h3>
     <div className="flex flex-wrap gap-3 rounded-xl border bg-white p-3">
       <label className="text-xs font-bold">Filtrar afiliado<select value={memberFilter} onChange={(e) => setMemberFilter(e.target.value)} className="ml-2 rounded border p-2"><option value="">Todos</option>{members.map((m) => <option key={m.id} value={m.id}>{m.memberNumber} · {m.fullName}</option>)}</select></label>
       <label className="text-xs font-bold">Categoría<select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="ml-2 rounded border p-2"><option value="">Todas</option>{categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
@@ -120,5 +135,6 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
       <details className="mt-3 border-t pt-2"><summary className="cursor-pointer text-xs font-bold text-emerald-800">Historial de pagos ({fine.payments?.length || 0})</summary>{!fine.payments?.length ? <p className="mt-2 text-xs text-slate-500">Sin pagos registrados.</p> : <div className="mt-2 space-y-1">{fine.payments.map((payment) => <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 p-2 text-xs"><span>{payment.receiptNumber} · {new Date(payment.paidAtIso).toLocaleString('es-BO')} · {payment.collectedByName} · {payment.paymentMethod}</span><div className="flex items-center gap-2"><strong>{formatCurrencyBob(payment.amountCents, true)}</strong>{payment.receiptNumber && payment.amountCents > 0 && payment.paidAtIso && <button type="button" onClick={() => void reprintPayment(fine, payment)} disabled={printingFinePaymentId !== null} className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-white px-2 py-1.5 text-[10px] font-bold text-emerald-800 disabled:opacity-50"><Printer className="h-3.5 w-3.5" />{printingFinePaymentId === payment.id ? 'Imprimiendo…' : 'Reimprimir'}</button>}</div></div>)}</div>}{paymentPrintError && <p role="alert" className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs font-semibold text-red-800">{paymentPrintError}</p>}</details>
       {canCollect && fine.balanceCents > 0 && fine.status !== 'voided' && !fine.financialReviewRequired && <div className="mt-3 border-t pt-3">{!activeShift ? <p className="text-xs font-semibold text-amber-700">No hay un turno de Caja abierto disponible para este usuario. El pago requiere el turno autorizado.</p> : payingFineId !== fine.id ? <button type="button" onClick={() => { setError(''); setPaymentAmount(''); setPayingFineId(fine.id) }} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950">Registrar pago</button> : <form onSubmit={(event) => void submitPayment(event, fine)} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><label className="text-xs font-bold">Saldo disponible<strong className="mt-1 block text-amber-700">{formatCurrencyBob(fine.balanceCents, true)}</strong></label><label className="text-xs font-bold">Importe del pago (Bs)<input required type="number" min="0.01" max={(fine.balanceCents / 100).toFixed(2)} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><label className="text-xs font-bold">Medio<select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'qr' | 'transfer')} className="mt-1 w-full rounded border p-2"><option value="cash">Efectivo</option><option value="qr">QR</option><option value="transfer">Transferencia</option></select></label><label className="text-xs font-bold">Observaciones<input maxLength={2000} value={paymentNotes} onChange={(e) => setPaymentNotes(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{saving ? 'Procesando…' : 'Confirmar pago'}</button><button type="button" disabled={saving} onClick={() => setPayingFineId(null)} className="rounded-lg border px-4 py-2 text-xs font-bold">Cancelar</button></div></form>}</div>}
     </article>)}</div>}
+    </section>
   </div>
 }
