@@ -120,6 +120,9 @@ export interface PassengerTicketOperation {
   destinationBranchId: string
   travelDate: string
   driverUid: string
+  driverId?: string
+  driverHasAuthAccount?: boolean
+  driverRecordType?: 'administrative' | 'auth_user'
   driverName: string
   vehicleId?: string | null
   vehiclePlate?: string | null
@@ -669,6 +672,9 @@ export interface UnionMember {
   ciComplement?: string
   phone: string
   alternatePhone?: string
+  alternatePhoneRelationship?: 'madre' | 'padre' | 'hijo_a' | 'hermano_a' | 'esposo_a' | 'otros' | '' | null
+  alternatePhoneRelationshipOther?: string | null
+  driverLicenseCategory?: 'A' | 'B' | 'C' | '' | null
   address?: string
   locality?: string
   birthDate?: string

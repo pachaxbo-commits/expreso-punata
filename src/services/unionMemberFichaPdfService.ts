@@ -3,6 +3,7 @@ import type { UnionMember } from '../types/index.ts'
 import type { UnionMemberChild } from './unionService.ts'
 import type { UnifiedDocumentPayload } from '../types/printing.ts'
 import { getUnionMemberCategoryLabel } from '../modules/union/memberCategories.ts'
+import { formatAlternateContact, formatDriverLicenseCategory } from '../modules/union/memberMetadata.ts'
 
 export interface UnionMemberFichaOptions {
   children?: UnionMemberChild[]
@@ -48,9 +49,22 @@ export function buildUnionMemberFichaRows(member: UnionMember): Array<{ section:
     { section: 'Identificación', label: 'Categoría de afiliado', value: getUnionMemberCategoryLabel(member.category) },
     { section: 'Identificación', label: 'Estado en el padrón', value: STATUS_LABELS[member.status] || display(member.status).toUpperCase() },
     { section: 'Contacto y ubicación', label: 'Teléfono / Celular', value: display(member.phone) },
-    { section: 'Contacto y ubicación', label: 'Teléfono alternativo', value: display(member.alternatePhone) },
+    {
+      section: 'Contacto y ubicación',
+      label: 'Contacto alternativo',
+      value: formatAlternateContact(
+        member.alternatePhone,
+        member.alternatePhoneRelationship,
+        member.alternatePhoneRelationshipOther,
+      ),
+    },
     { section: 'Contacto y ubicación', label: 'Domicilio', value: display(member.address) },
     { section: 'Contacto y ubicación', label: 'Ciudad / Localidad', value: display(member.locality) },
+    {
+      section: 'Datos complementarios',
+      label: 'Categoría de licencia',
+      value: formatDriverLicenseCategory(member.driverLicenseCategory),
+    },
     { section: 'Datos complementarios', label: 'Nº Móvil (referencial)', value: display(member.assignedMobileNumber) },
     { section: 'Datos complementarios', label: 'Placa vehículo (referencial)', value: display(member.vehiclePlate) },
     { section: 'Datos complementarios', label: 'Cuota ordinaria asignada', value: `Bs ${feeBob}` },

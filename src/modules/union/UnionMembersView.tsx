@@ -29,6 +29,14 @@ import type {
   UnionDuePayment,
 } from '../../types/index.ts'
 import { getUnionMemberCategoryLabel, getUnionMemberCategoryOptions, type UnionMemberCategory } from './memberCategories.ts'
+import {
+  ALTERNATE_PHONE_RELATIONSHIP_OPTIONS,
+  DRIVER_LICENSE_CATEGORY_OPTIONS,
+  formatAlternateContact,
+  formatDriverLicenseCategory,
+  type AlternatePhoneRelationship,
+  type DriverLicenseCategory,
+} from './memberMetadata.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { subscribeActiveCashShift } from '../../services/cashService.ts'
 import {
@@ -676,6 +684,16 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
                         {m.ci && <span>CI: <strong>{m.ci}</strong></span>}
                         {m.phone && <span>Tel: <strong>{m.phone}</strong></span>}
+                        {m.alternatePhone && (
+                          <span>
+                            Contacto alt.: <strong>{formatAlternateContact(m.alternatePhone, m.alternatePhoneRelationship, m.alternatePhoneRelationshipOther)}</strong>
+                          </span>
+                        )}
+                        {m.driverLicenseCategory && (
+                          <span className="text-emerald-800 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                            Licencia {formatDriverLicenseCategory(m.driverLicenseCategory)}
+                          </span>
+                        )}
                         {m.assignedMobileNumber && (
                           <span className="text-blue-700 font-bold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
                             Móvil Nº {m.assignedMobileNumber} {m.vehiclePlate ? `(${m.vehiclePlate})` : ''}
@@ -1076,6 +1094,15 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
   )
   const [ciComplement, setCiComplement] = useState(editingMember?.ciComplement || '')
   const [alternatePhone, setAlternatePhone] = useState(editingMember?.alternatePhone || '')
+  const [alternatePhoneRelationship, setAlternatePhoneRelationship] = useState<'' | AlternatePhoneRelationship>(
+    (editingMember?.alternatePhoneRelationship || '') as '' | AlternatePhoneRelationship
+  )
+  const [alternatePhoneRelationshipOther, setAlternatePhoneRelationshipOther] = useState(
+    editingMember?.alternatePhoneRelationshipOther || ''
+  )
+  const [driverLicenseCategory, setDriverLicenseCategory] = useState<'' | DriverLicenseCategory>(
+    (editingMember?.driverLicenseCategory || '') as '' | DriverLicenseCategory
+  )
   const [address, setAddress] = useState(editingMember?.address || '')
   const [locality, setLocality] = useState(editingMember?.locality || '')
   const [birthDate, setBirthDate] = useState(editingMember?.birthDate || '')
@@ -1111,6 +1138,10 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
       setErrorMessage('La fecha de retiro no puede ser anterior a la fecha de ingreso.')
       return
     }
+    if (alternatePhoneRelationship === 'otros' && alternatePhoneRelationshipOther.trim().length < 2) {
+      setErrorMessage('Especifique el parentesco del contacto alternativo cuando seleccione "Otros".')
+      return
+    }
 
     const feeNum = parseFloat(monthlyFeeBob)
     if (isNaN(feeNum) || feeNum < 0) {
@@ -1128,7 +1159,13 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
         fullName: fullName.trim(),
         ci: ci.trim(),
         phone: phone.trim(),
-        ciComplement: ciComplement.trim(), alternatePhone: alternatePhone.trim(), address: address.trim(),
+        ciComplement: ciComplement.trim(),
+        alternatePhone: alternatePhone.trim(),
+        alternatePhoneRelationship: alternatePhoneRelationship || null,
+        alternatePhoneRelationshipOther:
+          alternatePhoneRelationship === 'otros' ? alternatePhoneRelationshipOther.trim() : null,
+        driverLicenseCategory: driverLicenseCategory || null,
+        address: address.trim(),
         locality: locality.trim(), birthDate, joinedAt, retiredAt,
         status: retiredAt ? 'retired' : status,
         category,
@@ -1257,7 +1294,67 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
               Datos complementarios
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="text-xs font-bold text-slate-700">Teléfono alternativo<input value={alternatePhone} onChange={e => setAlternatePhone(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">
+                Teléfono alternativo
+                <input
+                  value={alternatePhone}
+                  onChange={e => setAlternatePhone(e.target.value)}
+                  placeholder="ej. 71798765"
+                  className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal"
+                />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Parentesco (teléfono alternativo)
+                <select
+                  aria-label="Parentesco del teléfono alternativo"
+                  value={alternatePhoneRelationship}
+                  onChange={e => {
+                    const next = e.target.value as '' | AlternatePhoneRelationship
+                    setAlternatePhoneRelationship(next)
+                    if (next !== 'otros') setAlternatePhoneRelationshipOther('')
+                  }}
+                  className="mt-1 w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white font-normal"
+                >
+                  <option value="">No especificado</option>
+                  {ALTERNATE_PHONE_RELATIONSHIP_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {alternatePhoneRelationship === 'otros' && (
+              <label className="block text-xs font-bold text-slate-700">
+                Especificar parentesco *
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={alternatePhoneRelationshipOther}
+                  onChange={e => setAlternatePhoneRelationshipOther(e.target.value)}
+                  placeholder="ej. Tío, Vecino, Cuñado"
+                  className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal"
+                  required
+                />
+              </label>
+            )}
+            {alternatePhone.trim() && !alternatePhoneRelationship && (
+              <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                Falta identificar el parentesco del contacto alternativo (se guardará como «No especificado» si continúa).
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Categoría de licencia
+                <select
+                  aria-label="Categoría de licencia de conducir"
+                  value={driverLicenseCategory}
+                  onChange={e => setDriverLicenseCategory(e.target.value as '' | DriverLicenseCategory)}
+                  className="mt-1 w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white font-normal"
+                >
+                  {DRIVER_LICENSE_CATEGORY_OPTIONS.map((option) => (
+                    <option key={option.value || 'none'} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
               <label className="text-xs font-bold text-slate-700">Ciudad o localidad<input value={locality} onChange={e => setLocality(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
             </div>
             <label className="block text-xs font-bold text-slate-700">Domicilio<input value={address} onChange={e => setAddress(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>

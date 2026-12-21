@@ -6035,6 +6035,9 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     ciComplement,
     phone,
     alternatePhone,
+    alternatePhoneRelationship,
+    alternatePhoneRelationshipOther,
+    driverLicenseCategory,
     address,
     locality,
     birthDate,
@@ -6091,12 +6094,69 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   const memberRef = db.collection('union_members').doc(memberId)
   const existingDoc = await memberRef.get()
   const isNew = !existingDoc.exists
-  const existingBranchId = existingDoc.data()?.branchId || caller.primaryBranchId || 'punata'
+  const existingData = existingDoc.data() || {}
+  const existingBranchId = existingData.branchId || caller.primaryBranchId || 'punata'
   const requestedCategory = category === undefined
-    ? (existingDoc.data()?.category || 'propietario_transporte')
+    ? (existingData.category || 'propietario_transporte')
     : category
   if (isAffiliateAdmin && !(caller.allowedBranchIds || [caller.primaryBranchId]).includes(existingBranchId)) {
     throw new HttpsError('permission-denied', 'El afiliado pertenece a una sucursal no autorizada.')
+  }
+
+  const ALLOWED_ALT_PHONE_RELATIONSHIPS = ['madre', 'padre', 'hijo_a', 'hermano_a', 'esposo_a', 'otros']
+  const ALLOWED_DRIVER_LICENSE_CATEGORIES = ['A', 'B', 'C']
+  const cleanControlText = (value, maxLen = 60) => Array.from(String(value ?? '').trim()).filter((ch) => {
+    const code = ch.charCodeAt(0)
+    return code >= 32 && code !== 127
+  }).join('').trim().slice(0, maxLen)
+
+  const resolvedAlternatePhone = alternatePhone === undefined
+    ? (existingData.alternatePhone || '')
+    : String(alternatePhone || '').trim()
+
+  let resolvedAlternatePhoneRelationship = existingData.alternatePhoneRelationship || null
+  if (alternatePhoneRelationship !== undefined) {
+    if (alternatePhoneRelationship === null || alternatePhoneRelationship === '') {
+      resolvedAlternatePhoneRelationship = null
+    } else if (typeof alternatePhoneRelationship === 'string') {
+      const normalizedRel = alternatePhoneRelationship.trim().toLowerCase()
+      if (!ALLOWED_ALT_PHONE_RELATIONSHIPS.includes(normalizedRel)) {
+        throw new HttpsError('invalid-argument', 'El parentesco del teléfono alternativo no es válido.')
+      }
+      resolvedAlternatePhoneRelationship = normalizedRel
+    } else {
+      throw new HttpsError('invalid-argument', 'El parentesco del teléfono alternativo no es válido.')
+    }
+  }
+
+  let resolvedAlternatePhoneRelationshipOther = null
+  if (resolvedAlternatePhoneRelationship === 'otros') {
+    const rawOther = alternatePhoneRelationshipOther === undefined
+      ? (existingData.alternatePhoneRelationshipOther || '')
+      : alternatePhoneRelationshipOther
+    if (rawOther !== null && typeof rawOther !== 'string') {
+      throw new HttpsError('invalid-argument', 'El texto de parentesco personalizado no es válido.')
+    }
+    const cleanOther = cleanControlText(rawOther || '', 60)
+    if (cleanOther.length < 2) {
+      throw new HttpsError('invalid-argument', 'Especifique el parentesco cuando seleccione "Otros".')
+    }
+    resolvedAlternatePhoneRelationshipOther = cleanOther
+  }
+
+  let resolvedDriverLicenseCategory = existingData.driverLicenseCategory || null
+  if (driverLicenseCategory !== undefined) {
+    if (driverLicenseCategory === null || driverLicenseCategory === '') {
+      resolvedDriverLicenseCategory = null
+    } else if (typeof driverLicenseCategory === 'string') {
+      const normalizedLicense = driverLicenseCategory.trim().toUpperCase()
+      if (!ALLOWED_DRIVER_LICENSE_CATEGORIES.includes(normalizedLicense)) {
+        throw new HttpsError('invalid-argument', 'La categoría de licencia debe ser A, B, C o quedar sin registrar.')
+      }
+      resolvedDriverLicenseCategory = normalizedLicense
+    } else {
+      throw new HttpsError('invalid-argument', 'La categoría de licencia debe ser A, B, C o quedar sin registrar.')
+    }
   }
 
   const memberData = {
@@ -6104,21 +6164,24 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     memberNumber: cleanMemberNumber,
     fullName: cleanFullName,
     ci: ci ? String(ci).trim().toUpperCase().replace(/\s+/g, '') : '',
-    ciComplement: ciComplement === undefined ? (existingDoc.data()?.ciComplement || '') : String(ciComplement).trim().toUpperCase(),
-    phone: phone === undefined ? (existingDoc.data()?.phone || '') : String(phone).trim(),
-    alternatePhone: alternatePhone === undefined ? (existingDoc.data()?.alternatePhone || '') : String(alternatePhone).trim(),
-    address: address === undefined ? (existingDoc.data()?.address || '') : String(address).trim(),
-    locality: locality === undefined ? (existingDoc.data()?.locality || '') : String(locality).trim(),
-    birthDate: birthDate === undefined ? (existingDoc.data()?.birthDate || null) : birthDate || null,
-    joinedAt: joinedAt || existingDoc.data()?.joinedAt || nowIso.slice(0, 10),
-    retiredAt: retiredAt === undefined ? (existingDoc.data()?.retiredAt || null) : retiredAt || null,
-    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingDoc.data()?.status || 'active'),
+    ciComplement: ciComplement === undefined ? (existingData.ciComplement || '') : String(ciComplement).trim().toUpperCase(),
+    phone: phone === undefined ? (existingData.phone || '') : String(phone).trim(),
+    alternatePhone: resolvedAlternatePhone,
+    alternatePhoneRelationship: resolvedAlternatePhoneRelationship,
+    alternatePhoneRelationshipOther: resolvedAlternatePhoneRelationshipOther,
+    driverLicenseCategory: resolvedDriverLicenseCategory,
+    address: address === undefined ? (existingData.address || '') : String(address).trim(),
+    locality: locality === undefined ? (existingData.locality || '') : String(locality).trim(),
+    birthDate: birthDate === undefined ? (existingData.birthDate || null) : birthDate || null,
+    joinedAt: joinedAt || existingData.joinedAt || nowIso.slice(0, 10),
+    retiredAt: retiredAt === undefined ? (existingData.retiredAt || null) : retiredAt || null,
+    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingData.status || 'active'),
     category: ['propietario_transporte', 'hijo_propietario', 'conductor', 'socio_general'].includes(requestedCategory) ? requestedCategory : 'propietario_transporte',
-    vehiclePlate: vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null,
-    assignedMobileNumber: assignedMobileNumber ? String(assignedMobileNumber).trim() : null,
+    vehiclePlate: vehiclePlate === undefined ? (existingData.vehiclePlate || null) : (vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null),
+    assignedMobileNumber: assignedMobileNumber === undefined ? (existingData.assignedMobileNumber || null) : (assignedMobileNumber ? String(assignedMobileNumber).trim() : null),
     monthlyFeeBob: feeCents / 100,
     monthlyFeeCents: feeCents,
-    notes: notes ? String(notes).trim() : null,
+    notes: notes === undefined ? (existingData.notes || null) : (notes ? String(notes).trim() : null),
     branchId: existingBranchId,
     updatedAtIso: nowIso,
     updatedByUid: callerUid,
@@ -6894,6 +6957,9 @@ export const getUnionMembersRoster = onCall({ cors: true }, async (request) => {
       ciComplement: data.ciComplement || '',
       phone: data.phone || '',
       alternatePhone: data.alternatePhone || '',
+      alternatePhoneRelationship: data.alternatePhoneRelationship || null,
+      alternatePhoneRelationshipOther: data.alternatePhoneRelationshipOther || null,
+      driverLicenseCategory: data.driverLicenseCategory || null,
       address: data.address || '',
       locality: data.locality || '',
       birthDate: data.birthDate || '',
