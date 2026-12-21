@@ -12343,14 +12343,17 @@ function validatePassengerTicketTrip(data) {
   if (!parsedTravelDate || !Number.isFinite(parsedTravelDate.getTime()) || parsedTravelDate.toISOString().slice(0, 10) !== data.travelDate) {
     throw new HttpsError('invalid-argument', 'Ingrese una fecha de viaje válida.')
   }
-  if (typeof data.driverUid !== 'string' || !data.driverUid.trim()) throw new HttpsError('invalid-argument', 'Seleccione el chofer del viaje.')
+  const requestedDriverId = typeof data.driverId === 'string' && data.driverId.trim()
+    ? data.driverId.trim()
+    : (typeof data.driverUid === 'string' && data.driverUid.trim() ? data.driverUid.trim() : '')
+  if (!requestedDriverId) throw new HttpsError('invalid-argument', 'Seleccione el chofer del viaje.')
   const quantity = Number(data.quantity)
   const unitAmountCents = Number(data.unitAmountCents)
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new HttpsError('invalid-argument', 'La cantidad debe ser un número entero entre 1 y 100.')
   if (!Number.isSafeInteger(unitAmountCents) || unitAmountCents <= 0 || !Number.isSafeInteger(unitAmountCents * quantity)) {
     throw new HttpsError('invalid-argument', 'Ingrese un importe positivo por pasaje, en centavos enteros.')
   }
-  return { quantity, unitAmountCents, totalAmountCents: unitAmountCents * quantity }
+  return { quantity, unitAmountCents, totalAmountCents: unitAmountCents * quantity, driverId: requestedDriverId }
 }
 
 export const createPassengerTicket = onCall({ cors: true }, async (request) => {
@@ -12359,11 +12362,12 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
   const payload = request.data || {}
   const idempotencyKey = requireTicketIdempotencyKey(payload.idempotencyKey)
   const amounts = validatePassengerTicketTrip(payload)
+  const requestedDriverId = amounts.driverId
   const passengerName = typeof payload.passengerName === 'string' ? payload.passengerName.trim().slice(0, 120) : ''
   const vehicleId = typeof payload.vehicleId === 'string' && payload.vehicleId.trim() ? payload.vehicleId.trim() : null
   const payloadFingerprint = ticketFingerprint({
     branchId: payload.branchId, originBranchId: payload.originBranchId, destinationBranchId: payload.destinationBranchId,
-    travelDate: payload.travelDate, driverUid: payload.driverUid, vehicleId, passengerName,
+    travelDate: payload.travelDate, driverUid: requestedDriverId, vehicleId, passengerName,
     quantity: amounts.quantity, unitAmountCents: amounts.unitAmountCents,
   })
   const now = new Date()
@@ -12381,7 +12385,7 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       getTicketCaller(transaction, uid, PASSENGER_TICKET_STAFF_ROLES),
       transaction.get(idemRef),
       transaction.get(counterRef),
-      getOperationalDriver(transaction, payload.driverUid),
+      getOperationalDriver(transaction, requestedDriverId, true),
       vehicleRef ? transaction.get(vehicleRef) : Promise.resolve(null),
     ])
     if (!ticketBranchAllowed(caller, payload.branchId)) throw new HttpsError('permission-denied', 'No puede registrar pasajes para esta sucursal.')
@@ -12396,8 +12400,17 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       throw new HttpsError('failed-precondition', 'El chofer seleccionado no está activo en el directorio del sistema.')
     }
     const vehicle = vehicleSnap?.exists ? vehicleSnap.data() || {} : null
-    if (vehicleId && (!vehicle || vehicle.status !== 'active' || (vehicle.assignedDriverUid && vehicle.assignedDriverUid !== payload.driverUid))) {
-      throw new HttpsError('failed-precondition', 'El vehículo no está activo o está asignado a otro chofer.')
+    if (vehicleId) {
+      if (!vehicle || vehicle.status !== 'active') {
+        throw new HttpsError('failed-precondition', 'El vehículo no está activo o no existe.')
+      }
+      const vehicleAssignedId = vehicle.assignedDriverId || vehicle.assignedDriverUid || null
+      const matchesDriver = !vehicleAssignedId ||
+        vehicleAssignedId === driver.driverId ||
+        (driver.authUid && vehicleAssignedId === driver.authUid)
+      if (!matchesDriver) {
+        throw new HttpsError('failed-precondition', 'El vehículo está asignado a otro conductor.')
+      }
     }
     const sequence = Number(counterSnap.data()?.current || 0) + 1
     const operationNumber = `PAS-${branchCode}-${year}-${String(sequence).padStart(6, '0')}`
@@ -12409,11 +12422,14 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       originBranchId: payload.originBranchId,
       destinationBranchId: payload.destinationBranchId,
       travelDate: payload.travelDate,
-      driverUid: payload.driverUid,
+      driverUid: driver.authUid || driver.driverId,
+      driverId: driver.driverId,
+      driverHasAuthAccount: Boolean(driver.hasAuthAccount),
+      driverRecordType: driver.recordType || (driver.hasAuthAccount ? 'auth_user' : 'administrative'),
       driverName: driver.fullName || 'Chofer',
       vehicleId,
-      vehiclePlate: vehicle?.plate || driver.assignedVehiclePlate || null,
-      vehicleMobileNumber: vehicle?.mobileNumber || driver.assignedMobileNumber || null,
+      vehiclePlate: vehicle?.plate || driver.plate || driver.assignedVehiclePlate || null,
+      vehicleMobileNumber: vehicle?.mobileNumber || driver.mobileNumber || driver.assignedMobileNumber || null,
       passengerName: passengerName || null,
       quantity: amounts.quantity,
       unitAmountCents: amounts.unitAmountCents,
@@ -12619,7 +12635,8 @@ export const validatePassengerTicket = onCall({ cors: true }, async (request) =>
     if (!operationSnap.exists) throw new HttpsError('not-found', 'No se encontró un pasaje con ese código.')
     const operation = { id: operationSnap.id, ...(operationSnap.data() || {}) }
     const isDriver = caller.role === 'conductor'
-    if (isDriver ? operation.driverUid !== uid : !ticketBranchAllowed(caller, operation.originBranchId)) {
+    const driverMatches = operation.driverHasAuthAccount !== false && (operation.driverUid === uid || operation.driverId === uid)
+    if (isDriver ? !driverMatches : !ticketBranchAllowed(caller, operation.originBranchId)) {
       throw new HttpsError('permission-denied', 'No tiene permiso para validar este pasaje.')
     }
     if (idemSnap.exists) {
@@ -12651,7 +12668,7 @@ export const validatePassengerTicket = onCall({ cors: true }, async (request) =>
     }
     transaction.create(validationRef, {
       id: validationRef.id, operationId: operation.id, operationNumber: operation.operationNumber,
-      ticketCode, branchId: operation.branchId, driverUid: operation.driverUid, driverName: operation.driverName,
+      ticketCode, branchId: operation.branchId, driverUid: operation.driverUid, driverId: operation.driverId || operation.driverUid, driverName: operation.driverName,
       validationNumber: nextUsedCount, validatedByUid: uid, validatedByName: caller.fullName || 'Operador', validatedByRole: caller.role,
       validatedAtIso: nowIso, createdAt: FieldValue.serverTimestamp(),
     })
@@ -12739,7 +12756,7 @@ export const deliverPassengerTicketToDriver = onCall({ cors: true }, async (requ
       type: 'passenger_ticket_payout', category: 'pasajes_chofer', amountCents,
       paymentMethod: 'cash', concept: `Entrega en efectivo de pasajes ${operation.operationNumber} a ${operation.driverName}`,
       referenceId: operation.operationNumber, ticketOperationId: operation.id,
-      driverUid: operation.driverUid, driverName: operation.driverName,
+      driverUid: operation.driverUid, driverId: operation.driverId || operation.driverUid, driverName: operation.driverName,
       status: 'completed', timestamp: nowIso, createdAt: FieldValue.serverTimestamp(),
     })
     transaction.update(shiftRef, {

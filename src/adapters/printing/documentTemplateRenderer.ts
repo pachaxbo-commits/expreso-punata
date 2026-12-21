@@ -71,7 +71,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   }
   const renderCopy = (copy: DocumentPrintTemplate['copies'][number], index: number) => {
     const fields: TemplateFieldId[] = copy.order.filter(id => copy.visibleFields.includes(id))
-    return `<section class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
+    return `<section${doc.documentType === 'passenger_ticket' ? ` data-ticket-copy="${index === 0 ? 'office' : 'driver'}"` : ''} class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
       ${options.includeLogo && (copy.showLogo || isGuide || isUnionPaymentReceipt) && (renderedLogoUrl?.startsWith('https://') || renderedLogoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${e(renderedLogoUrl)}" alt="Logo institucional">` : ''}
       <header><strong class="company">${e(doc.companyName || 'EXPRESO PUNATA')}</strong><div>${e(doc.branchName || doc.branchId)}</div>${(doc.documentType === 'passenger_ticket' || (doc.documentType === 'shipment_guide' && index === 1)) ? `<b class="copy-label">${e(copy.label)}</b>` : ''}${!isGuide && copy.showBranchContact && (doc.branchAddress || doc.branchPhone) ? `<div class="institution-detail">${e(doc.branchAddress || '')}${doc.branchPhone ? ` · ${e(doc.branchPhone)}` : ''}</div>` : ''}</header>
       ${isGuide ? renderGuideFields(copy, fields) + renderGuideFooter() : `<div class="separator"></div>
