@@ -283,6 +283,7 @@ export async function buildDocumentHtml(
   <!-- PIE DE PÁGINA Y AVISOS OFICIALES -->
   <div class="separator-dashed"></div>
   <div class="footer-notes prevent-split">
+    ${doc.documentType === 'shipment_guide' ? `<div style="margin:1mm 0;font-style:italic">${escapeHtml(String(doc.metadata?.swornDeclarationText || 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.'))}</div>` : ''}
     <div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
     <div>Expreso Punata — Cochabamba y Punata</div>
     ${doc.documentType === 'shipment_guide' && (paperFormat === '58mm' || paperFormat === '80mm') ? '<div><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>' : ''}

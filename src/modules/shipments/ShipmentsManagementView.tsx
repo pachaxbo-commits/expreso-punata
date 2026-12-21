@@ -80,7 +80,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
   simpleTransferEnabled,
 }) => {
   const [searchTerm, setSearchTerm] = useState('')
-  const [listTab, setListTab] = useState<'to_receive' | 'to_deliver' | 'delivered' | 'history'>('to_receive')
+  const [listTab, setListTab] = useState<'to_receive' | 'to_deliver' | 'delivered' | 'history'>('history')
   const [directionFilter, setDirectionFilter] = useState<'all' | 'origin' | 'destination'>('all')
   const [receptionTarget, setReceptionTarget] = useState<Shipment | null>(null)
   const [fromDate, setFromDate] = useState('')

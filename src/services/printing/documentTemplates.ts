@@ -22,7 +22,10 @@ export function shouldIncludeDocumentLogo(
   )
 }
 
-export type TemplateFieldId = 'title' | 'subtitle' | 'number' | 'tracking' | 'timestamp' | 'branch' | 'sender' | 'senderPhone' | 'recipient' | 'recipientPhone' | 'route' | 'items' | 'financials' | 'payment' | 'operator' | 'driver' | 'dispatch' | 'signatures' | 'footer' | 'qr' | 'passenger' | 'travelDate' | 'vehicle' | 'quantity' | 'fare' | 'settlement' | 'paymentVerification'
+export const DEFAULT_SWORN_DECLARATION_TEXT =
+  'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.'
+
+export type TemplateFieldId = 'title' | 'subtitle' | 'number' | 'tracking' | 'timestamp' | 'branch' | 'sender' | 'senderPhone' | 'recipient' | 'recipientPhone' | 'route' | 'items' | 'financials' | 'payment' | 'operator' | 'driver' | 'dispatch' | 'signatures' | 'footer' | 'qr' | 'passenger' | 'travelDate' | 'vehicle' | 'quantity' | 'fare' | 'settlement' | 'paymentVerification' | 'swornDeclaration'
 export interface DocumentTemplateCopy {
   label: string
   visibleFields: TemplateFieldId[]
@@ -43,6 +46,7 @@ export interface DocumentPrintTemplate {
   cutBetweenCopies: 'continuous' | 'page_break'
   cutAtEnd: 'driver' | 'none'
   cutPreference: 'partial' | 'full'
+  swornDeclarationText?: string
   copies: [DocumentTemplateCopy, DocumentTemplateCopy]
 }
 
@@ -56,11 +60,12 @@ export const TEMPLATE_FIELD_CATALOG: Array<{ id: TemplateFieldId; label: string 
   { id: 'footer', label: 'Avisos oficiales' }, { id: 'qr', label: 'QR' }, { id: 'passenger', label: 'Pasajero' },
   { id: 'travelDate', label: 'Fecha de viaje' }, { id: 'vehicle', label: 'Vehículo y móvil' }, { id: 'quantity', label: 'Cantidad de pasajes' },
   { id: 'fare', label: 'Tarifa y total' }, { id: 'settlement', label: 'Entrega al conductor' }, { id: 'paymentVerification', label: 'Verificación de pago' },
+  { id: 'swornDeclaration', label: 'Declaración jurada de contenido' },
 ]
 
 const COMMON: TemplateFieldId[] = ['title', 'subtitle', 'number', 'timestamp', 'branch', 'operator', 'footer']
 const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
-  shipment_guide: [...COMMON, 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'driver', 'qr'],
+  shipment_guide: [...COMMON, 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'driver', 'qr', 'swornDeclaration'],
   package_label: ['title', 'number', 'tracking', 'branch', 'items', 'qr'],
   dispatch_manifest: [...COMMON, 'route', 'items', 'financials', 'driver', 'dispatch'],
   delivery_proof: [...COMMON, 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'signatures', 'qr'],
@@ -71,6 +76,7 @@ const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
   discrepancy_act: [...COMMON, 'tracking', 'sender', 'recipient', 'items', 'signatures'],
   union_fine_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
   member_due_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
+  member_profile_sheet: [...COMMON, 'recipient', 'items'],
   worker_payroll_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
   general_expense_voucher: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
   commission_voucher: [...COMMON, 'recipient', 'items', 'financials', 'payment', 'signatures'],
@@ -84,12 +90,13 @@ const REQUIRED: Partial<Record<DocumentPrintType, TemplateFieldId[]>> = {
   union_fine_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'financials', 'payment', 'operator', 'footer'],
   payment_receipt: ['title', 'number', 'timestamp', 'footer'], cash_shift_close: ['title', 'number', 'timestamp', 'footer'], driver_settlement: ['title', 'number', 'timestamp', 'footer'],
   financial_report: ['title', 'number', 'timestamp', 'footer'], discrepancy_act: ['title', 'number', 'timestamp', 'footer'], member_due_receipt: ['title', 'number', 'timestamp', 'footer'],
+  member_profile_sheet: ['title', 'number', 'recipient', 'footer'],
   worker_payroll_receipt: ['title', 'number', 'timestamp', 'footer'], general_expense_voucher: ['title', 'number', 'timestamp', 'footer'], commission_voucher: ['title', 'number', 'timestamp', 'footer'],
   fixed_asset_label: ['title', 'number', 'footer'], test_page: ['title', 'number', 'footer'],
   passenger_ticket: ['title', 'number', 'travelDate', 'route', 'quantity', 'fare', 'paymentVerification', 'footer'],
 }
 
-const DEFAULT_AGENCY: TemplateFieldId[] = ['title', 'tracking', 'timestamp', 'sender', 'route', 'items', 'financials', 'payment']
+const DEFAULT_AGENCY: TemplateFieldId[] = ['title', 'tracking', 'timestamp', 'sender', 'route', 'items', 'financials', 'payment', 'swornDeclaration']
 export const getTemplateFields = (type: DocumentPrintType) => TEMPLATE_FIELD_CATALOG.filter(field => SCHEMAS[type]?.includes(field.id))
 export const getRequiredTemplateFields = (type: DocumentPrintType) => REQUIRED[type] || ['title', 'number']
 export function createDefaultDocumentTemplate(type: DocumentPrintType): DocumentPrintTemplate {
@@ -99,6 +106,7 @@ export function createDefaultDocumentTemplate(type: DocumentPrintType): Document
   return {
     documentType: type, version: 0, paperFormat: '80mm', marginsMm: 2, fontSize: 'normal', separator: 'dashed',
     secondCopyEnabled: type === 'shipment_guide' || type === 'passenger_ticket', cutBetweenCopies: 'page_break', cutAtEnd: 'driver', cutPreference: 'partial',
+    ...(type === 'shipment_guide' ? { swornDeclarationText: DEFAULT_SWORN_DECLARATION_TEXT } : {}),
     copies: [
       { label: type === 'passenger_ticket' ? 'COMPROBANTE DE OFICINA' : 'CLIENTE', visibleFields: [...customerFields], order: [...customerFields], showBranchContact: true, showLogo: true, fieldStyles: { title: { bold: true, alignment: 'center' }, number: { bold: true, alignment: 'center' }, tracking: { bold: true, alignment: 'center' }, qr: { bold: false, alignment: 'center' }, financials: { bold: true, alignment: 'right' }, fare: { bold: true, alignment: 'right' } }, compact: false },
       { label: type === 'shipment_guide' ? 'COPIA AGENCIA' : type === 'passenger_ticket' ? 'PASAJE DEL CHOFER' : 'COPIA 2', visibleFields: [...agencyFields], order: [...agencyFields], showBranchContact: false, showLogo: false, fieldStyles: { title: { bold: true, alignment: 'center' }, number: { bold: true, alignment: 'center' }, fare: { bold: true, alignment: 'right' } }, compact: true },
@@ -109,11 +117,23 @@ export function createDefaultDocumentTemplate(type: DocumentPrintType): Document
 export function normalizeDocumentTemplate(type: DocumentPrintType, input: unknown): DocumentPrintTemplate {
   const fallback = createDefaultDocumentTemplate(type)
   const source = input && typeof input === 'object' ? input as Partial<DocumentPrintTemplate> : {}
+  const isLegacyShipmentTemplate = type === 'shipment_guide' && source.swornDeclarationText === undefined
+  const cleanDeclaration = (raw: unknown): string => {
+    if (typeof raw !== 'string') return DEFAULT_SWORN_DECLARATION_TEXT
+    const cleaned = Array.from(raw.trim()).filter(ch => {
+      const code = ch.charCodeAt(0)
+      return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)
+    }).join('').slice(0, 260)
+    return cleaned || DEFAULT_SWORN_DECLARATION_TEXT
+  }
   const normalizeCopy = (copy: unknown, index: 0 | 1) => {
     const raw = copy && typeof copy === 'object' ? copy as Partial<DocumentTemplateCopy> : {}
     const allowed = new Set(SCHEMAS[type] || COMMON)
     const visible = Array.isArray(raw.visibleFields) ? raw.visibleFields.filter((id): id is TemplateFieldId => allowed.has(id)) : fallback.copies[index].visibleFields
-    const visibleFields = [...new Set([...visible, ...getRequiredTemplateFields(type)])]
+    const withLegacyDeclaration = isLegacyShipmentTemplate && !visible.includes('swornDeclaration')
+      ? [...visible, 'swornDeclaration' as TemplateFieldId]
+      : visible
+    const visibleFields = [...new Set([...withLegacyDeclaration, ...getRequiredTemplateFields(type)])]
     const rawOrder = Array.isArray(raw.order) ? raw.order.filter((id): id is TemplateFieldId => allowed.has(id) && visibleFields.includes(id)) : fallback.copies[index].order
     const order = [...new Set([...rawOrder, ...visibleFields])]
     const styleEntries = raw.fieldStyles && typeof raw.fieldStyles === 'object' ? Object.entries(raw.fieldStyles) : []
@@ -131,8 +151,20 @@ export function normalizeDocumentTemplate(type: DocumentPrintType, input: unknow
     separator: source.separator === 'solid' || source.separator === 'none' ? source.separator : 'dashed',
     secondCopyEnabled: source.secondCopyEnabled === true, cutBetweenCopies: source.cutBetweenCopies === 'continuous' ? 'continuous' : 'page_break',
     cutAtEnd: source.cutAtEnd === 'none' ? 'none' : 'driver', cutPreference: source.cutPreference === 'full' ? 'full' : 'partial',
+    ...(type === 'shipment_guide' ? { swornDeclarationText: cleanDeclaration(source.swornDeclarationText) } : {}),
     copies: [normalizeCopy(source.copies?.[0], 0), normalizeCopy(source.copies?.[1], 1)],
   }
+}
+
+export function resolveSwornDeclarationText(template?: Partial<DocumentPrintTemplate> | null, doc?: UnifiedDocumentPayload): string {
+  const fromTemplate = typeof template?.swornDeclarationText === 'string' && template.swornDeclarationText.trim()
+    ? template.swornDeclarationText.trim()
+    : ''
+  if (fromTemplate) return fromTemplate
+  const fromDoc = typeof doc?.metadata?.swornDeclarationText === 'string' && String(doc.metadata.swornDeclarationText).trim()
+    ? String(doc.metadata.swornDeclarationText).trim()
+    : ''
+  return fromDoc || DEFAULT_SWORN_DECLARATION_TEXT
 }
 
 const val = (value: unknown, fallback = 'No registrado') => value == null || value === '' ? fallback : String(value)
@@ -172,6 +204,7 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'fare': return val(meta.fare)
     case 'settlement': return val(meta.settlement)
     case 'paymentVerification': return val(meta.paymentVerification)
+    case 'swornDeclaration': return val(meta.swornDeclarationText, DEFAULT_SWORN_DECLARATION_TEXT)
   }
 }
 

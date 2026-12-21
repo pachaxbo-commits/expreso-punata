@@ -106,9 +106,45 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
 
   // 1: Trayecto y Clientes | 2: Carga, Móvil y Pago | 3: Éxito
   const [step, setStep] = useState<number>(1)
+  const wasOpenRef = React.useRef(false)
   useEffect(() => {
     if (isOpen && tutorialStep && tutorialStep >= 1 && tutorialStep <= 2) setStep(tutorialStep)
   }, [isOpen, tutorialStep])
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current && step === 3) {
+      setStep(1)
+      setCreatedShipment(null)
+      setErrorMessage(null)
+      setValidationErrors({})
+      setPrintFeedback('')
+      setIdempotencyKey(`idemp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`)
+      setSender({ name: '', phone: '', docType: 'CI', docNumber: '' })
+      setRecipient({ name: '', phone: '', docType: 'CI', docNumber: '' })
+      setNoPhoneConfirmed(false)
+      setDeliveryType('agency')
+      setDeliveryAddress('')
+      setItems([
+        {
+          description: 'Encomienda general',
+          category: 'general',
+          quantity: 1,
+          packaging: 'paquete',
+          weightKg: 2,
+          isFragile: false,
+          isPerishable: false,
+        },
+      ])
+      setPaymentTiming('origin_paid')
+      setPaymentMethod('cash')
+      setDiscountBob(0)
+      setCustomPriceBob('')
+      setIsPriceCustomized(false)
+      setPriceAdjustmentReason('')
+      setTransportQuery('')
+      setSelectedTransport(null)
+    }
+    wasOpenRef.current = isOpen
+  }, [isOpen, step])
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPrintingGuide, setIsPrintingGuide] = useState(false)

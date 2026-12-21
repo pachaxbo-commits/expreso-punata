@@ -10,21 +10,23 @@ const REQUIRED_FIELDS = ['createdAt', 'destination']
 const DEFAULT_CUSTOMER_FIELDS = ['sender', 'senderPhone', 'recipient', 'recipientPhone', 'origin', 'destination', 'createdAt', 'description', 'packageCount', 'weight', 'amount', 'paymentCondition', 'operator', 'driver', 'deliveryType', 'status', 'qr']
 const DEFAULT_AGENCY_FIELDS = ['sender', 'recipient', 'destination', 'createdAt', 'description', 'packageCount', 'weight', 'qr']
 const TEMPLATE_REF = 'ticket_templates/shipment_guide'
-const TEMPLATE_FIELD_IDS = ['title', 'subtitle', 'number', 'tracking', 'timestamp', 'branch', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'operator', 'driver', 'dispatch', 'signatures', 'footer', 'qr', 'passenger', 'travelDate', 'vehicle', 'quantity', 'fare', 'settlement', 'paymentVerification']
+const DEFAULT_SWORN_DECLARATION_TEXT = 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.'
+const TEMPLATE_FIELD_IDS = ['title', 'subtitle', 'number', 'tracking', 'timestamp', 'branch', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'operator', 'driver', 'dispatch', 'signatures', 'footer', 'qr', 'passenger', 'travelDate', 'vehicle', 'quantity', 'fare', 'settlement', 'paymentVerification', 'swornDeclaration']
 const TEMPLATE_DOCS = {
-  shipment_guide: ['title', 'number', 'tracking', 'timestamp', 'branch', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'operator', 'driver', 'footer', 'qr'],
+  shipment_guide: ['title', 'number', 'tracking', 'timestamp', 'branch', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'financials', 'payment', 'operator', 'driver', 'footer', 'qr', 'swornDeclaration'],
   package_label: ['title', 'number', 'tracking', 'branch', 'items', 'qr'], dispatch_manifest: ['title', 'number', 'timestamp', 'branch', 'route', 'items', 'financials', 'operator', 'driver', 'dispatch', 'footer'],
   delivery_proof: ['title', 'number', 'timestamp', 'branch', 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'operator', 'signatures', 'footer', 'qr'],
   union_fine_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'],
   payment_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'], cash_shift_close: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'],
   driver_settlement: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'driver', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'], financial_report: ['title', 'number', 'timestamp', 'branch', 'items', 'financials', 'operator', 'footer'],
   discrepancy_act: ['title', 'number', 'timestamp', 'branch', 'tracking', 'sender', 'recipient', 'items', 'operator', 'signatures', 'footer'], member_due_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'],
+  member_profile_sheet: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'operator', 'footer'],
   worker_payroll_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'], general_expense_voucher: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'signatures', 'footer'],
   commission_voucher: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'items', 'financials', 'payment', 'operator', 'footer'], fixed_asset_label: ['title', 'subtitle', 'number', 'branch', 'items', 'qr', 'footer'], test_page: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'items', 'operator', 'footer'],
   passenger_ticket: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'passenger', 'travelDate', 'route', 'driver', 'vehicle', 'quantity', 'fare', 'paymentVerification', 'settlement', 'qr', 'footer'],
 }
 TEMPLATE_DOCS.passenger_ticket = ['title', 'number', 'timestamp', 'branch', 'passenger', 'travelDate', 'route', 'driver', 'vehicle', 'quantity', 'fare', 'paymentVerification', 'settlement', 'qr', 'footer']
-const TEMPLATE_REQUIRED = Object.fromEntries(Object.keys(TEMPLATE_DOCS).map(type => [type, type === 'shipment_guide' ? ['title', 'tracking', 'timestamp', 'route', 'footer'] : type === 'passenger_ticket' ? ['title', 'number', 'travelDate', 'route', 'quantity', 'fare', 'paymentVerification', 'footer'] : ['title', 'number', ...(type === 'fixed_asset_label' || type === 'package_label' || type === 'test_page' ? [] : ['timestamp']), ...(type === 'package_label' ? [] : ['footer'])]]))
+const TEMPLATE_REQUIRED = Object.fromEntries(Object.keys(TEMPLATE_DOCS).map(type => [type, type === 'shipment_guide' ? ['title', 'tracking', 'timestamp', 'route', 'footer'] : type === 'passenger_ticket' ? ['title', 'number', 'travelDate', 'route', 'quantity', 'fare', 'paymentVerification', 'footer'] : type === 'member_profile_sheet' ? ['title', 'number', 'recipient', 'footer'] : ['title', 'number', ...(type === 'fixed_asset_label' || type === 'package_label' || type === 'test_page' ? [] : ['timestamp']), ...(type === 'package_label' ? [] : ['footer'])]]))
 TEMPLATE_REQUIRED.union_fine_receipt = ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'financials', 'payment', 'operator', 'footer']
 
 function sanitizeCopy(input, fallback) {
@@ -127,8 +129,13 @@ export function createTicketTemplateFunctions(db, authAdmin, isOperationalAdmin)
         for (const [id, style] of Object.entries(copy.fieldStyles || {})) if (allowed.has(id) && style && typeof style === 'object') fieldStyles[id] = { bold: style.bold === true, alignment: ['left', 'center', 'right'].includes(style.alignment) ? style.alignment : 'left' }
         return { label: index ? documentType === 'shipment_guide' ? 'COPIA AGENCIA' : documentType === 'passenger_ticket' ? 'PASAJE DEL CHOFER' : 'COPIA 2' : documentType === 'passenger_ticket' ? 'COMPROBANTE DE OFICINA' : 'CLIENTE', visibleFields, order, showBranchContact: copy.showBranchContact === true, showLogo: copy.showLogo === true, fieldStyles, compact: index === 1 || copy.compact === true }
       })
+      const cleanDeclaration = typeof raw.swornDeclarationText === 'string'
+        ? Array.from(raw.swornDeclarationText.trim()).filter(ch => { const code = ch.charCodeAt(0); return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127) }).join('').slice(0, 260)
+        : ''
       return { documentType, version: 0, paperFormat: raw.paperFormat, marginsMm: raw.marginsMm, fontSize: raw.fontSize, separator: raw.separator,
-        secondCopyEnabled: raw.secondCopyEnabled, cutBetweenCopies: raw.cutBetweenCopies, cutAtEnd: raw.cutAtEnd, cutPreference: raw.cutPreference, copies }
+        secondCopyEnabled: raw.secondCopyEnabled, cutBetweenCopies: raw.cutBetweenCopies, cutAtEnd: raw.cutAtEnd, cutPreference: raw.cutPreference,
+        ...(documentType === 'shipment_guide' ? { swornDeclarationText: cleanDeclaration || DEFAULT_SWORN_DECLARATION_TEXT } : {}),
+        copies }
     }
     return db.runTransaction(async tx => {
       const current = await tx.get(ref)

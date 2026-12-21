@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { RotateCcw, Save, Printer, ArrowLeft, ArrowUp, ArrowDown } from 'lucide-react'
 import type { DocumentPrintType, UnifiedDocumentPayload } from '../../../types/printing.ts'
 import { DOCUMENT_PRINT_CATALOG } from '../../../services/printing/printCatalog.ts'
-import { createDefaultDocumentTemplate, getRequiredTemplateFields, getTemplateFields, normalizeDocumentTemplate, type DocumentPrintTemplate, type TemplateFieldId } from '../../../services/printing/documentTemplates.ts'
+import { createDefaultDocumentTemplate, DEFAULT_SWORN_DECLARATION_TEXT, getRequiredTemplateFields, getTemplateFields, normalizeDocumentTemplate, type DocumentPrintTemplate, type TemplateFieldId } from '../../../services/printing/documentTemplates.ts'
 import { loadDocumentPrintTemplate, saveDocumentPrintTemplate } from '../../../services/printing/documentTemplateService.ts'
 import type { TicketTemplateHistoryEntry } from '../../../services/printing/ticketTemplateService.ts'
 import { printEngine } from '../../../services/printing/printEngineService.ts'
@@ -32,6 +32,13 @@ function syntheticDocument(type: DocumentPrintType, branchId: string, category: 
     common.financials = { subtotalBob: 25, amountCents: 2500, totalBob: 25, paymentMethod: 'qr', paymentConditionLabel: 'PAGO PARCIAL' }
     common.footerNotes = ['Saldo restante: Bs 15.00', 'EJEMPLO SINTÉTICO']
     common.metadata = { unionFinePaymentReceipt: fine }
+  }
+  if (type === 'member_profile_sheet') {
+    common.subtitle = 'Registro administrativo del padrón'
+    common.recipient = { name: 'SOC-001 · Afiliado de prueba', docType: 'CI', docNumber: '4567890', phone: '70000000' }
+    common.items = [{ description: 'Categoría: Propietario de transporte · Estado: ACTIVO · Móvil 12', quantity: 1 }]
+    common.financials = undefined
+    common.footerNotes = ['DOCUMENTO ADMINISTRATIVO — NO CONSTITUYE EXTRACTO FINANCIERO NI RECIBO DE MENSUALIDADES', 'EJEMPLO SINTÉTICO']
   }
   return common
 }
@@ -125,7 +132,32 @@ export const DocumentTemplateCenter: React.FC<{ currentBranchId?: string }> = ({
         {selectedType !== 'shipment_guide' && <>        <div className="flex flex-wrap items-center gap-2"><label className="text-xs font-bold">Separación entre copias<select className={`${inputClass} ml-2`} value={template.cutBetweenCopies} onChange={event => update(current => ({ ...current, cutBetweenCopies: event.target.value as DocumentPrintTemplate['cutBetweenCopies'] }))}><option value="page_break">Salto de página del driver</option><option value="continuous">Continuo, sin salto</option></select></label><label className="text-xs font-bold">Corte final<select className={`${inputClass} ml-2`} value={template.cutAtEnd} onChange={event => update(current => ({ ...current, cutAtEnd: event.target.value as DocumentPrintTemplate['cutAtEnd'] }))}><option value="driver">Preferencia de corte de la impresora</option><option value="none">No enviar comando (ESC/POS)</option></select></label><label className="text-xs font-bold">Tipo de corte<select className={`${inputClass} ml-2`} value={template.cutPreference} onChange={event => update(current => ({ ...current, cutPreference: event.target.value as DocumentPrintTemplate['cutPreference'] }))}><option value="partial">Parcial</option><option value="full">Completo</option></select></label></div>
         <p className="rounded bg-amber-50 p-2 text-[11px] text-amber-900">En Windows + Chrome, el salto separa páginas; el controlador de Rongta decide si corta por página y al final. El navegador no envía un comando directo de cuchilla. RawBT sí envía ESC/POS parcial o completo según esta preferencia. La apertura del diálogo y `afterprint` no confirman el resultado físico.</p>
         </>}
-        {selectedType === 'shipment_guide' && <p className="rounded bg-amber-50 p-2 text-[11px] text-amber-900">La copia de agencia es compacta por defecto. Incluye institución mínima, COPIA AGENCIA, la misma guía, fecha, remitente, destino, descripción y bultos. Puedes añadir más campos desde esta lista.</p>}
+        {selectedType === 'shipment_guide' && (
+          <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="sworn-declaration-input" className="text-xs font-extrabold text-emerald-950">
+                Declaración jurada de contenido (editable)
+              </label>
+              <button
+                type="button"
+                onClick={() => update(current => ({ ...current, swornDeclarationText: DEFAULT_SWORN_DECLARATION_TEXT }))}
+                className="text-[11px] font-bold text-emerald-800 underline"
+              >
+                Restaurar texto predeterminado
+              </button>
+            </div>
+            <textarea
+              id="sworn-declaration-input"
+              rows={2}
+              maxLength={260}
+              value={template.swornDeclarationText ?? DEFAULT_SWORN_DECLARATION_TEXT}
+              onChange={event => update(current => ({ ...current, swornDeclarationText: event.target.value }))}
+              className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs text-slate-800"
+            />
+            <p className="text-[10px] text-slate-600">Se imprime en ambas copias (Cliente y Agencia) en 58 mm y 80 mm y en reimpresiones. Sujeto a validación institucional.</p>
+          </div>
+        )}
+        {selectedType === 'shipment_guide' && <p className="rounded bg-amber-50 p-2 text-[11px] text-amber-900">La copia de agencia es compacta por defecto. Incluye institución mínima, COPIA AGENCIA, la misma guía, fecha, remitente, destino, descripción, bultos y declaración jurada. Puedes añadir más campos desde esta lista.</p>}
         <div className="space-y-2"><h3 className="text-sm font-black">Campos disponibles en este documento</h3>{[...getTemplateFields(selectedType)].sort((a, b) => activeCopy.order.indexOf(a.id) - activeCopy.order.indexOf(b.id)).map(field => {
           const isRequired = required.includes(field.id), style = activeCopy.fieldStyles[field.id] || { bold: false, alignment: field.id === 'financials' ? 'right' as const : 'center' as const }
           const index = activeCopy.order.indexOf(field.id)
