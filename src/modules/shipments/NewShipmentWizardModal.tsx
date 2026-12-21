@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import {
   X,
   ArrowRight,
@@ -7,27 +7,47 @@ import {
   Package,
   MapPin,
   Users,
-  CreditCard,
   Plus,
   Trash2,
   Printer,
   AlertCircle,
   Copy,
   Check,
-  Building,
-  Home,
   Truck,
+  Search,
+  FileText,
+  UserPlus,
 } from 'lucide-react'
-import type { Shipment, ParcelCustomer, ParcelItem, PaymentTiming, PaymentMethod } from '../../types/index.ts'
+import type {
+  Shipment,
+  ParcelCustomer,
+  ParcelItem,
+  PaymentTiming,
+  PaymentMethod,
+  DriverDirectoryEntry,
+  Vehicle,
+} from '../../types/index.ts'
 import { INITIAL_BRANCHES } from '../../domain/expresoPunataConfig.ts'
 import { calculateParcelPricing, formatCurrencyBob, type ParcelTariffConfig } from '../../domain/parcelEngine.ts'
 import { getDeliveryTypeLabel } from '../../domain/deliveryType.ts'
+import {
+  validateContactPhones,
+  validatePersonIdentity,
+} from '../../domain/shipmentValidation.ts'
 import { fetchSystemConfig } from '../../services/configService.ts'
 import { automaticParcelPricingEnabled } from '../../config/features.ts'
 import { createShipmentThroughBackend, extractCustomerSuggestions } from '../../services/shipmentService.ts'
+import { subscribeVehicles } from '../../services/dispatchService.ts'
+import {
+  buildTransportPairOptions,
+  filterDriversAndVehicles,
+  subscribeOperationalDrivers,
+  type TransportPairOption,
+} from '../../services/driverRegistryService.ts'
+import { QuickCreateDriverModal } from '../drivers/OperationalDriversModal.tsx'
 import { printShipmentGuidePdf } from '../../services/pdfService.ts'
 import { printEngine } from '../../services/printing/printEngineService.ts'
-import { FileText } from 'lucide-react'
+import { DEFAULT_SWORN_DECLARATION_TEXT } from '../../services/printing/documentTemplates.ts'
 import { useAuth } from '../auth/authContextValue.ts'
 import { subscribeActiveCashShift } from '../../services/cashService.ts'
 
@@ -39,6 +59,33 @@ interface WizardProps {
   tutorialStep?: number | null
   demo?: { branchId: string; operator: string; register: (shipment: Partial<Shipment>) => Shipment }
 }
+
+const DEMO_TRANSPORT_OPTIONS: TransportPairOption[] = [
+  {
+    key: 'demo-drv-1::demo-veh-1',
+    driverId: 'demo-drv-1',
+    driverName: 'Juan Mamani (Demo)',
+    driverPhone: '71700001',
+    hasAuthAccount: false,
+    vehicleId: 'demo-veh-1',
+    mobileNumber: '12',
+    plate: '4055-EPN',
+    branchId: 'both',
+    isActive: true,
+  },
+  {
+    key: 'demo-drv-2::demo-veh-2',
+    driverId: 'demo-drv-2',
+    driverName: 'Carlos Quispe (Demo)',
+    driverPhone: '71700002',
+    hasAuthAccount: false,
+    vehicleId: 'demo-veh-2',
+    mobileNumber: '18',
+    plate: '5120-EPN',
+    branchId: 'both',
+    isActive: true,
+  },
+]
 
 export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   isOpen,
@@ -52,14 +99,53 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   const currentBranchId = demo?.branchId || authBranchId
   const isDirectiva = hasRole(['directiva_admin'])
 
-  // Sugerencias de clientes para autocompletado rápido
-  const customerSuggestions = extractCustomerSuggestions(existingShipments)
+  const customerSuggestions = useMemo(
+    () => extractCustomerSuggestions(existingShipments),
+    [existingShipments],
+  )
 
-  // Paso actual (1 a 4, o 5 para éxito)
+  // 1: Trayecto y Clientes | 2: Carga, Móvil y Pago | 3: Éxito
   const [step, setStep] = useState<number>(1)
+  const wasOpenRef = React.useRef(false)
   useEffect(() => {
-    if (isOpen && tutorialStep && tutorialStep >= 1 && tutorialStep <= 4) setStep(tutorialStep)
+    if (isOpen && tutorialStep && tutorialStep >= 1 && tutorialStep <= 2) setStep(tutorialStep)
   }, [isOpen, tutorialStep])
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current && step === 3) {
+      setStep(1)
+      setCreatedShipment(null)
+      setErrorMessage(null)
+      setValidationErrors({})
+      setPrintFeedback('')
+      setIdempotencyKey(`idemp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`)
+      setSender({ name: '', phone: '', docType: 'CI', docNumber: '' })
+      setRecipient({ name: '', phone: '', docType: 'CI', docNumber: '' })
+      setNoPhoneConfirmed(false)
+      setDeliveryType('agency')
+      setDeliveryAddress('')
+      setItems([
+        {
+          description: 'Encomienda general',
+          category: 'general',
+          quantity: 1,
+          packaging: 'paquete',
+          weightKg: 2,
+          isFragile: false,
+          isPerishable: false,
+        },
+      ])
+      setPaymentTiming('origin_paid')
+      setPaymentMethod('cash')
+      setDiscountBob(0)
+      setCustomPriceBob('')
+      setIsPriceCustomized(false)
+      setPriceAdjustmentReason('')
+      setTransportQuery('')
+      setSelectedTransport(null)
+    }
+    wasOpenRef.current = isOpen
+  }, [isOpen, step])
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPrintingGuide, setIsPrintingGuide] = useState(false)
   const [printFeedback, setPrintFeedback] = useState('')
@@ -68,19 +154,17 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   const [createdShipment, setCreatedShipment] = useState<Shipment | null>(null)
   const [copiedCode, setCopiedCode] = useState(false)
 
-  // Clave de idempotencia única por formulario abierto
   const [idempotencyKey, setIdempotencyKey] = useState<string>(
-    () => `idemp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
+    () => `idemp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
   )
 
-  // Estado del Paso 1: Ruta y Modalidad
+  // Paso 1: Trayecto y Clientes
   const defaultDest = currentBranchId === 'punata' ? 'cochabamba' : 'punata'
   const [originBranchId, setOriginBranchId] = useState(currentBranchId || 'punata')
   const [destinationBranchId, setDestinationBranchId] = useState(defaultDest)
-  const [deliveryType, setDeliveryType] = useState<'agency' | 'home' | 'direct_driver'>('agency')
+  const [deliveryType, setDeliveryType] = useState<'agency' | 'home'>('agency')
   const [deliveryAddress, setDeliveryAddress] = useState('')
 
-  // Estado del Paso 2: Remitente y Destinatario
   const [sender, setSender] = useState<ParcelCustomer>({
     name: '',
     phone: '',
@@ -93,10 +177,11 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     docType: 'CI',
     docNumber: '',
   })
+  const [noPhoneConfirmed, setNoPhoneConfirmed] = useState(false)
   const [senderSearchQuery, setSenderSearchQuery] = useState('')
   const [recipientSearchQuery, setRecipientSearchQuery] = useState('')
 
-  // Estado del Paso 3: Ítems y Carga
+  // Paso 2: Carga, Móvil y Pago
   const [items, setItems] = useState<ParcelItem[]>([
     {
       description: 'Encomienda general',
@@ -111,8 +196,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   ])
   const [prohibitedNoticeAccepted, setProhibitedNoticeAccepted] = useState(true)
 
-  // Estado del Paso 4: Pago
-  const [paymentTiming, setPaymentTiming] = useState<Exclude<PaymentTiming, 'origin_pending'>>('origin_paid')
+  const [paymentTiming, setPaymentTiming] = useState<Exclude<PaymentTiming, 'origin_paid' | 'origin_pending'> | 'origin_paid'>('origin_paid')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
   const [discountBob, setDiscountBob] = useState<number>(0)
   const [customPriceBob, setCustomPriceBob] = useState<string>('')
@@ -121,41 +205,75 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   const [systemTariffs, setSystemTariffs] = useState<Partial<ParcelTariffConfig> | null>(null)
   const [cashShiftState, setCashShiftState] = useState<'checking' | 'open' | 'closed' | 'unavailable'>('checking')
 
+  // Móvil y Conductor
+  const [drivers, setDrivers] = useState<DriverDirectoryEntry[]>([])
+  const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  const [transportQuery, setTransportQuery] = useState('')
+  const [selectedTransport, setSelectedTransport] = useState<TransportPairOption | null>(null)
+  const [isQuickDriverModalOpen, setIsQuickDriverModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen || demo) return
+    const stopDrivers = subscribeOperationalDrivers(setDrivers)
+    const stopVehicles = subscribeVehicles(setVehicles)
+    return () => {
+      stopDrivers()
+      stopVehicles()
+    }
+  }, [isOpen, demo])
+
   useEffect(() => {
     if (!isOpen || demo || !userProfile?.uid || !originBranchId) return
     setCashShiftState('checking')
     return subscribeActiveCashShift(
       userProfile.uid,
       originBranchId,
-      shift => setCashShiftState(shift ? 'open' : 'closed'),
+      (shift) => setCashShiftState(shift ? 'open' : 'closed'),
       () => setCashShiftState('unavailable'),
     )
   }, [isOpen, demo, originBranchId, userProfile?.uid])
 
   useEffect(() => {
     let isMounted = true
-    if (automaticParcelPricingEnabled && isOpen) {
-      if (demo) return
-      fetchSystemConfig().then(res => {
-        if (isMounted && res.config?.tariffs) {
-          setSystemTariffs({
-            baseFeeCents: res.config.tariffs.baseFeeCents,
-            freeWeightKg: res.config.tariffs.freeWeightKg,
-            extraKgRateCents: res.config.tariffs.extraKgRateCents,
-            homeDeliveryFeeCents: res.config.tariffs.homeDeliveryFeeCents,
-          })
-        }
-      }).catch(err => {
-        console.warn('[NewShipmentWizardModal] No se pudo cargar tarifas del sistema, usando fallback:', err)
-      })
+    if (automaticParcelPricingEnabled && isOpen && !demo) {
+      fetchSystemConfig()
+        .then((res) => {
+          if (isMounted && res.config?.tariffs) {
+            setSystemTariffs({
+              baseFeeCents: res.config.tariffs.baseFeeCents,
+              freeWeightKg: res.config.tariffs.freeWeightKg,
+              extraKgRateCents: res.config.tariffs.extraKgRateCents,
+              homeDeliveryFeeCents: res.config.tariffs.homeDeliveryFeeCents,
+            })
+          }
+        })
+        .catch((err) => {
+          console.warn('[NewShipmentWizardModal] No se pudo cargar tarifas del sistema:', err)
+        })
     }
-    return () => { isMounted = false }
+    return () => {
+      isMounted = false
+    }
   }, [isOpen, demo])
+
+  const transportOptions = useMemo(() => {
+    if (demo) return DEMO_TRANSPORT_OPTIONS
+    return buildTransportPairOptions(drivers, vehicles, { onlyActive: true })
+  }, [demo, drivers, vehicles])
+
+  const filteredTransportOptions = useMemo(
+    () => filterDriversAndVehicles(transportOptions, transportQuery).slice(0, 8),
+    [transportOptions, transportQuery],
+  )
 
   if (!isOpen) return null
 
-  // El motor se conserva para una activación interna futura; por defecto no se ejecuta.
-  const totalWeight = items.reduce((sum, it) => sum + (Number(it.weightKg) || 0), 0)
+  const originBranch = INITIAL_BRANCHES.find((b) => b.id === originBranchId)
+  const destBranch = INITIAL_BRANCHES.find((b) => b.id === destinationBranchId)
+
+  // Pricing calculation
+  const totalWeight = items.reduce((sum, it) => sum + (Number(it.weightKg) || 0) * (Number(it.quantity) || 1), 0)
+  const totalPackages = items.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0)
   const pricing = automaticParcelPricingEnabled
     ? calculateParcelPricing(totalWeight, deliveryType, discountBob, systemTariffs || undefined)
     : null
@@ -177,65 +295,82 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   const manualPriceIsValid = isCustomNumberValid && isValidNumberFormat && customPriceError === null
   const effectiveFinalAmountCents = manualPriceIsValid
     ? Math.round(numericCustomBob * 100)
-    : (automaticParcelPricingEnabled && !isPriceCustomized ? (suggestedAmountCents ?? -1) : -1)
+    : automaticParcelPricingEnabled && !isPriceCustomized
+      ? suggestedAmountCents ?? -1
+      : -1
 
   const isZeroPrice = effectiveFinalAmountCents === 0
-  const priceDiffCents = automaticParcelPricingEnabled && suggestedAmountCents !== null && effectiveFinalAmountCents >= 0
-    ? effectiveFinalAmountCents - suggestedAmountCents
-    : 0
+
+  const senderPhoneCheck = validateContactPhones(sender.phone, recipient.phone, noPhoneConfirmed)
+  const bothPhonesEmpty = !sender.phone.trim() && !recipient.phone.trim()
 
   // Validaciones por paso
-  const canProceedStep1 = originBranchId !== destinationBranchId && (deliveryType !== 'home' || deliveryAddress.trim().length >= 4)
-  const canProceedStep2 =
-    sender.name.trim().length >= 2 &&
-    sender.phone.trim().length >= 5 &&
-    recipient.name.trim().length >= 2 &&
-    recipient.phone.trim().length >= 5
-  const canProceedStep3 =
-    items.length > 0 &&
-    items.every(it => it.description.trim().length >= 2 && it.quantity > 0) &&
-    prohibitedNoticeAccepted &&
-    effectiveFinalAmountCents >= 0
-  const canProceedStep4 =
-    canProceedStep1 && canProceedStep2 && canProceedStep3 &&
-    effectiveFinalAmountCents >= 0 &&
-    (!isZeroPrice || priceAdjustmentReason.trim().length >= 3)
-
-  const validateStep = (targetStep: number) => {
+  const validateStep = (targetStep: number): boolean => {
     const errors: Record<string, string> = {}
+
     if (targetStep === 1) {
-      if (originBranchId === destinationBranchId) errors.route = 'Selecciona sucursales de origen y destino diferentes.'
-      if (deliveryType === 'home' && deliveryAddress.trim().length < 4) errors.deliveryAddress = 'Ingresa la dirección de entrega.'
+      if (originBranchId === destinationBranchId) {
+        errors.route = 'La agencia de origen y destino deben ser distintas.'
+      }
+      if (deliveryType === 'home' && deliveryAddress.trim().length < 4) {
+        errors.deliveryAddress = 'Ingresa la dirección exacta de entrega a domicilio.'
+      }
+      const senderCheck = validatePersonIdentity(sender, 'remitente')
+      if (senderCheck.errors.name) errors.senderName = senderCheck.errors.name
+      if (senderCheck.errors.docNumber) errors.senderDoc = senderCheck.errors.docNumber
+      if (senderCheck.errors.phone) errors.senderPhone = senderCheck.errors.phone
+
+      const recipientCheck = validatePersonIdentity(recipient, 'destinatario')
+      if (recipientCheck.errors.name) errors.recipientName = recipientCheck.errors.name
+      if (recipientCheck.errors.docNumber) errors.recipientDoc = recipientCheck.errors.docNumber
+      if (recipientCheck.errors.phone) errors.recipientPhone = recipientCheck.errors.phone
+
+      if (!senderCheck.errors.phone && !recipientCheck.errors.phone) {
+        const phonePair = validateContactPhones(sender.phone, recipient.phone, noPhoneConfirmed)
+        if (!phonePair.valid && phonePair.error) {
+          errors.phones = phonePair.error
+        }
+      }
     }
+
     if (targetStep === 2) {
-      if (sender.name.trim().length < 2) errors.senderName = 'Ingresa el nombre del remitente.'
-      if (sender.phone.trim().length < 5) errors.senderPhone = 'Ingresa el teléfono del remitente.'
-      if (recipient.name.trim().length < 2) errors.recipientName = 'Ingresa el nombre del destinatario.'
-      if (recipient.phone.trim().length < 5) errors.recipientPhone = 'Ingresa el teléfono del destinatario.'
+      if (items.length === 0 || items.some((it) => it.description.trim().length < 2 || Number(it.quantity) < 1)) {
+        errors.items = 'Completa la descripción y cantidad válida (mínimo 1) de cada bulto.'
+      }
+      if (effectiveFinalAmountCents < 0) {
+        errors.price = customPriceError || 'Ingresa el precio acordado de la encomienda.'
+      } else if (isZeroPrice && priceAdjustmentReason.trim().length < 3) {
+        errors.price = 'Para un precio de Bs 0.00 especifica el motivo.'
+      }
+      if (!selectedTransport) {
+        errors.transport = 'Selecciona el móvil y conductor asignado para esta encomienda.'
+      }
+      if (!prohibitedNoticeAccepted) {
+        errors.notice = 'Debes confirmar la declaración de contenido antes de emitir la guía.'
+      }
+      if (!demo && userProfile?.role === 'secretaria' && cashShiftState === 'closed') {
+        errors.cash = 'Tu turno de caja está cerrado. Abre Caja antes de emitir la guía.'
+      }
+      if (!demo && paymentTiming === 'origin_paid' && cashShiftState === 'closed') {
+        errors.cash = 'Abre tu turno de caja para registrar un cobro en origen, o elige Por pagar en destino.'
+      }
     }
-    if (targetStep === 3) {
-      items.forEach((item, index) => { if (item.description.trim().length < 2) errors[`item-${index}`] = 'Ingresa la descripción del bulto.' })
-      if (!prohibitedNoticeAccepted) errors.prohibited = 'Debes aceptar la declaración de contenido.'
-      if (!automaticParcelPricingEnabled && !isPriceCustomized) errors.price = 'Ingresa manualmente el precio acordado.'
-      if (customPriceError) errors.price = customPriceError
-    }
-    if (targetStep === 4 && !canProceedStep4) errors.payment = 'Completa y revisa los datos antes de emitir la guía.'
+
     setValidationErrors(errors)
-    const first = Object.keys(errors)[0]
-    if (first) document.getElementById(`shipment-${first}`)?.focus()
     return Object.keys(errors).length === 0
   }
 
   const handleNextStep = () => {
-    if (validateStep(step)) setStep(s => s + 1)
-  }
-
-  const clearValidationError = (field: string) => {
-    if (validationErrors[field]) setValidationErrors(prev => { const next = { ...prev }; delete next[field]; return next })
+    setErrorMessage(null)
+    if (validateStep(1)) {
+      setStep(2)
+    } else {
+      setErrorMessage('Revisa los datos marcados en el Paso 1 antes de continuar.')
+    }
   }
 
   const handleAddItem = () => {
-    setItems(prev => [
+    setItems((prev) => [
       ...prev,
       {
         description: '',
@@ -250,23 +385,29 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   }
 
   const handleRemoveItem = (index: number) => {
-    if (items.length <= 1) return
-    setItems(prev => prev.filter((_, i) => i !== index))
+    setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== index) : prev))
   }
 
-  const handleItemChange = (index: number, field: keyof ParcelItem, value: unknown) => {
-    setItems(prev => {
-      const copy = [...prev]
-      copy[index] = { ...copy[index], [field]: value }
-      return copy
-    })
+  const handleUpdateItem = (index: number, patch: Partial<ParcelItem>) => {
+    setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)))
+  }
+
+  const matchingSuggestions = (queryText: string) => {
+    const needle = queryText.trim().toLowerCase()
+    if (needle.length < 2) return []
+    return customerSuggestions
+      .filter((c) => {
+        const hay = `${c.name} ${c.docNumber || ''} ${c.phone || ''}`.toLowerCase()
+        return hay.includes(needle)
+      })
+      .slice(0, 6)
   }
 
   const handleSelectSenderSuggestion = (c: ParcelCustomer) => {
     setSender({
       name: c.name,
-      phone: c.phone,
-      docType: c.docType || 'CI',
+      phone: c.phone || '',
+      docType: c.docType && c.docType !== 'NINGUNO' ? c.docType : 'CI',
       docNumber: c.docNumber || '',
     })
     setSenderSearchQuery('')
@@ -275,62 +416,95 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   const handleSelectRecipientSuggestion = (c: ParcelCustomer) => {
     setRecipient({
       name: c.name,
-      phone: c.phone,
-      docType: c.docType || 'CI',
+      phone: c.phone || '',
+      docType: c.docType && c.docType !== 'NINGUNO' ? c.docType : 'CI',
       docNumber: c.docNumber || '',
     })
     setRecipientSearchQuery('')
   }
 
-  // Envío final transaccional al backend con protección de concurrencia y validación estricta
   const handleSubmitShipment = async () => {
     if (isSubmitting) return
-    if (!validateStep(1) || !validateStep(2) || !validateStep(3) || !validateStep(4)) {
+    setErrorMessage(null)
+    if (!validateStep(1)) {
+      setStep(1)
+      setErrorMessage('Corrige los datos del Paso 1 antes de emitir la guía.')
+      return
+    }
+    if (!validateStep(2)) {
       setErrorMessage('Corrige los campos marcados antes de emitir la guía.')
       return
     }
-    if (!canProceedStep4) {
-      setErrorMessage(customPriceError || 'Por favor verifique los datos del envío antes de continuar.')
-      return
-    }
-    setIsSubmitting(true)
-    setErrorMessage(null)
+    if (!selectedTransport) return
 
+    setIsSubmitting(true)
     try {
       const input: Parameters<typeof createShipmentThroughBackend>[0] = {
         originBranchId,
         destinationBranchId,
         deliveryType,
-        deliveryAddress: deliveryType === 'home' ? deliveryAddress : undefined,
-        sender,
-        recipient,
-        items,
+        deliveryAddress: deliveryType === 'home' ? deliveryAddress.trim() : undefined,
+        sender: {
+          ...sender,
+          name: sender.name.trim(),
+          docNumber: (sender.docNumber || '').trim(),
+          phone: sender.phone.trim(),
+        },
+        recipient: {
+          ...recipient,
+          name: recipient.name.trim(),
+          docNumber: (recipient.docNumber || '').trim(),
+          phone: recipient.phone.trim(),
+        },
+        noPhoneContactConfirmed: bothPhonesEmpty && noPhoneConfirmed,
+        vehicleId: selectedTransport.vehicleId,
+        driverId: selectedTransport.driverId,
+        items: items.map((it) => ({
+          ...it,
+          description: it.description.trim(),
+          quantity: Number(it.quantity) || 1,
+          weightKg: Number(it.weightKg) || 0,
+        })),
         paymentTiming,
         paymentMethod: paymentTiming === 'origin_paid' ? paymentMethod : undefined,
         discountCents: pricing?.discountCents ?? 0,
         ...(suggestedAmountCents === null ? {} : { suggestedAmountCents }),
         agreedAmountCents: effectiveFinalAmountCents,
         pricingMode: automaticParcelPricingEnabled ? 'automatic' : 'manual',
-        priceAdjustmentReason: (automaticParcelPricingEnabled && isPriceCustomized && priceAdjustmentReason.trim().length > 0)
-          ? priceAdjustmentReason.trim()
-          : (isZeroPrice ? priceAdjustmentReason.trim() : undefined),
+        priceAdjustmentReason:
+          (automaticParcelPricingEnabled && isPriceCustomized && priceAdjustmentReason.trim().length > 0) || isZeroPrice
+            ? priceAdjustmentReason.trim()
+            : undefined,
         prohibitedGoodsNoticeAccepted: prohibitedNoticeAccepted,
         idempotencyKey,
       }
-      const result = demo ? { shipment: demo.register({
-        ...input,
-        packageCount: items.reduce((total, item) => total + item.quantity, 0),
-        totalWeightKg: items.reduce((total, item) => total + (item.weightKg || 0) * item.quantity, 0),
-        finalAmountCents: effectiveFinalAmountCents,
-      }) } : await createShipmentThroughBackend(input)
+
+      const result = demo
+        ? {
+            shipment: demo.register({
+              ...input,
+              packageCount: totalPackages,
+              totalWeightKg: totalWeight,
+              finalAmountCents: effectiveFinalAmountCents,
+              assignedVehicle: {
+                vehicleId: selectedTransport.vehicleId,
+                mobileNumber: selectedTransport.mobileNumber,
+                vehiclePlate: selectedTransport.plate,
+                driverId: selectedTransport.driverId,
+                driverUid: null,
+                driverName: selectedTransport.driverName,
+                driverPhone: selectedTransport.driverPhone,
+              },
+            }),
+          }
+        : await createShipmentThroughBackend(input)
 
       setCreatedShipment(result.shipment)
-      setStep(5) // Pantalla de éxito
+      setStep(3)
       onSuccess(result.shipment)
     } catch (err: unknown) {
       console.error('Error al emitir guía:', err)
-      const errorMsg = err instanceof Error ? err.message : 'Error inesperado al emitir la guía de encomienda.'
-      setErrorMessage(errorMsg)
+      setErrorMessage(err instanceof Error ? err.message : 'Error inesperado al emitir la guía de encomienda.')
     } finally {
       setIsSubmitting(false)
     }
@@ -338,7 +512,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
 
   const handleCopyCode = () => {
     if (createdShipment) {
-      navigator.clipboard.writeText(createdShipment.trackingCode)
+      void navigator.clipboard.writeText(createdShipment.trackingCode)
       setCopiedCode(true)
       setTimeout(() => setCopiedCode(false), 2000)
     }
@@ -348,9 +522,14 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     setStep(1)
     setCreatedShipment(null)
     setErrorMessage(null)
+    setValidationErrors({})
+    setPrintFeedback('')
     setIdempotencyKey(`idemp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`)
     setSender({ name: '', phone: '', docType: 'CI', docNumber: '' })
     setRecipient({ name: '', phone: '', docType: 'CI', docNumber: '' })
+    setNoPhoneConfirmed(false)
+    setDeliveryType('agency')
+    setDeliveryAddress('')
     setItems([
       {
         description: 'Encomienda general',
@@ -368,821 +547,726 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     setCustomPriceBob('')
     setIsPriceCustomized(false)
     setPriceAdjustmentReason('')
+    setTransportQuery('')
+    setSelectedTransport(null)
   }
 
+  const canSubmitStep2 =
+    Boolean(selectedTransport) &&
+    prohibitedNoticeAccepted &&
+    effectiveFinalAmountCents >= 0 &&
+    (!isZeroPrice || priceAdjustmentReason.trim().length >= 3) &&
+    items.every((it) => it.description.trim().length >= 2 && Number(it.quantity) >= 1) &&
+    (demo || paymentTiming !== 'origin_paid' || cashShiftState !== 'closed')
+
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Encabezado del Modal */}
-        <div className="bg-[#064e3b] text-white px-5 py-4 flex items-center justify-between shrink-0">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[94vh]">
+        {/* Encabezado */}
+        <div className="bg-[#064e3b] text-white px-5 py-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#facc15] text-[#064e3b] flex items-center justify-center font-bold">
               <Package className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-white uppercase">
-                Nueva Encomienda — Expreso Punata
+              <h2 className="text-sm sm:text-base font-extrabold leading-tight">
+                {step === 3 ? 'Guía Emitida Correctamente' : 'Nueva Encomienda'}
               </h2>
-              <p className="text-[11px] text-emerald-200">
-                Asistente de registro en ventanilla • 4 Pasos Guiados
+              <p className="text-[11px] text-emerald-100">
+                {step === 1 && 'Paso 1 de 2 — Trayecto y Clientes'}
+                {step === 2 && 'Paso 2 de 2 — Carga, Móvil y Pago'}
+                {step === 3 && 'Lista para impresión y recepción en destino'}
               </p>
             </div>
           </div>
           <button
-            aria-label="Cerrar asistente de encomienda"
+            type="button"
             onClick={onClose}
-            className="text-emerald-200 hover:text-white p-1 rounded-lg hover:bg-emerald-800 transition-colors"
+            aria-label="Cerrar asistente de nueva encomienda"
+            className="p-1.5 rounded-lg hover:bg-emerald-800 text-emerald-200 hover:text-white"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Barra de Progreso (Paso 1 a 4) */}
-        {step <= 4 && (
-          <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 shrink-0">
-            <div className="grid grid-cols-4 gap-2 text-center">
-              {[
-                { s: 1, label: '1. Ruta', icon: MapPin },
-                { s: 2, label: '2. Personas', icon: Users },
-                { s: 3, label: '3. Carga', icon: Package },
-                { s: 4, label: '4. Cobro', icon: CreditCard },
-              ].map(item => {
-                const isCurrent = step === item.s
-                const isCompleted = step > item.s
-                const Icon = item.icon
-                return (
-                  <div
-                    key={item.s}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                      isCurrent
-                        ? 'bg-[#064e3b] text-[#facc15] shadow-sm'
-                        : isCompleted
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200/70 text-slate-500'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">{item.label}</span>
-                    <span className="sm:hidden">{item.s}</span>
-                  </div>
-                )
-              })}
-            </div>
+        {/* Barra de 2 pasos */}
+        {step <= 2 && (
+          <div className="bg-emerald-50/70 border-b border-emerald-100 px-5 py-2.5 flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className={`flex items-center gap-2 text-xs font-extrabold px-3 py-1.5 rounded-lg transition ${
+                step === 1 ? 'bg-[#064e3b] text-[#facc15]' : 'text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center text-[11px]">1</span>
+              <span>Trayecto y Clientes</span>
+            </button>
+            <div className="h-0.5 flex-1 bg-emerald-200" />
+            <button
+              type="button"
+              onClick={() => {
+                if (step === 1) handleNextStep()
+              }}
+              className={`flex items-center gap-2 text-xs font-extrabold px-3 py-1.5 rounded-lg transition ${
+                step === 2 ? 'bg-[#064e3b] text-[#facc15]' : 'text-slate-500'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center text-[11px]">2</span>
+              <span>Carga, Móvil y Pago</span>
+            </button>
           </div>
         )}
 
-        {/* Mensaje de Error en Alerta */}
-        {errorMessage && (
-          <div className="bg-rose-50 border-l-4 border-rose-500 p-3 mx-4 mt-3 rounded text-xs text-rose-800 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">No se pudo registrar la encomienda</p>
-              <p>{errorMessage}</p>
+        {/* Contenido */}
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+          {errorMessage && step <= 2 && (
+            <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-800">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600 mt-0.5" />
+              <span>{errorMessage}</span>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Contenido Dinámico por Paso con Scroll Independiente */}
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          {/* ============================================================ */}
-          {/* PASO 1: RUTA Y MODALIDAD */}
-          {/* ============================================================ */}
+          {/* ================================================================= */}
+          {/* PASO 1: TRAYECTO Y CLIENTES                                       */}
+          {/* ================================================================= */}
           {step === 1 && (
             <div className="space-y-4">
-              <div data-tutorial-target="shipment-form-route" className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
-                  Trayecto entre Agencias
+              {/* Ruta y Modalidad */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#064e3b] flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4" />
+                  Ruta y modalidad de entrega
                 </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Origen */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Agencia de Origen (Emisión)
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Agencia de origen *</label>
                     <select
                       value={originBranchId}
-                      onChange={e => {
-                        setOriginBranchId(e.target.value)
-                        if (e.target.value === destinationBranchId) {
-                          setDestinationBranchId(e.target.value === 'punata' ? 'cochabamba' : 'punata')
+                      disabled={!isDirectiva && !demo}
+                      onChange={(e) => {
+                        const nextOrigin = e.target.value
+                        setOriginBranchId(nextOrigin)
+                        if (nextOrigin === destinationBranchId) {
+                          setDestinationBranchId(nextOrigin === 'punata' ? 'cochabamba' : 'punata')
                         }
                       }}
-                      disabled={!isDirectiva}
-                      className="w-full text-xs font-bold border border-slate-300 rounded-lg p-2.5 bg-white text-slate-800 focus:ring-2 focus:ring-[#064e3b] disabled:bg-slate-100"
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl bg-white disabled:bg-slate-100"
                     >
-                      {INITIAL_BRANCHES.map(b => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} ({b.code})
-                        </option>
+                      {INITIAL_BRANCHES.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
                       ))}
                     </select>
-                    {!isDirectiva && (
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        Fijada por la sucursal de tu turno activo.
-                      </p>
-                    )}
                   </div>
 
-                  {/* Destino */}
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Agencia de Destino (Llegada)
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Agencia de destino *</label>
                     <select
                       value={destinationBranchId}
-                      onChange={e => setDestinationBranchId(e.target.value)}
-                      className="w-full text-xs font-bold border border-slate-300 rounded-lg p-2.5 bg-white text-slate-800 focus:ring-2 focus:ring-[#064e3b]"
+                      onChange={(e) => setDestinationBranchId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl bg-white"
                     >
-                      {INITIAL_BRANCHES.filter(b => b.id !== originBranchId).map(b => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} ({b.code})
-                        </option>
+                      {INITIAL_BRANCHES.map((b) => (
+                        <option key={b.id} value={b.id} disabled={b.id === originBranchId}>{b.name}</option>
                       ))}
                     </select>
                   </div>
-                </div>
-              </div>
 
-              {/* Modalidad de Entrega */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Modalidad de Entrega en Destino
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {[
-                    { id: 'agency', label: 'En Agencia', desc: 'Recojo en estante de sucursal', icon: Building },
-                    { id: 'home', label: 'A Domicilio', desc: '+Bs. 12.00 (Entrega en puerta)', icon: Home },
-                    { id: 'direct_driver', label: 'Conductor en Ruta', desc: 'Entrega en parada intermedia', icon: Truck },
-                  ].map(m => {
-                    const Icon = m.icon
-                    const isSelected = deliveryType === m.id
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setDeliveryType(m.id as 'agency' | 'home' | 'direct_driver')}
-                        className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                          isSelected
-                            ? 'border-[#064e3b] bg-emerald-50/70 ring-2 ring-[#064e3b]'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 mb-1.5">
-                          <Icon className={`w-4 h-4 ${isSelected ? 'text-[#064e3b]' : 'text-slate-500'}`} />
-                          <span className={`text-xs font-bold ${isSelected ? 'text-[#064e3b]' : 'text-slate-800'}`}>
-                            {m.label}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">{m.desc}</p>
-                      </button>
-                    )
-                  })}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Modalidad de entrega *</label>
+                    <select
+                      aria-label="Modalidad de entrega"
+                      value={deliveryType}
+                      onChange={(e) => setDeliveryType(e.target.value as 'agency' | 'home')}
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b]"
+                    >
+                      <option value="agency">Retiro en agencia</option>
+                      <option value="home">Entrega a domicilio</option>
+                    </select>
+                  </div>
                 </div>
+
+                {validationErrors.route && (
+                  <p className="text-[11px] font-semibold text-red-700">{validationErrors.route}</p>
+                )}
 
                 {deliveryType === 'home' && (
-                  <div className="mt-3">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Dirección exacta de entrega a domicilio <span className="text-rose-500">*</span>
-                    </label>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Dirección exacta de entrega *</label>
                     <input
                       type="text"
                       value={deliveryAddress}
-                      onChange={e => { setDeliveryAddress(e.target.value); clearValidationError('deliveryAddress') }}
-                      placeholder="Calle, número, zona o referencias..."
-                      id="shipment-deliveryAddress"
-                      className={`w-full text-xs rounded-lg p-2.5 focus:ring-2 focus:ring-[#064e3b] ${validationErrors.deliveryAddress ? 'border-rose-500 ring-1 ring-rose-300' : 'border border-slate-300'}`}
+                      onChange={(e) => setDeliveryAddress(e.target.value)}
+                      placeholder="Ej. Av. Heroínas #450 entre Ayacucho y Junín, timbre negro"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b]"
                     />
-                    {validationErrors.deliveryAddress && <p className="text-[11px] text-rose-700 mt-1">{validationErrors.deliveryAddress}</p>}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ============================================================ */}
-          {/* PASO 2: REMITENTE Y DESTINATARIO */}
-          {/* ============================================================ */}
-          {step === 2 && (
-            <div className="space-y-4">
-              {/* Sección Remitente */}
-              <div data-tutorial-target="shipment-form-sender" className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-[#064e3b] uppercase tracking-wider flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5" /> Datos del Remitente (Quien Envía)
-                  </span>
-                </div>
-
-                {/* Autocompletar Remitente */}
-                {customerSuggestions.length > 0 && (
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="🔍 Buscar cliente habitual por nombre..."
-                      value={senderSearchQuery}
-                      onChange={e => setSenderSearchQuery(e.target.value)}
-                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700"
-                    />
-                    {senderSearchQuery.trim().length >= 2 && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-36 overflow-y-auto divide-y divide-slate-100">
-                        {customerSuggestions
-                          .filter(c => c.name.toLowerCase().includes(senderSearchQuery.toLowerCase()))
-                          .slice(0, 5)
-                          .map((c, i) => (
-                            <button
-                              key={i}
-                              type="button"
-                              onClick={() => handleSelectSenderSuggestion(c)}
-                              className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center justify-between"
-                            >
-                              <span className="font-bold text-slate-800">{c.name}</span>
-                              <span className="text-slate-500 font-mono text-[11px]">{c.phone}</span>
-                            </button>
-                          ))}
-                      </div>
+                    {validationErrors.deliveryAddress && (
+                      <p className="text-[11px] font-semibold text-red-700 mt-1">{validationErrors.deliveryAddress}</p>
                     )}
                   </div>
                 )}
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Remitente y Destinatario */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Remitente */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[#064e3b]" />
+                    Remitente (quien envía)
+                  </h3>
+
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={senderSearchQuery}
+                      onChange={(e) => setSenderSearchQuery(e.target.value)}
+                      placeholder="Buscar cliente por nombre o CI..."
+                      className="w-full pl-8 pr-3 py-1.5 text-[11px] border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:ring-1 focus:ring-[#064e3b]"
+                    />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    {matchingSuggestions(senderSearchQuery).length > 0 && (
+                      <ul className="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg max-h-44 overflow-y-auto divide-y divide-slate-100">
+                        {matchingSuggestions(senderSearchQuery).map((c, idx) => (
+                          <li key={`s-${idx}`}>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectSenderSuggestion(c)}
+                              className="w-full px-3 py-2 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-slate-800 truncate">{c.name}</span>
+                              <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                CI: {c.docNumber || 'Sin CI'}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nombre Completo <span className="text-rose-500">*</span>
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Nombre completo *</label>
                     <input
                       type="text"
                       value={sender.name}
-                      onChange={e => { setSender({ ...sender, name: e.target.value }); clearValidationError('senderName') }}
-                      placeholder="Ej. Juan Pérez"
-                      id="shipment-senderName"
-                      className={`w-full text-xs rounded-lg p-2.5 focus:ring-2 focus:ring-[#064e3b] ${validationErrors.senderName ? 'border-rose-500 ring-1 ring-rose-300' : 'border border-slate-300'}`}
+                      onChange={(e) => setSender({ ...sender, name: e.target.value })}
+                      placeholder="Nombres y apellidos"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
                     />
-                    {validationErrors.senderName && <p className="text-[11px] text-rose-700 mt-1">{validationErrors.senderName}</p>}
+                    {validationErrors.senderName && (
+                      <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.senderName}</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Tipo</label>
+                      <select
+                        value={sender.docType === 'NINGUNO' ? 'CI' : sender.docType}
+                        onChange={(e) => setSender({ ...sender, docType: e.target.value as ParcelCustomer['docType'] })}
+                        className="w-full px-2 py-2 text-xs border border-slate-300 rounded-xl bg-white"
+                      >
+                        <option value="CI">CI</option>
+                        <option value="NIT">NIT</option>
+                        <option value="PASAPORTE">Pas.</option>
+                        <option value="OTRO">Otro</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Documento de identidad (CI) *</label>
+                      <input
+                        type="text"
+                        value={sender.docNumber || ''}
+                        onChange={(e) => setSender({ ...sender, docNumber: e.target.value })}
+                        placeholder="Ej. 4567890"
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
+                      />
+                      {validationErrors.senderDoc && (
+                        <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.senderDoc}</p>
+                      )}
+                    </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Teléfono Celular <span className="text-rose-500">*</span>
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Teléfono (opcional)</label>
                     <input
                       type="tel"
                       value={sender.phone}
-                      onChange={e => { setSender({ ...sender, phone: e.target.value }); clearValidationError('senderPhone') }}
+                      onChange={(e) => {
+                        setSender({ ...sender, phone: e.target.value })
+                        if (e.target.value.trim()) setNoPhoneConfirmed(false)
+                      }}
                       placeholder="Ej. 71712345"
-                      id="shipment-senderPhone"
-                      className={`w-full text-xs rounded-lg p-2.5 focus:ring-2 focus:ring-[#064e3b] ${validationErrors.senderPhone ? 'border-rose-500 ring-1 ring-rose-300' : 'border border-slate-300'}`}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
                     />
-                    {validationErrors.senderPhone && <p className="text-[11px] text-rose-700 mt-1">{validationErrors.senderPhone}</p>}
+                    {validationErrors.senderPhone && (
+                      <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.senderPhone}</p>
+                    )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo Doc.</label>
-                    <select
-                      value={sender.docType}
-                      onChange={e => setSender({ ...sender, docType: e.target.value as 'CI' | 'NIT' })}
-                      className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
-                    >
-                      <option value="CI">CI</option>
-                      <option value="NIT">NIT</option>
-                      <option value="PASAPORTE">Pasaporte</option>
-                      <option value="OTRO">Otro</option>
-                    </select>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nro. Documento (Opcional)</label>
-                    <input
-                      type="text"
-                      value={sender.docNumber || ''}
-                      onChange={e => setSender({ ...sender, docNumber: e.target.value })}
-                      placeholder="Ej. 5234123-CB"
-                      className="w-full text-xs border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-[#064e3b]"
-                    />
-                  </div>
-                </div>
-              </div>
+                {/* Destinatario */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[#064e3b]" />
+                    Destinatario (quien recibe)
+                  </h3>
 
-              {/* Sección Destinatario */}
-              <div data-tutorial-target="shipment-form-recipient" className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                <span className="text-xs font-extrabold text-[#064e3b] uppercase tracking-wider flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5" /> Datos del Destinatario (Quien Recibe)
-                </span>
-
-                {/* Autocompletar Destinatario */}
-                {customerSuggestions.length > 0 && (
                   <div className="relative">
                     <input
                       type="text"
-                      placeholder="🔍 Buscar destinatario habitual..."
                       value={recipientSearchQuery}
-                      onChange={e => setRecipientSearchQuery(e.target.value)}
-                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700"
+                      onChange={(e) => setRecipientSearchQuery(e.target.value)}
+                      placeholder="Buscar cliente por nombre o CI..."
+                      className="w-full pl-8 pr-3 py-1.5 text-[11px] border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:ring-1 focus:ring-[#064e3b]"
                     />
-                    {recipientSearchQuery.trim().length >= 2 && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-36 overflow-y-auto divide-y divide-slate-100">
-                        {customerSuggestions
-                          .filter(c => c.name.toLowerCase().includes(recipientSearchQuery.toLowerCase()))
-                          .slice(0, 5)
-                          .map((c, i) => (
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                    {matchingSuggestions(recipientSearchQuery).length > 0 && (
+                      <ul className="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg max-h-44 overflow-y-auto divide-y divide-slate-100">
+                        {matchingSuggestions(recipientSearchQuery).map((c, idx) => (
+                          <li key={`r-${idx}`}>
                             <button
-                              key={i}
                               type="button"
                               onClick={() => handleSelectRecipientSuggestion(c)}
-                              className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center justify-between"
+                              className="w-full px-3 py-2 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 text-xs"
                             >
-                              <span className="font-bold text-slate-800">{c.name}</span>
-                              <span className="text-slate-500 font-mono text-[11px]">{c.phone}</span>
+                              <span className="font-semibold text-slate-800 truncate">{c.name}</span>
+                              <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                CI: {c.docNumber || 'Sin CI'}
+                              </span>
                             </button>
-                          ))}
-                      </div>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
-                )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nombre Completo <span className="text-rose-500">*</span>
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Nombre completo *</label>
                     <input
                       type="text"
                       value={recipient.name}
-                      onChange={e => { setRecipient({ ...recipient, name: e.target.value }); clearValidationError('recipientName') }}
-                      placeholder="Ej. María López"
-                      id="shipment-recipientName"
-                      className={`w-full text-xs rounded-lg p-2.5 focus:ring-2 focus:ring-[#064e3b] ${validationErrors.recipientName ? 'border-rose-500 ring-1 ring-rose-300' : 'border border-slate-300'}`}
+                      onChange={(e) => setRecipient({ ...recipient, name: e.target.value })}
+                      placeholder="Nombres y apellidos"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
                     />
-                    {validationErrors.recipientName && <p className="text-[11px] text-rose-700 mt-1">{validationErrors.recipientName}</p>}
+                    {validationErrors.recipientName && (
+                      <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.recipientName}</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Tipo</label>
+                      <select
+                        value={recipient.docType === 'NINGUNO' ? 'CI' : recipient.docType}
+                        onChange={(e) => setRecipient({ ...recipient, docType: e.target.value as ParcelCustomer['docType'] })}
+                        className="w-full px-2 py-2 text-xs border border-slate-300 rounded-xl bg-white"
+                      >
+                        <option value="CI">CI</option>
+                        <option value="NIT">NIT</option>
+                        <option value="PASAPORTE">Pas.</option>
+                        <option value="OTRO">Otro</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Documento de identidad (CI) *</label>
+                      <input
+                        type="text"
+                        value={recipient.docNumber || ''}
+                        onChange={(e) => setRecipient({ ...recipient, docNumber: e.target.value })}
+                        placeholder="Ej. 7891234"
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
+                      />
+                      {validationErrors.recipientDoc && (
+                        <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.recipientDoc}</p>
+                      )}
+                    </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Teléfono Celular <span className="text-rose-500">*</span>
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Teléfono (opcional)</label>
                     <input
                       type="tel"
                       value={recipient.phone}
-                      onChange={e => { setRecipient({ ...recipient, phone: e.target.value }); clearValidationError('recipientPhone') }}
-                      placeholder="Ej. 72234567"
-                      id="shipment-recipientPhone"
-                      className={`w-full text-xs rounded-lg p-2.5 focus:ring-2 focus:ring-[#064e3b] ${validationErrors.recipientPhone ? 'border-rose-500 ring-1 ring-rose-300' : 'border border-slate-300'}`}
+                      onChange={(e) => {
+                        setRecipient({ ...recipient, phone: e.target.value })
+                        if (e.target.value.trim()) setNoPhoneConfirmed(false)
+                      }}
+                      placeholder="Ej. 76543210"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
                     />
-                    {validationErrors.recipientPhone && <p className="text-[11px] text-rose-700 mt-1">{validationErrors.recipientPhone}</p>}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo Doc.</label>
-                    <select
-                      value={recipient.docType}
-                      onChange={e => setRecipient({ ...recipient, docType: e.target.value as 'CI' | 'NIT' })}
-                      className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
-                    >
-                      <option value="CI">CI</option>
-                      <option value="NIT">NIT</option>
-                      <option value="PASAPORTE">Pasaporte</option>
-                      <option value="OTRO">Otro</option>
-                    </select>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nro. Documento (Opcional)</label>
-                    <input
-                      type="text"
-                      value={recipient.docNumber || ''}
-                      onChange={e => setRecipient({ ...recipient, docNumber: e.target.value })}
-                      placeholder="Ej. 4238912-CB"
-                      className="w-full text-xs border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-[#064e3b]"
-                    />
+                    {validationErrors.recipientPhone && (
+                      <p className="text-[11px] text-red-700 mt-0.5">{validationErrors.recipientPhone}</p>
+                    )}
                   </div>
                 </div>
               </div>
+
+              {/* Confirmación expresa si no se ingresó ningún teléfono */}
+              {bothPhonesEmpty && (
+                <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 space-y-2">
+                  <p className="text-xs font-bold text-amber-950">
+                    No se ingresó teléfono del remitente ni del destinatario.
+                  </p>
+                  <label className="flex items-start gap-2.5 text-xs text-amber-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={noPhoneConfirmed}
+                      onChange={(e) => setNoPhoneConfirmed(e.target.checked)}
+                      className="mt-0.5 rounded border-amber-400 text-[#064e3b] focus:ring-[#064e3b]"
+                    />
+                    <span>Confirmo expresamente registrar esta encomienda sin número de teléfono de contacto.</span>
+                  </label>
+                  {(validationErrors.phones || (!senderPhoneCheck.valid && senderPhoneCheck.requiresConfirmation)) && (
+                    <p className="text-[11px] font-semibold text-red-700">
+                      {validationErrors.phones || senderPhoneCheck.error}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          {/* ============================================================ */}
-          {/* PASO 3: DETALLE DE BULTOS Y TARIFA */}
-          {/* ============================================================ */}
-          {step === 3 && (
-            <div data-tutorial-target="shipment-form-cargo" className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                  Paquetes a Registrar ({items.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={handleAddItem}
-                  className="px-2.5 py-1 text-xs bg-[#064e3b] text-[#facc15] font-bold rounded-lg shadow-sm hover:bg-[#065f46] flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Agregar Bulto</span>
-                </button>
-              </div>
-
-              {/* Lista de Ítems */}
-              <div className="space-y-3">
-                {items.map((it, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5 relative"
+          {/* ================================================================= */}
+          {/* PASO 2: CARGA, MÓVIL Y PAGO                                       */}
+          {/* ================================================================= */}
+          {step === 2 && (
+            <div className="space-y-4">
+              {/* Carga y bultos */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[#064e3b] flex items-center gap-1.5">
+                    <Package className="w-4 h-4" />
+                    Detalle de la encomienda
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleAddItem}
+                    className="text-xs font-bold text-[#064e3b] hover:underline flex items-center gap-1"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-700">
-                        Bulto #{idx + 1}
-                      </span>
-                      {items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(idx)}
-                          className="text-rose-500 hover:text-rose-700 p-1 rounded"
-                          title="Eliminar bulto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar bulto
+                  </button>
+                </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                          Descripción del Contenido <span className="text-rose-500">*</span>
-                        </label>
+                <div className="space-y-2.5">
+                  {items.map((item, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="col-span-12 sm:col-span-6">
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Descripción *</label>
                         <input
                           type="text"
-                          value={it.description}
-                          onChange={e => handleItemChange(idx, 'description', e.target.value)}
-                          placeholder="Ej. Ropa, repuestos mecánicos, documentos..."
-                          className="w-full text-xs border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-[#064e3b]"
+                          value={item.description}
+                          onChange={(e) => handleUpdateItem(idx, { description: e.target.value })}
+                          placeholder="Ej. Caja con repuestos"
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                          Categoría
-                        </label>
-                        <select
-                          value={it.category}
-                          onChange={e => handleItemChange(idx, 'category', e.target.value)}
-                          className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
-                        >
-                          <option value="general">General</option>
-                          <option value="documents">Documentos</option>
-                          <option value="clothing">Ropa / Textil</option>
-                          <option value="electronics">Electrónicos</option>
-                          <option value="fragile">Frágil</option>
-                          <option value="perishable">Perecedero</option>
-                          <option value="parts">Repuestos</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                          Cantidad
-                        </label>
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Bultos *</label>
                         <input
                           type="number"
                           min="1"
-                          value={it.quantity}
-                          onChange={e => handleItemChange(idx, 'quantity', Math.max(1, parseInt(e.target.value) || 1))}
-                          className="w-full text-xs border border-slate-300 rounded-lg p-2"
+                          step="1"
+                          value={item.quantity}
+                          onChange={(e) => handleUpdateItem(idx, { quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+                          className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-bold"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                          Peso (kg)
-                        </label>
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Peso (kg)</label>
                         <input
                           type="number"
                           min="0"
                           step="0.5"
-                          value={it.weightKg || 0}
-                          onChange={e => handleItemChange(idx, 'weightKg', Math.max(0, parseFloat(e.target.value) || 0))}
-                          className="w-full text-xs border border-slate-300 rounded-lg p-2"
+                          value={item.weightKg ?? 0}
+                          onChange={(e) => handleUpdateItem(idx, { weightKg: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                          Embalaje
-                        </label>
-                        <select
-                          value={it.packaging}
-                          onChange={e => handleItemChange(idx, 'packaging', e.target.value)}
-                          className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
-                        >
-                          <option value="paquete">Paquete</option>
-                          <option value="caja">Caja</option>
-                          <option value="bolsa">Bolsa</option>
-                          <option value="sobre">Sobre</option>
-                          <option value="fardo">Fardo</option>
-                        </select>
-                      </div>
-                      <div className="flex items-center gap-3 pt-4">
-                        <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                      <div className="col-span-4 sm:col-span-2 flex items-center justify-end gap-1">
+                        <label className="text-[10px] font-semibold text-slate-600 flex items-center gap-1 cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={it.isFragile}
-                            onChange={e => handleItemChange(idx, 'isFragile', e.target.checked)}
-                            className="rounded text-[#064e3b] focus:ring-[#064e3b]"
+                            checked={item.isFragile}
+                            onChange={(e) => handleUpdateItem(idx, { isFragile: e.target.checked })}
                           />
                           Frágil
                         </label>
+                        {items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(idx)}
+                            aria-label="Quitar ítem"
+                            className="p-1 text-red-600 hover:bg-red-50 rounded"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+                {validationErrors.items && <p className="text-[11px] font-semibold text-red-700">{validationErrors.items}</p>}
               </div>
 
-              {/* Declaración de Contenido Permitido */}
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  id="prohibitedGoods"
-                  checked={prohibitedNoticeAccepted}
-                  onChange={e => setProhibitedNoticeAccepted(e.target.checked)}
-                  className="rounded text-[#064e3b] focus:ring-[#064e3b] mt-0.5"
-                />
-                <label htmlFor="prohibitedGoods" className="text-[11px] text-amber-900 leading-snug cursor-pointer">
-                  <span className="font-bold">Declaración Jurada de Contenido:</span> Se certifica que este envío no contiene sustancias ilícitas, armas, dinero en efectivo oculto ni sustancias corrosivas/peligrosas.
-                </label>
-              </div>
-
-              {/* Tarjeta de Precio de Envío Editable en Ventanilla */}
-              <div data-tutorial-target="shipment-pricing-box" className="bg-emerald-50 border-2 border-[#064e3b] p-4 rounded-xl shadow-sm space-y-3">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <label htmlFor="shipment-manual-price" className="block text-xs font-black text-[#064e3b] uppercase tracking-wider">
-                        Precio del Envío (Bs) *
-                      </label>
-                      <span className="text-[10px] bg-emerald-200 text-emerald-900 font-bold px-2 py-0.5 rounded">
-                        {automaticParcelPricingEnabled ? 'Ventanilla editable' : 'Precio manual'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
-                      {automaticParcelPricingEnabled
-                        ? <>Tarifa sugerida por peso/tipo: <strong className="text-slate-800">{formatCurrencyBob(suggestedAmountCents ?? 0, true)}</strong>. Puede modificarla según el acuerdo con el cliente.</>
-                        : 'Escriba el importe acordado con el cliente. El sistema no calcula tarifas automáticamente.'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg font-black text-slate-700">Bs.</span>
-                    <input
-                      id="shipment-manual-price"
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      required
-                      aria-describedby={customPriceError ? 'shipment-price-error' : undefined}
-                      value={automaticParcelPricingEnabled && !isPriceCustomized ? ((suggestedAmountCents ?? 0) / 100).toFixed(2) : customPriceBob}
-                      onChange={(e) => {
-                        setIsPriceCustomized(true)
-                        setCustomPriceBob(e.target.value)
-                        clearValidationError('price')
-                      }}
-                      placeholder="0.00"
-                      className="w-36 py-2 px-3 text-2xl font-black font-mono text-[#064e3b] bg-white border-2 border-[#064e3b] rounded-lg text-right focus:outline-none focus:ring-2 focus:ring-[#facc15] shadow-inner"
-                    />
-                  </div>
+              {/* Móvil y Conductor */}
+              <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[#064e3b] flex items-center gap-1.5">
+                    <Truck className="w-4 h-4" />
+                    Móvil y conductor *
+                  </h3>
+                  {!demo && (
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickDriverModalOpen(true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#064e3b] hover:bg-emerald-800 text-[#facc15] text-[11px] font-extrabold inline-flex items-center gap-1"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Registrar nuevo móvil / conductor
+                    </button>
+                  )}
                 </div>
 
-                {/* Feedback de error si el precio manual es inválido */}
-                {customPriceError && (
-                  <div className="bg-rose-50 border border-rose-300 text-rose-800 text-xs px-3 py-2 rounded-lg flex items-center gap-2 font-semibold">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span id="shipment-price-error">{customPriceError}</span>
-                  </div>
-                )}
-
-                {/* Resumen de diferencia de precio acordado vs sugerido */}
-                {automaticParcelPricingEnabled && isPriceCustomized && priceDiffCents !== 0 && (
-                  <div className="pt-2 border-t border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className={`font-bold px-2.5 py-0.5 rounded text-[11px] ${priceDiffCents > 0 ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-blue-100 text-blue-900 border border-blue-300'}`}>
-                      {priceDiffCents > 0
-                        ? `▲ Tarifa pactada superior (+Bs. ${(priceDiffCents / 100).toFixed(2)})`
-                        : `▼ Tarifa pactada con rebaja (-Bs. ${Math.abs(priceDiffCents / 100).toFixed(2)})`}
-                    </span>
+                {selectedTransport ? (
+                  <div className="p-3 rounded-xl bg-white border-2 border-[#064e3b] flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-black text-[#064e3b]">
+                        Móvil {selectedTransport.mobileNumber} · Placa {selectedTransport.plate}
+                      </div>
+                      <div className="text-xs font-semibold text-slate-700">
+                        Conductor: {selectedTransport.driverName}
+                        {selectedTransport.driverPhone ? ` · Tel. ${selectedTransport.driverPhone}` : ''}
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
-                        setIsPriceCustomized(false)
-                        setCustomPriceBob('')
-                        setPriceAdjustmentReason('')
+                        setSelectedTransport(null)
+                        setTransportQuery('')
                       }}
-                      className="text-[11px] text-emerald-800 underline hover:text-emerald-950 font-semibold"
+                      className="px-2.5 py-1 text-[11px] font-bold border border-slate-300 rounded-lg hover:bg-slate-50"
                     >
-                      Restablecer precio sugerido ({formatCurrencyBob(suggestedAmountCents ?? 0, true)})
+                      Cambiar
                     </button>
                   </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={transportQuery}
+                        onChange={(e) => setTransportQuery(e.target.value)}
+                        placeholder="Buscar por nombre del conductor, Nº de móvil o placa..."
+                        className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b]"
+                      />
+                    </div>
+                    {filteredTransportOptions.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-600 text-center">
+                        No se encontró ningún móvil/conductor activo.{' '}
+                        {!demo && (
+                          <button
+                            type="button"
+                            onClick={() => setIsQuickDriverModalOpen(true)}
+                            className="font-bold text-[#064e3b] underline"
+                          >
+                            Registrarlo ahora
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto">
+                        {filteredTransportOptions.map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => setSelectedTransport(opt)}
+                            className="p-2.5 text-left rounded-xl border border-slate-200 bg-white hover:border-[#064e3b] hover:bg-emerald-50 transition"
+                          >
+                            <div className="text-xs font-extrabold text-[#064e3b]">
+                              Móvil {opt.mobileNumber} · <span className="font-mono">{opt.plate}</span>
+                            </div>
+                            <div className="text-[11px] font-medium text-slate-700 truncate">{opt.driverName}</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
+                {validationErrors.transport && (
+                  <p className="text-[11px] font-semibold text-red-700">{validationErrors.transport}</p>
+                )}
+              </div>
 
-                {/* Motivo de ajuste comercial */}
-                {((automaticParcelPricingEnabled && isPriceCustomized && priceDiffCents !== 0) || isZeroPrice) && (
-                  <div data-tutorial-target="shipment-price-reason" className="pt-2 border-t border-emerald-200">
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      {isZeroPrice ? 'Motivo de cortesía o exoneración (obligatorio):' : 'Motivo del ajuste de precio (opcional):'}
-                    </label>
+              {/* Precio y Pago */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#064e3b]">
+                  Precio y condición de pago
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Precio acordado (Bs) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.50"
+                      value={customPriceBob}
+                      onChange={(e) => {
+                        setCustomPriceBob(e.target.value)
+                        setIsPriceCustomized(true)
+                      }}
+                      placeholder="Ej. 25"
+                      className="w-full px-3 py-2 text-sm font-black font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#064e3b]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Condición de pago *</label>
+                    <select
+                      value={paymentTiming}
+                      onChange={(e) => setPaymentTiming(e.target.value as 'origin_paid' | 'destination_cod')}
+                      className="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b]"
+                    >
+                      <option value="origin_paid">Pagado en origen</option>
+                      <option value="destination_cod">Por pagar en destino</option>
+                    </select>
+                  </div>
+
+                  {paymentTiming === 'origin_paid' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Método de pago *</label>
+                      <select
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                        className="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b]"
+                      >
+                        <option value="cash">Efectivo</option>
+                        <option value="qr">Pago QR</option>
+                        <option value="transfer">Transferencia</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {isZeroPrice && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-900 mb-1">Motivo de precio Bs 0.00 *</label>
                     <input
                       type="text"
                       value={priceAdjustmentReason}
                       onChange={(e) => setPriceAdjustmentReason(e.target.value)}
-                      placeholder="Ej. Cortesía autorizada / documento interno..."
-                      className="w-full text-xs px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#064e3b] bg-white"
+                      placeholder="Ej. Cortesía autorizada por directiva"
+                      className="w-full px-3 py-2 text-xs border border-amber-300 rounded-xl bg-amber-50/50"
                     />
                   </div>
                 )}
-              </div>
-            </div>
-          )}
 
-          {/* ============================================================ */}
-          {/* PASO 4: MODALIDAD DE COBRO Y CONFIRMACIÓN */}
-          {/* ============================================================ */}
-          {step === 4 && (
-            <div className="space-y-4">
-              {!demo && userProfile?.role === 'secretaria' && cashShiftState === 'closed' && (
-                <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  No hay una caja abierta para tu usuario en {INITIAL_BRANCHES.find(branch => branch.id === originBranchId)?.name || originBranchId}. Secretaría necesita un turno abierto para registrar cualquier encomienda. Si Caja se cerró mientras llenabas el formulario, consérvalo y vuelve a abrir Caja antes de guardarlo.
-                </div>
-              )}
-              {!demo && userProfile?.role === 'secretaria' && cashShiftState === 'unavailable' && (
-                <div role="status" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
-                  No se pudo comprobar el turno de Caja. El servidor comprobará el usuario, la sucursal y que el turno siga abierto antes de guardar.
-                </div>
-              )}
-              {/* Opciones de Cobro */}
-              <div data-tutorial-target="shipment-payment-mode" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  aria-pressed={paymentTiming === 'origin_paid'}
-                  onClick={() => setPaymentTiming('origin_paid')}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    paymentTiming === 'origin_paid'
-                      ? 'border-[#064e3b] bg-emerald-50 ring-2 ring-[#064e3b]'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-xs text-slate-800">
-                      Pagado en origen
-                    </span>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
-                      Cobrado
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    El remitente paga el envío al registrar la encomienda.
+                {!demo && cashShiftState === 'closed' && (paymentTiming === 'origin_paid' || userProfile?.role === 'secretaria') && (
+                  <p role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] font-semibold text-red-800">
+                    Tu turno de caja está cerrado en {originBranch?.name}. Abre Caja del Turno antes de confirmar esta encomienda.
                   </p>
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={paymentTiming === 'destination_cod'}
-                  onClick={() => setPaymentTiming('destination_cod')}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    paymentTiming === 'destination_cod'
-                      ? 'border-[#064e3b] bg-emerald-50 ring-2 ring-[#064e3b]'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-xs text-slate-800">
-                      Por pagar
-                    </span>
-                    <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded">
-                      Destino
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    El destinatario paga el envío en la sucursal de destino cuando recoge la encomienda.
-                  </p>
-                </button>
+                )}
+                {(validationErrors.price || validationErrors.cash) && (
+                  <p className="text-[11px] font-semibold text-red-700">{validationErrors.price || validationErrors.cash}</p>
+                )}
               </div>
 
-              {/* Si es pagado en origen, seleccionar medio de pago */}
-              {paymentTiming === 'origin_paid' && (
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                  {!demo && userProfile?.role !== 'secretaria' && cashShiftState === 'closed' && (
-                    <div role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                      No hay una caja abierta para tu usuario en {INITIAL_BRANCHES.find(branch => branch.id === originBranchId)?.name || originBranchId}. Abre tu turno desde “Caja del Turno” antes de registrar un cobro en origen. También puedes elegir “Por pagar” si el destinatario pagará en destino.
-                    </div>
-                  )}
-                  {!demo && cashShiftState === 'unavailable' && (
-                    <div role="status" className="mb-3 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
-                      No se pudo comprobar el turno de caja. El servidor validará la sucursal, el operador y el estado del turno al emitir la guía.
-                    </div>
-                  )}
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    Medio de Cobro en Ventanilla
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'cash', label: '💵 Efectivo' },
-                      { id: 'qr', label: '📱 QR Simple' },
-                      { id: 'transfer', label: '🏦 Transferencia' },
-                    ].map(pm => (
-                      <button
-                        key={pm.id}
-                        type="button"
-                        onClick={() => setPaymentMethod(pm.id as PaymentMethod)}
-                        className={`py-2 px-3 rounded-lg text-xs font-bold border text-center transition-all ${
-                          paymentMethod === pm.id
-                            ? 'bg-[#064e3b] text-[#facc15] border-[#064e3b] shadow-sm'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                        }`}
-                      >
-                        {pm.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Resumen Final de la Encomienda */}
-              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2 text-xs">
-                <span className="font-extrabold text-slate-700 uppercase tracking-wider block text-[11px]">
-                  Confirmación de Datos
+              {/* Declaración jurada */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prohibitedNoticeAccepted}
+                  onChange={(e) => setProhibitedNoticeAccepted(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-[#064e3b] focus:ring-[#064e3b]"
+                />
+                <span>
+                  <strong className="text-slate-900">Declaración de contenido:</strong> {DEFAULT_SWORN_DECLARATION_TEXT}
                 </span>
-                <div className="grid grid-cols-2 gap-2 text-slate-600">
-                  <div>
-                    <span className="font-semibold text-slate-800">Ruta:</span>{' '}
-                    {originBranchId.toUpperCase()} ➔ {destinationBranchId.toUpperCase()}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-800">Modalidad:</span>{' '}
-                    {getDeliveryTypeLabel(deliveryType)}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-800">Remitente:</span> {sender.name} ({sender.phone})
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-800">Destinatario:</span> {recipient.name} ({recipient.phone})
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-800">Bultos:</span> {items.length} paquete(s) • {totalWeight} kg
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-800">Operador:</span> {demo?.operator || userProfile?.fullName || 'Ventanilla'}
-                  </div>
-                </div>
+              </label>
+              {validationErrors.notice && <p className="text-[11px] font-semibold text-red-700">{validationErrors.notice}</p>}
 
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                  <span className="font-bold text-slate-800 text-sm">TOTAL A LIQUIDAR:</span>
-                  <span className="font-extrabold text-xl text-[#064e3b] font-mono">
-                    {formatCurrencyBob(effectiveFinalAmountCents, true)}
-                  </span>
+              {/* Resumen antes de confirmar */}
+              <div className="p-4 rounded-xl bg-[#064e3b]/5 border border-[#064e3b]/20 text-xs space-y-2">
+                <div className="font-black uppercase tracking-wider text-[#064e3b] text-[11px]">
+                  Resumen antes de emitir la guía
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-700">
+                  <div>Ruta: <strong>{originBranch?.city} → {destBranch?.city}</strong> ({getDeliveryTypeLabel(deliveryType)})</div>
+                  <div>Destinatario: <strong>{recipient.name || '—'}</strong> (CI {recipient.docNumber || '—'})</div>
+                  <div>Carga: <strong>{totalPackages} bulto(s)</strong> · {totalWeight.toFixed(1)} kg</div>
+                  <div>
+                    Móvil / Conductor:{' '}
+                    <strong>
+                      {selectedTransport
+                        ? `Móvil ${selectedTransport.mobileNumber} (${selectedTransport.plate}) · ${selectedTransport.driverName}`
+                        : 'Pendiente'}
+                    </strong>
+                  </div>
+                  <div>
+                    Pago:{' '}
+                    <strong>
+                      {paymentTiming === 'origin_paid'
+                        ? `Pagado en origen (${paymentMethod === 'cash' ? 'Efectivo' : paymentMethod === 'qr' ? 'QR' : 'Transferencia'})`
+                        : 'Por pagar en destino'}
+                    </strong>
+                  </div>
+                  <div>
+                    Precio:{' '}
+                    <strong className="text-[#064e3b] font-mono">
+                      {effectiveFinalAmountCents >= 0 ? formatCurrencyBob(effectiveFinalAmountCents, true) : 'Pendiente'}
+                    </strong>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* ============================================================ */}
-          {/* PASO 5: ÉXITO Y EMISIÓN DE GUÍA */}
-          {/* ============================================================ */}
-          {step === 5 && createdShipment && (
-            <div className="text-center py-4 space-y-4">
-              <div className="w-14 h-14 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto shadow-sm">
+          {/* ================================================================= */}
+          {/* PASO 3: RESULTADO                                                 */}
+          {/* ================================================================= */}
+          {step === 3 && createdShipment && (
+            <div className="text-center space-y-4 py-2">
+              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-[#064e3b] flex items-center justify-center">
                 <CheckCircle2 className="w-9 h-9" />
               </div>
 
               <div>
-                <h3 className="text-lg font-black text-slate-900 tracking-tight">
-                  ¡Guía de Encomienda Emitida Exitosamente!
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Registrada de forma atómica en el backend de Expreso Punata.
+                <h3 className="text-lg font-black text-slate-900">Guía emitida correctamente</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Disponible inmediatamente en la agencia de destino como <strong>pendiente de recepción</strong>.
                 </p>
               </div>
 
-              {/* Tarjeta de Código de Guía */}
-              <div className="bg-slate-50 border-2 border-emerald-500 rounded-xl p-4 max-w-sm mx-auto shadow-sm">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest block mb-1">
-                  Número de Guía Único
+              <div className="inline-flex items-center gap-2 px-5 py-2.5 bg-slate-100 border border-slate-300 rounded-xl">
+                <span className="text-xl font-black font-mono text-[#064e3b] tracking-wider">
+                  {createdShipment.trackingCode}
                 </span>
-                <div className="flex items-center justify-center gap-2">
-                  <span className="font-mono text-2xl font-black text-[#064e3b] tracking-wider">
-                    {createdShipment.trackingCode}
-                  </span>
-                  <button
-                    onClick={handleCopyCode}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200"
-                    title="Copiar código"
-                  >
-                    {copiedCode ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                  </button>
-                </div>
-                <div className="mt-2 text-xs text-slate-600 flex justify-center gap-3">
-                  <span>Origen: <strong>{createdShipment.originCity}</strong></span>
-                  <span>Destino: <strong>{createdShipment.destinationCity}</strong></span>
-                  <span>Monto: <strong>{formatCurrencyBob(createdShipment.finalAmountCents, true)}</strong></span>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  aria-label="Copiar código de seguimiento"
+                  className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
+                >
+                  {copiedCode ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
+                </button>
               </div>
 
-              {printFeedback && <p role="status" className="text-center text-sm">{printFeedback}</p>}
+              <div className="max-w-lg mx-auto p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+                <div>Ruta: <strong>{createdShipment.originCity} → {createdShipment.destinationCity}</strong></div>
+                <div>Monto: <strong className="font-mono">{formatCurrencyBob(createdShipment.finalAmountCents, true)}</strong></div>
+                <div>Móvil: <strong>{createdShipment.assignedVehicle ? `Móvil ${createdShipment.assignedVehicle.mobileNumber} (${createdShipment.assignedVehicle.vehiclePlate})` : '—'}</strong></div>
+                <div>Conductor: <strong>{createdShipment.assignedVehicle?.driverName || '—'}</strong></div>
+              </div>
 
-              {/* Botones de Acción */}
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              {printFeedback && <p role="status" className="text-xs font-semibold text-emerald-900">{printFeedback}</p>}
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                 <button
                   type="button"
                   disabled={isPrintingGuide}
@@ -1198,27 +1282,27 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
                       setIsPrintingGuide(false)
                     }
                   }}
-                  className="px-5 py-2.5 bg-[#064e3b] hover:bg-[#065f46] text-[#facc15] font-bold text-xs rounded-xl shadow-md flex items-center gap-2"
+                  className="px-5 py-2.5 bg-[#064e3b] hover:bg-emerald-800 text-[#facc15] font-extrabold text-xs rounded-xl shadow flex items-center gap-2"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>Ticket Térmico (80mm / 58mm)</span>
+                  Imprimir Ticket Térmico
                 </button>
 
                 <button
                   type="button"
                   onClick={() => printShipmentGuidePdf(createdShipment)}
-                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl flex items-center gap-2"
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl flex items-center gap-2"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>Guía Completa (PDF)</span>
+                  Guía PDF
                 </button>
 
                 <button
                   type="button"
                   onClick={handleResetForNew}
-                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl"
+                  className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-[#064e3b] font-bold text-xs rounded-xl border border-emerald-200"
                 >
-                  Registrar Otra Encomienda
+                  Registrar otra
                 </button>
 
                 <button
@@ -1233,54 +1317,57 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
           )}
         </div>
 
-        {/* Barra de Navegación Inferior (Paso 1 a 4) */}
-        {step <= 4 && (
+        {/* Barra inferior */}
+        {step <= 2 && (
           <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex items-center justify-between shrink-0">
-            {step > 1 ? (
+            {step === 2 ? (
               <button
                 type="button"
-                onClick={() => setStep(s => s - 1)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-bold rounded-lg hover:bg-white flex items-center gap-1.5 transition-colors"
+                onClick={() => {
+                  setErrorMessage(null)
+                  setStep(1)
+                }}
+                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-bold rounded-lg hover:bg-white flex items-center gap-1.5"
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>Atrás</span>
+                Volver al Paso 1
               </button>
             ) : (
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 border border-slate-200 text-slate-500 text-xs font-semibold rounded-lg hover:bg-white transition-colors"
+                className="px-4 py-2 border border-slate-200 text-slate-500 text-xs font-semibold rounded-lg hover:bg-white"
               >
                 Cancelar
               </button>
             )}
 
-            {step < 4 ? (
+            {step === 1 ? (
               <button
                 type="button"
                 onClick={handleNextStep}
-                className="px-5 py-2 bg-[#064e3b] hover:bg-[#065f46] text-white text-xs font-bold rounded-lg shadow-sm flex items-center gap-1.5 transition-all"
+                className="px-5 py-2.5 bg-[#064e3b] hover:bg-emerald-800 text-[#facc15] text-xs font-extrabold rounded-xl shadow flex items-center gap-1.5"
               >
-                <span>Siguiente</span>
+                Continuar a Carga, Móvil y Pago
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
               <button
                 type="button"
                 data-tutorial-target="shipment-btn-submit"
-                disabled={isSubmitting || !canProceedStep4}
+                disabled={isSubmitting || !canSubmitStep2}
                 onClick={handleSubmitShipment}
-                className="px-6 py-2.5 bg-[#064e3b] hover:bg-[#065f46] disabled:bg-emerald-800 text-[#facc15] text-xs font-extrabold rounded-lg shadow-md flex items-center gap-2 transition-all"
+                className="px-6 py-2.5 bg-[#064e3b] hover:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-500 text-[#facc15] text-xs font-extrabold rounded-xl shadow flex items-center gap-2"
               >
                 {isSubmitting ? (
                   <>
                     <div className="w-4 h-4 border-2 border-[#facc15] border-t-transparent rounded-full animate-spin" />
-                    <span>Emitiendo Guía Segura...</span>
+                    Emitiendo Guía...
                   </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Confirmar y Emitir Guía</span>
+                    Confirmar y Emitir Guía
                   </>
                 )}
               </button>
@@ -1288,6 +1375,32 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
           </div>
         )}
       </div>
+
+      {/* Modal inline de creación rápida de conductor y móvil */}
+      {!demo && userProfile && (
+        <QuickCreateDriverModal
+          isOpen={isQuickDriverModalOpen}
+          currentUser={userProfile}
+          defaultBranchId={originBranchId}
+          onClose={() => setIsQuickDriverModalOpen(false)}
+          onSaved={(saved) => {
+            if (saved.vehicleId) {
+              setSelectedTransport({
+                key: `${saved.driverId}::${saved.vehicleId}`,
+                driverId: saved.driverId,
+                driverName: saved.fullName,
+                driverPhone: saved.phone,
+                hasAuthAccount: false,
+                vehicleId: saved.vehicleId,
+                mobileNumber: saved.mobileNumber,
+                plate: saved.plate,
+                branchId: saved.branchId,
+                isActive: true,
+              })
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

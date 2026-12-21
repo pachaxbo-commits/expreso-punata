@@ -31,6 +31,8 @@ async function clearCollections() {
     'idempotency_keys',
     'system_config',
     'audit_logs',
+    'vehicles',
+    'driver_directory',
   ]
   for (const coll of collections) {
     const snap = await db.collection(coll).get()
@@ -56,11 +58,37 @@ before(async () => {
   await clearCollections()
 })
 
+const TEST_VEHICLE_ID = 'veh-price-test-1'
+const TEST_DRIVER_ID = 'drv-price-test-1'
+
 beforeEach(async () => {
   await clearCollections()
   await createTestUser('admin-1', 'afiliado_admin')
   await createTestUser('secretaria-punata', 'secretaria', 'punata')
   await createTestUser('secretaria-cbb', 'secretaria', 'cochabamba')
+  await Promise.all([
+    db.collection('vehicles').doc(TEST_VEHICLE_ID).set({
+      id: TEST_VEHICLE_ID,
+      mobileNumber: '60',
+      plate: '6060-PRC',
+      branchId: 'both',
+      status: 'active',
+      assignedDriverId: TEST_DRIVER_ID,
+      assignedDriverName: 'Conductor Precio Test',
+    }),
+    db.collection('driver_directory').doc(TEST_DRIVER_ID).set({
+      driverId: TEST_DRIVER_ID,
+      fullName: 'Conductor Precio Test',
+      recordType: 'administrative',
+      hasAuthAccount: false,
+      mobileNumber: '60',
+      plate: '6060-PRC',
+      vehicleId: TEST_VEHICLE_ID,
+      branchId: 'both',
+      isActive: true,
+      status: 'active',
+    }),
+  ])
 })
 
 test('1. PRECIO MODIFICADO HACIA ARRIBA: Bs 15 sugerido vs Bs 20 acordado con motivo', async () => {
@@ -79,9 +107,11 @@ test('1. PRECIO MODIFICADO HACIA ARRIBA: Bs 15 sugerido vs Bs 20 acordado con mo
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Juan Remitente', phone: '70712345' },
-      recipient: { name: 'María Destinatario', phone: '70754321' },
+      sender: { name: 'Juan Remitente', docNumber: '4567890', phone: '70712345' },
+      recipient: { name: 'María Destinatario', docNumber: '7894561', phone: '70754321' },
       items: [{ description: 'Caja frágil de vidrio', quantity: 1, weightKg: 1, isFragile: true }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
       prohibitedGoodsNoticeAccepted: true,
@@ -138,9 +168,11 @@ test('2. PRECIO MODIFICADO HACIA ABAJO: Bs 15 sugerido vs Bs 10 acordado (rebaja
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Rosa Flores', phone: '70799881' },
-      recipient: { name: 'Carlos Mendez', phone: '70799882' },
+      sender: { name: 'Rosa Flores', docNumber: '4567891', phone: '70799881' },
+      recipient: { name: 'Carlos Mendez', docNumber: '7894562', phone: '70799882' },
       items: [{ description: 'Sobre de documentos', quantity: 1, weightKg: 0.2 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
       prohibitedGoodsNoticeAccepted: true,
@@ -184,9 +216,11 @@ test('3. PRECIO PREDETERMINADO: si no se especifica agreedAmountCents, utiliza l
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Cliente Normal', phone: '70711111' },
-      recipient: { name: 'Destinatario Normal', phone: '70722222' },
+      sender: { name: 'Cliente Normal', docNumber: '4567892', phone: '70711111' },
+      recipient: { name: 'Destinatario Normal', docNumber: '7894563', phone: '70722222' },
       items: [{ description: 'Paquete estándar', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
       prohibitedGoodsNoticeAccepted: true,
@@ -222,9 +256,11 @@ test('4. VALIDACIÓN DE PRECIO CERO: Bs 0.00 requiere obligatoriamente motivo ju
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Cliente Cero', phone: '70733333' },
-      recipient: { name: 'Destinatario Cero', phone: '70744444' },
+      sender: { name: 'Cliente Cero', docNumber: '4567893', phone: '70733333' },
+      recipient: { name: 'Destinatario Cero', docNumber: '7894564', phone: '70744444' },
       items: [{ description: 'Cortesía sin motivo', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
       prohibitedGoodsNoticeAccepted: true,
@@ -251,9 +287,11 @@ test('4. VALIDACIÓN DE PRECIO CERO: Bs 0.00 requiere obligatoriamente motivo ju
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Cliente Cero', phone: '70733333' },
-      recipient: { name: 'Destinatario Cero', phone: '70744444' },
+      sender: { name: 'Cliente Cero', docNumber: '4567893', phone: '70733333' },
+      recipient: { name: 'Destinatario Cero', docNumber: '7894564', phone: '70744444' },
       items: [{ description: 'Cortesía con motivo', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
       prohibitedGoodsNoticeAccepted: true,
@@ -354,9 +392,11 @@ test('6. REPORTES SIN TRUNCAMIENTO SILENCIOSO: getSystemReport respeta filtros y
         originBranchId: 'punata',
         destinationBranchId: 'cochabamba',
         deliveryType: 'agency',
-        sender: { name: d.name, phone: '70712345' },
-        recipient: { name: 'Destinatario Reportes', phone: '70765432' },
+        sender: { name: d.name, docNumber: '4567895', phone: '70712345' },
+        recipient: { name: 'Destinatario Reportes', docNumber: '7894566', phone: '70765432' },
         items: [{ description: 'Mercadería', quantity: 1, weightKg: 2 }],
+        vehicleId: TEST_VEHICLE_ID,
+        driverId: TEST_DRIVER_ID,
         paymentTiming: 'origin_paid',
         paymentMethod: 'cash',
         prohibitedGoodsNoticeAccepted: true,

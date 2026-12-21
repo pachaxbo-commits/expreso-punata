@@ -9,10 +9,13 @@ import { withShipmentCities } from '../utils/shipmentLocation.ts'
 export interface CreateShipmentInput {
   originBranchId: string
   destinationBranchId: string
-  deliveryType: 'agency' | 'home' | 'direct_driver'
+  deliveryType: 'agency' | 'home'
   deliveryAddress?: string
   sender: ParcelCustomer
   recipient: ParcelCustomer
+  noPhoneContactConfirmed?: boolean
+  vehicleId: string
+  driverId: string
   items: ParcelItem[]
   declaredValueTotal?: number
   paymentTiming: Exclude<PaymentTiming, 'origin_pending'>
@@ -268,14 +271,16 @@ export function extractCustomerSuggestions(shipments: Shipment[]): ParcelCustome
   const map = new Map<string, ParcelCustomer>()
 
   for (const s of shipments) {
-    if (s.sender?.name && s.sender?.phone) {
-      const key = `${s.sender.name.toLowerCase().trim()}_${s.sender.phone.trim()}`
+    if (s.sender?.name) {
+      const idKey = (s.sender.docNumber || s.sender.phone || '').trim().toLowerCase()
+      const key = `${s.sender.name.toLowerCase().trim()}_${idKey}`
       if (!map.has(key)) {
         map.set(key, s.sender)
       }
     }
-    if (s.recipient?.name && s.recipient?.phone) {
-      const key = `${s.recipient.name.toLowerCase().trim()}_${s.recipient.phone.trim()}`
+    if (s.recipient?.name) {
+      const idKey = (s.recipient.docNumber || s.recipient.phone || '').trim().toLowerCase()
+      const key = `${s.recipient.name.toLowerCase().trim()}_${idKey}`
       if (!map.has(key)) {
         map.set(key, s.recipient)
       }
@@ -387,8 +392,13 @@ export async function searchShipmentsServer(
     const compact = code.replace(/-/g, '')
     criteria.push({ field: 'trackingCode', value: compact },
       { field: 'trackingCode', value: compact.slice(0, 3) + '-' + compact.slice(3, 7) + '-' + compact.slice(7) })
-  } else if (/^[+\d() .-]+$/.test(cleanTerm) && cleanTerm.replace(/\D/g, '').length >= 5) {
-    criteria.push({ field: 'sender.phone', value: cleanTerm }, { field: 'recipient.phone', value: cleanTerm })
+  } else if (/^[+\d() .-]+$/.test(cleanTerm) && cleanTerm.replace(/\D/g, '').length >= 4) {
+    criteria.push(
+      { field: 'sender.phone', value: cleanTerm },
+      { field: 'recipient.phone', value: cleanTerm },
+      { field: 'sender.docNumber', value: cleanTerm },
+      { field: 'recipient.docNumber', value: cleanTerm },
+    )
   }
   const shipmentsRef = collection(db, 'shipments')
   const scopes = branchId === 'all' ? [null] : ['originBranchId', 'destinationBranchId']

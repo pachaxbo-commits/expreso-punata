@@ -32,8 +32,8 @@ test('La impresión genera exactamente los dos comprobantes y marca las reimpres
     assert.ok(officeCopy.includes(value), `El comprobante de oficina debe incluir ${value}`)
     assert.ok(driverCopy.includes(value), `El comprobante del chofer debe incluir ${value}`)
   }
-  assert.match(officeCopy, /PENDIENTE DE ENTREGA AL CHOFER/)
-  assert.match(driverCopy, /PAGO VERIFICADO · PRESENTAR AL CHOFER/)
+  assert.match(officeCopy, /PENDIENTE DE ENTREGA AL CONDUCTOR/)
+  assert.match(driverCopy, /PAGO VERIFICADO · PRESENTAR AL CONDUCTOR/)
   assert.match(driverCopy, /src="data:image\/png;base64,/)
   const wideHtml = await buildPassengerTicketPairHtml(paidOperation, { paperWidth: 80 })
   assert.match(wideHtml, /@page\{size:80mm auto/)

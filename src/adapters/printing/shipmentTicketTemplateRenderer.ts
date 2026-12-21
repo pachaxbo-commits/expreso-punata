@@ -1,6 +1,7 @@
 import QRCode from 'qrcode'
 import type { UnifiedDocumentPayload, PaperFormat } from '../../types/printing.ts'
 import { resolvePaymentConditionLabel } from '../../types/printing.ts'
+import { DEFAULT_SWORN_DECLARATION_TEXT } from '../../services/printing/documentTemplates.ts'
 import { normalizeShipmentTicketTemplate, SHIPMENT_TICKET_FIELDS, type ShipmentTicketCopy, type ShipmentTicketFieldId, type ShipmentTicketTemplate } from '../../services/printing/ticketTemplates.ts'
 
 const escapeHtml = (value: unknown): string => String(value ?? '')
@@ -77,6 +78,7 @@ function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, do
     <div class="separator bottom"></div>
     <footer>
       ${agencyContacts.length ? `<div class="contacts">${agencyContacts.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
+      <div class="declaration" style="margin:1mm 0;font-style:italic">${escapeHtml(String(doc.metadata?.swornDeclarationText || DEFAULT_SWORN_DECLARATION_TEXT))}</div>
       <div class="legal">DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
       <div class="pickup-notice"><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>
       ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}

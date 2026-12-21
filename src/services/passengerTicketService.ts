@@ -9,6 +9,7 @@ export interface CreatePassengerTicketInput {
   destinationBranchId: string
   travelDate: string
   driverUid: string
+  driverId?: string
   vehicleId?: string | null
   passengerName?: string
   quantity: number

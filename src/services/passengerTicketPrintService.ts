@@ -26,21 +26,30 @@ export async function buildPassengerTicketPairHtml(
     throw new Error('Solo se imprimen pasajes con pago verificado en el servidor.')
   }
   const paperWidth = options.paperWidth ?? 80
+  const vehicleParts = [
+    operation.vehicleMobileNumber ? `Móvil ${operation.vehicleMobileNumber}` : '',
+    operation.vehiclePlate || '',
+  ].filter(Boolean)
+  const vehicle = vehicleParts.length > 0 ? vehicleParts.join(' · ') : 'No registrado'
+  const branchLabel = options.branchName || (operation.branchId === 'punata' ? 'Punata' : 'Cochabamba')
   if (options.documentTemplate) {
     const origin = operation.originBranchId === 'punata' ? 'Punata' : 'Cochabamba'
     const destination = operation.destinationBranchId === 'cochabamba' ? 'Cochabamba' : 'Punata'
-    const vehicle = operation.vehiclePlate ? `${operation.vehiclePlate}${operation.vehicleMobileNumber ? ` · Móvil ${operation.vehicleMobileNumber}` : ''}` : 'No registrado'
     return buildDocumentTemplateHtml({
       documentType: 'passenger_ticket', title: options.reprint ? 'REIMPRESIÓN · PASAJE PAGADO' : 'PASAJE PAGADO',
       subtitle: `${origin} → ${destination}`, branchId: operation.branchId,
-      branchName: options.branchName || (operation.branchId === 'punata' ? 'Punata' : 'Cochabamba'), companyName: options.companyName,
+      branchName: branchLabel, companyName: options.companyName || 'EXPRESO PUNATA',
       documentNumber: operation.operationNumber, trackingCode: operation.ticketCode, qrContent: operation.ticketCode,
       timestampIso: operation.createdAtIso, operatorName: operation.createdByName,
       financials: { subtotalBob: operation.totalAmountCents / 100, totalBob: operation.totalAmountCents / 100, amountCents: operation.totalAmountCents, paymentTiming: 'origin_paid', paymentStatus: 'paid', paymentMethod: 'qr' },
-      footerNotes: [options.reprint ? 'DUPLICADO · REIMPRESIÓN' : '', 'PAGO QR VERIFICADO', options.notice || '', 'Validez consultable en el registro digital.'].filter(Boolean),
+      footerNotes: [options.reprint ? 'DUPLICADO · REIMPRESIÓN' : '', 'PAGO QR VERIFICADO', `Agencia recaudadora: ${branchLabel}`, options.notice || '', 'Validez consultable en el registro digital.'].filter(Boolean),
       metadata: {
-        passengerName: operation.passengerName || 'No registrado', travelDate: operation.travelDate, vehicle,
-        quantity: String(operation.quantity), fare: `Bs ${(operation.unitAmountCents / 100).toFixed(2)} c/u · Total Bs ${(operation.totalAmountCents / 100).toFixed(2)}`,
+        driverName: operation.driverName || 'No registrado',
+        passengerName: operation.passengerName || 'No registrado',
+        travelDate: operation.travelDate,
+        vehicle,
+        quantity: String(operation.quantity),
+        fare: `Bs ${(operation.unitAmountCents / 100).toFixed(2)} c/u · Total Bs ${(operation.totalAmountCents / 100).toFixed(2)}`,
         paymentVerification: `QR VERIFICADO · ${formatDateTime(operation.paymentVerifiedAtIso)}`,
         settlement: operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CONDUCTOR' : 'PENDIENTE DE ENTREGA AL CONDUCTOR',
       },
@@ -50,22 +59,20 @@ export async function buildPassengerTicketPairHtml(
   const qrDataUrl = await QRCode.toDataURL(operation.ticketCode, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
   const route = `${operation.originBranchId === 'punata' ? 'Punata' : 'Cochabamba'} → ${operation.destinationBranchId === 'cochabamba' ? 'Cochabamba' : 'Punata'}`
   const reprintBanner = options.reprint ? '<div class="duplicate">DUPLICADO · REIMPRESIÓN</div>' : ''
-  const vehicle = operation.vehiclePlate
-    ? `${operation.vehiclePlate}${operation.vehicleMobileNumber ? ` · Móvil ${operation.vehicleMobileNumber}` : ''}`
-    : 'No registrado'
   const qr = `<img class="qr" alt="Código verificable ${ticketCode}" src="${qrDataUrl}">`
   const brand = escapeHtml(options.companyName || 'EXPRESO PUNATA')
   const notice = options.notice ? `<div class="foot">${escapeHtml(options.notice)}</div>` : ''
   const commonDetails = `
     <div class="row"><span>Operación</span><strong>${escapeHtml(operation.operationNumber)}</strong></div>
+    <div class="row"><span>Agencia recaudadora</span><strong>${escapeHtml(branchLabel)}</strong></div>
     <div class="row"><span>Fecha de viaje</span><strong>${escapeHtml(operation.travelDate)}</strong></div>
     <div class="row"><span>Ruta</span><strong>${escapeHtml(route)}</strong></div>
-    <div class="row"><span>Chofer</span><strong>${escapeHtml(operation.driverName)}</strong></div>
-    <div class="row"><span>Vehículo</span><strong>${escapeHtml(vehicle)}</strong></div>
-    <div class="row"><span>Pasajes</span><strong>${operation.quantity}</strong></div>
+    <div class="row"><span>Conductor</span><strong>${escapeHtml(operation.driverName)}</strong></div>
+    <div class="row"><span>Móvil / Placa</span><strong>${escapeHtml(vehicle)}</strong></div>
+    <div class="row"><span>Pasajes</span><strong>${operation.quantity} × ${escapeHtml(formatCurrencyBob(operation.unitAmountCents, true))}</strong></div>
     <div class="row total"><span>Total pagado</span><strong>${escapeHtml(formatCurrencyBob(operation.totalAmountCents, true))}</strong></div>
     <div class="row"><span>Pago</span><strong>QR VERIFICADO</strong></div>
-    <div class="row"><span>Fecha de pago</span><strong>${escapeHtml(formatDateTime(operation.paymentVerifiedAtIso))}</strong></div>`
+    <div class="row"><span>Fecha de confirmación</span><strong>${escapeHtml(formatDateTime(operation.paymentVerifiedAtIso))}</strong></div>`
 
   return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pasajes ${escapeHtml(operation.operationNumber)}</title>
@@ -74,8 +81,8 @@ export async function buildPassengerTicketPairHtml(
   @media screen and (min-width:600px){.ticket{width:76mm}}
   @media print{@page{size:${paperWidth}mm auto;margin:2mm}body{background:#fff}.tickets{display:block;padding:0}.ticket{width:${paperWidth - 4}mm;max-width:none;margin:0 auto;border:0;border-radius:0;box-shadow:none;break-after:page;page-break-after:always;padding:1mm}.ticket:last-child{break-after:auto;page-break-after:auto}.ticket+.ticket{border-top:0}.duplicate{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style></head><body><main class="tickets">
-<article class="ticket" data-ticket-copy="office">${reprintBanner}<div class="brand">${brand}</div><div class="title">COMPROBANTE DE OFICINA</div>${commonDetails}<div class="row"><span>Sucursal</span><strong>${escapeHtml(options.branchName || (operation.branchId === 'punata' ? 'Punata' : 'Cochabamba'))}</strong></div><div class="status">PAGADO / ${operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CHOFER' : 'PENDIENTE DE ENTREGA AL CHOFER'}</div><div class="foot">Respaldo de pago QR y entrega al chofer · No es factura fiscal</div>${notice}</article>
-<article class="ticket" data-ticket-copy="driver">${reprintBanner}<div class="brand">${brand}</div><div class="title">PASAJE PAGADO</div>${commonDetails}<div class="status">PAGO VERIFICADO · PRESENTAR AL CHOFER</div><div class="qrbox">${qr}<div class="code">${ticketCode}</div></div><div class="foot">La validez del pasaje se consulta en el registro digital.</div>${notice}</article>
+<article class="ticket" data-ticket-copy="office">${reprintBanner}<div class="brand">${brand}</div><div class="title">COMPROBANTE DE OFICINA</div>${commonDetails}<div class="status">PAGADO / ${operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CONDUCTOR' : 'PENDIENTE DE ENTREGA AL CONDUCTOR'}</div><div class="foot">Respaldo de pago QR y entrega al conductor · No es factura fiscal</div>${notice}</article>
+<article class="ticket" data-ticket-copy="driver">${reprintBanner}<div class="brand">${brand}</div><div class="title">PASAJE PAGADO</div>${commonDetails}<div class="status">PAGO VERIFICADO · PRESENTAR AL CONDUCTOR</div><div class="qrbox">${qr}<div class="code">${ticketCode}</div></div><div class="foot">La validez del pasaje se consulta en el registro digital · No es factura fiscal</div>${notice}</article>
 </main></body></html>`
 }
 

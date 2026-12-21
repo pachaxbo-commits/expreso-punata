@@ -100,9 +100,13 @@ test('2. Secretaría solo consulta totales de hoy y de su agencia', async () => 
     db.collection('financial_movements').doc('daily-payment').set({ branchId: 'punata', timestamp: today, createdAtIso: today, status: 'completed', type: 'shipment_income', amountCents: 500 }),
     db.collection('financial_movements').doc('other-branch-payment').set({ branchId: 'cochabamba', timestamp: today, status: 'completed', type: 'shipment_income', amountCents: 999 }),
   ])
-  for (const reportType of ['payroll_expenses', 'dues', 'shipments', 'cash_financial']) {
+  for (const reportType of ['payroll_expenses', 'dues', 'cash_financial', 'commissions']) {
     await assert.rejects(getSystemReport.run({ auth, data: { reportType } }), { code: 'permission-denied' })
   }
+  await assert.rejects(getSystemReport.run({ auth, data: { reportType: 'shipments', branchId: 'cochabamba' } }), { code: 'permission-denied' })
+  const shipmentsReport = await getSystemReport.run({ auth, data: { reportType: 'shipments', branchId: 'punata' } })
+  assert.equal(shipmentsReport.success, true)
+  assert.equal(shipmentsReport.reportType, 'shipments')
   await assert.rejects(getDailyOperationsReport.run({ auth, data: { branchId: 'cochabamba' } }), { code: 'permission-denied' })
   const result = await getDailyOperationsReport.run({ auth, data: { branchId: 'punata', startDate: yesterday } })
   assert.deepEqual(result, { day, branchId: 'punata', registered: 1, delivered: 1, pending: 1, tickets: 1, collections: 1,

@@ -177,7 +177,7 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   doc.setTextColor(15, 23, 42)
   doc.text(`Nombre: ${shipment.sender.name}`, 13, contentY(46), { maxWidth: 56 })
   doc.setFont('helvetica', 'normal')
-  doc.text(`Teléfono: ${shipment.sender.phone}`, 13, contentY(56))
+  doc.text(`Teléfono: ${shipment.sender.phone || 'Sin teléfono registrado'}`, 13, contentY(56))
   if (shipment.sender.docNumber) {
     doc.text(`Doc: ${shipment.sender.docType || 'CI'} ${shipment.sender.docNumber}`, 13, contentY(62))
   }
@@ -192,7 +192,7 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   doc.setTextColor(15, 23, 42)
   doc.text(`Nombre: ${shipment.recipient.name}`, 79, contentY(46), { maxWidth: 56 })
   doc.setFont('helvetica', 'normal')
-  doc.text(`Teléfono: ${shipment.recipient.phone}`, 79, contentY(56))
+  doc.text(`Teléfono: ${shipment.recipient.phone || 'Sin teléfono registrado'}`, 79, contentY(56))
   if (shipment.recipient.docNumber) {
     doc.text(`Doc: ${shipment.recipient.docType || 'CI'} ${shipment.recipient.docNumber}`, 79, contentY(62))
   }
@@ -286,10 +286,19 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(100, 116, 139)
   doc.text(
-    'Términos: El remitente declara que el paquete no contiene objetos ilícitos, explosivos ni perecederos no declarados.',
+    'Declaración jurada: El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.',
     10,
-    contentY(155)
+    contentY(155),
+    { maxWidth: 128 }
   )
+  if (shipment.assignedVehicle) {
+    doc.text(
+      `Transporte asignado: Móvil ${shipment.assignedVehicle.mobileNumber} (${shipment.assignedVehicle.vehiclePlate}) · Conductor: ${shipment.assignedVehicle.driverName}`,
+      10,
+      contentY(150),
+      { maxWidth: 128 }
+    )
+  }
   doc.text(
     'Plazo máximo de recojo en almacén: 30 días calendario conforme a reglamento de Expreso Punata.',
     10,

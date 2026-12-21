@@ -31,6 +31,9 @@ export interface ManageUnionMemberInput {
   ciComplement?: string
   phone?: string
   alternatePhone?: string
+  alternatePhoneRelationship?: 'madre' | 'padre' | 'hijo_a' | 'hermano_a' | 'esposo_a' | 'otros' | '' | null
+  alternatePhoneRelationshipOther?: string | null
+  driverLicenseCategory?: 'A' | 'B' | 'C' | '' | null
   address?: string
   locality?: string
   birthDate?: string
@@ -114,6 +117,9 @@ export async function saveAnnualBoardThroughBackend(input: SaveAnnualBoardInput)
 export interface UnionRosterMember extends UnionMember {
   ciComplement?: string
   alternatePhone?: string
+  alternatePhoneRelationship?: 'madre' | 'padre' | 'hijo_a' | 'hermano_a' | 'esposo_a' | 'otros' | '' | null
+  alternatePhoneRelationshipOther?: string | null
+  driverLicenseCategory?: 'A' | 'B' | 'C' | '' | null
   locality?: string
   primaryDriverName?: string | null
   children: UnionMemberChild[]

@@ -5,7 +5,7 @@ import {
   resolvePaymentConditionLabel,
 } from '../../types/printing.ts'
 import { readableError } from '../../utils/readableError.ts'
-import { templateFieldValue, normalizeDocumentTemplate, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
+import { templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
 
 /**
  * Constructor de comandos ESC/POS para impresoras térmicas (58mm y 80mm).
@@ -244,6 +244,10 @@ export function buildEscPosDocument(
   // Pie de página oficial
   builder.align('center')
   builder.feed(1)
+  if (doc.documentType === 'shipment_guide') {
+    builder.line(resolveSwornDeclarationText(undefined, doc))
+    builder.feed(1)
+  }
   builder.line('DOCUMENTO OPERATIVO INTERNO')
   builder.line('NO CONSTITUYE FACTURA FISCAL')
   builder.line(doc.companyName || 'Expreso Punata — Cochabamba y Punata')
@@ -359,7 +363,11 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
       }
       const align = copy.fieldStyles[id]?.alignment || (id === 'financials' ? 'right' : 'center')
       builder.align(align).bold(copy.fieldStyles[id]?.bold === true || ['title', 'number', 'tracking', 'financials'].includes(id))
-      builder.line(`${id === 'title' ? '' : `${id.toUpperCase()}: `}${templateFieldValue(id, doc)}`)
+      if (id === 'swornDeclaration') {
+        builder.bold(false).line(resolveSwornDeclarationText(template, doc))
+      } else {
+        builder.line(`${id === 'title' ? '' : `${id.toUpperCase()}: `}${templateFieldValue(id, doc)}`)
+      }
     }
     if (index < copies.length - 1) {
       builder.feed(3)

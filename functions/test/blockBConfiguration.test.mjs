@@ -67,10 +67,24 @@ test('tarifas y comisiones publicadas operan con vigencia, autorización y prese
   assert.equal(race.filter(result => result.status === 'fulfilled').length, 1)
   assert.equal(race.find(result => result.status === 'rejected').reason.code, 'aborted')
   const shift = await openCashShift.run({ auth: auth(first), data: { branchId: 'punata', initialCashCents: 1000 } })
+  const testVehicleId = `block-b-veh-${suffix}`
+  const testDriverId = `block-b-drv-${suffix}`
+  await Promise.all([
+    db.collection('vehicles').doc(testVehicleId).set({
+      id: testVehicleId, mobileNumber: `B${suffix.slice(0, 5)}`, plate: `BB-${suffix.slice(0, 5)}`.toUpperCase(),
+      branchId: 'both', status: 'active', assignedDriverId: testDriverId, assignedDriverName: 'Conductor Sintético',
+    }),
+    db.collection('driver_directory').doc(testDriverId).set({
+      driverId: testDriverId, fullName: 'Conductor Sintético', recordType: 'administrative', hasAuthAccount: false,
+      mobileNumber: `B${suffix.slice(0, 5)}`, plate: `BB-${suffix.slice(0, 5)}`.toUpperCase(),
+      vehicleId: testVehicleId, branchId: 'both', isActive: true, status: 'active',
+    }),
+  ])
   const makeShipment = id => createShipment.run({ auth: auth(first), data: {
     originBranchId: 'punata', destinationBranchId: 'cochabamba', deliveryType: 'agency',
-    sender: { name: 'Remitente de prueba', phone: '70000000' }, recipient: { name: 'Destino de prueba', phone: '70000001' },
+    sender: { name: 'Remitente de prueba', docNumber: '4567890', phone: '70000000' }, recipient: { name: 'Destino de prueba', docNumber: '7894561', phone: '70000001' },
     items: [{ description: 'Encomienda sintética', quantity: 1, weightKg: 1 }],
+    vehicleId: testVehicleId, driverId: testDriverId,
     paymentTiming: 'origin_paid', paymentMethod: 'cash', cashShiftId: shift.shift.id,
     prohibitedGoodsNoticeAccepted: true, pricingMode: 'automatic', idempotencyKey: `block-b-${suffix}-${id}`,
   } })

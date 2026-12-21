@@ -1,6 +1,6 @@
 import QRCode from 'qrcode'
 import type { PaperFormat, UnifiedDocumentPayload } from '../../types/printing.ts'
-import { getRequiredTemplateFields, normalizeDocumentTemplate, templateFieldValue, TEMPLATE_FIELD_CATALOG, type DocumentPrintTemplate, type TemplateFieldId } from '../../services/printing/documentTemplates.ts'
+import { getRequiredTemplateFields, normalizeDocumentTemplate, resolveSwornDeclarationText, templateFieldValue, TEMPLATE_FIELD_CATALOG, type DocumentPrintTemplate, type TemplateFieldId } from '../../services/printing/documentTemplates.ts'
 
 const e = (value: unknown) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const labels = new Map(TEMPLATE_FIELD_CATALOG.map(field => [field.id, field.label]))
@@ -28,16 +28,19 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
     for (const id of fields) {
       if (id === 'footer' || id === 'branch') continue
       const payment = doc.financials
-      const value = id === 'qr' ? qr : id === 'payment'
-        ? payment?.paymentStatus === 'paid' ? 'Pagado'
-          : payment?.paymentTiming === 'destination_cod' ? 'Por pagar en destino'
-            : payment ? 'Pendiente de cobro' : ''
-        : templateFieldValue(id, doc).trim()
+      const value = id === 'qr' ? qr : id === 'swornDeclaration'
+        ? resolveSwornDeclarationText(template, doc)
+        : id === 'payment'
+          ? payment?.paymentStatus === 'paid' ? 'Pagado'
+            : payment?.paymentTiming === 'destination_cod' ? 'Por pagar en destino'
+              : payment ? 'Pendiente de cobro' : ''
+          : templateFieldValue(id, doc).trim()
       if (!value || (value === 'No registrado' && !requiredGuideFields.has(id))) continue
       const name = id === 'title' || id === 'subtitle' ? 'heading'
         : id === 'tracking' || id === 'number' || id === 'route' ? 'reference'
           : id === 'financials' || id === 'payment' ? 'payment'
-            : id === 'qr' ? 'code' : 'details'
+            : id === 'swornDeclaration' ? 'declaration'
+              : id === 'qr' ? 'code' : 'details'
       let group = groups.at(-1)
       if (group?.name !== name) {
         group = { name, rows: [] }
@@ -51,7 +54,9 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
         : e(value)
       group.rows.push(id === 'qr'
         ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>`
-        : `<div class="field field-${id}" style="text-align:${alignment};${style?.bold ? 'font-weight:700;' : ''}">${name === 'heading' || id === 'payment' ? '' : `<span class="field-label">${e(label)}</span>`}<strong class="field-value">${content}</strong></div>`)
+        : id === 'swornDeclaration'
+          ? `<div class="field field-swornDeclaration" style="text-align:center;">${e(value)}</div>`
+          : `<div class="field field-${id}" style="text-align:${alignment};${style?.bold ? 'font-weight:700;' : ''}">${name === 'heading' || id === 'payment' ? '' : `<span class="field-label">${e(label)}</span>`}<strong class="field-value">${content}</strong></div>`)
     }
     return groups.map(group => `<div class="ticket-block block-${group.name}">${group.rows.join('')}</div>`).join('')
   }
@@ -66,7 +71,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   }
   const renderCopy = (copy: DocumentPrintTemplate['copies'][number], index: number) => {
     const fields: TemplateFieldId[] = copy.order.filter(id => copy.visibleFields.includes(id))
-    return `<section class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
+    return `<section${doc.documentType === 'passenger_ticket' ? ` data-ticket-copy="${index === 0 ? 'office' : 'driver'}"` : ''} class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
       ${options.includeLogo && (copy.showLogo || isGuide || isUnionPaymentReceipt) && (renderedLogoUrl?.startsWith('https://') || renderedLogoUrl?.startsWith('/brand/')) ? `<img class="logo" src="${e(renderedLogoUrl)}" alt="Logo institucional">` : ''}
       <header><strong class="company">${e(doc.companyName || 'EXPRESO PUNATA')}</strong><div>${e(doc.branchName || doc.branchId)}</div>${(doc.documentType === 'passenger_ticket' || (doc.documentType === 'shipment_guide' && index === 1)) ? `<b class="copy-label">${e(copy.label)}</b>` : ''}${!isGuide && copy.showBranchContact && (doc.branchAddress || doc.branchPhone) ? `<div class="institution-detail">${e(doc.branchAddress || '')}${doc.branchPhone ? ` · ${e(doc.branchPhone)}` : ''}</div>` : ''}</header>
       ${isGuide ? renderGuideFields(copy, fields) + renderGuideFooter() : `<div class="separator"></div>
@@ -91,6 +96,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
     .thermal-guide .field-payment .field-value{font-weight:700}
     .thermal-guide .block-agencies,.thermal-guide .block-notice{text-align:center;overflow-wrap:anywhere}
     .thermal-guide .block-agencies{border-top:${separator};padding-top:.8mm}
+    .thermal-guide .block-declaration{border-top:${separator};padding:.8mm 0;font-size:.86em;line-height:1.28;font-style:italic;overflow-wrap:anywhere}
     .thermal-guide .guide-item{display:inline-block;max-width:100%;margin-inline-end:1mm}
     .thermal-guide .guide-item b{font-weight:800}
     .thermal-guide .agency .ticket-block + .ticket-block{margin-top:.75mm}

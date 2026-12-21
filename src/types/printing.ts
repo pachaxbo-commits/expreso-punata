@@ -29,6 +29,7 @@ export type DocumentPrintType =
   | 'fixed_asset_label'     // Etiqueta térmica de activo fijo
   | 'test_page'             // Página de prueba y diagnóstico
   | 'passenger_ticket'      // Par de comprobantes de pasajes verificados
+  | 'member_profile_sheet'  // Ficha administrativa individual de afiliado
 
 export type ErrorClassification = 'safeToRetry' | 'unsafeToRetry' | 'requiresOperatorDecision'
 

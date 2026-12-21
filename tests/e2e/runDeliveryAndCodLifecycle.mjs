@@ -93,6 +93,25 @@ async function runDeliveryLifecycle() {
   assert.equal(punShift.success, true)
   console.log(`   ✓ Turno Punata: ${punShift.shift.id}\n`)
 
+  // 1b. Crear vehículo antes de registrar encomiendas (contrato 20 Dic)
+  console.log('1b. Creando vehículo oficial...')
+  const vehRes = await manageVehicle.run({
+    auth: { uid: 'enc-cbba-deliv' },
+    data: {
+      action: 'create',
+      vehicleData: {
+        mobileNumber: '09',
+        plate: '4500-EPX',
+        branchId: 'punata',
+        brand: 'Mercedes',
+        model: 'Sprinter',
+        capacityKg: 2000,
+        assignedDriverUid: 'chofer-deliv',
+        assignedDriverName: 'Don Juan Chofer Titular',
+      },
+    },
+  })
+
   // 2. Registrar tres encomiendas: 1 Pagada en origen, 1 Contraentrega ventanilla y 1 Contraentrega en ruta
   console.log('2. Registrando encomiendas en ventanilla Punata...')
   const ship1 = await createShipment.run({
@@ -103,6 +122,8 @@ async function runDeliveryLifecycle() {
       sender: { name: 'María Flores', phone: '71000001', docType: 'CI', docNumber: '3456789' },
       recipient: { name: 'Julia Zambrana', phone: '72000002', docType: 'CI', docNumber: '4567890' },
       items: [{ description: 'Documentos legales y ropa', quantity: 1, packaging: 'sobre' }],
+      vehicleId: vehRes.vehicleId,
+      driverId: 'chofer-deliv',
       agreedAmountCents: 1500,
       packageCount: 1,
       totalWeightKg: 1.5,
@@ -122,6 +143,8 @@ async function runDeliveryLifecycle() {
       sender: { name: 'Taller Punata Mecánica', phone: '73000003', docType: 'NIT', docNumber: '102938475' },
       recipient: { name: 'Auto Repuestos Cochabamba', phone: '74000004', docType: 'NIT', docNumber: '987654321' },
       items: [{ description: 'Tambores de freno rectificados', quantity: 2, packaging: 'caja' }],
+      vehicleId: vehRes.vehicleId,
+      driverId: 'chofer-deliv',
       agreedAmountCents: 3900,
       packageCount: 2,
       totalWeightKg: 15.0,
@@ -140,6 +163,8 @@ async function runDeliveryLifecycle() {
       sender: { name: 'Ferretería Valle Central', phone: '75000005', docType: 'NIT', docNumber: '33445566' },
       recipient: { name: 'Ing. Gonzalo Morales', phone: '76000006', docType: 'CI', docNumber: '55443322' },
       items: [{ description: 'Válvula de presión hidráulica', quantity: 1, packaging: 'caja' }],
+      vehicleId: vehRes.vehicleId,
+      driverId: 'chofer-deliv',
       agreedAmountCents: 3000,
       packageCount: 1,
       totalWeightKg: 5.0,
@@ -150,24 +175,8 @@ async function runDeliveryLifecycle() {
   })
   console.log(`   ✓ Encomienda 3: ${ship3.trackingCode} (COD contraentrega en ruta Bs 30.00)\n`)
 
-  // 3. Crear vehículo y despachar manifiesto
-  console.log('3. Creando vehículo y despachando manifiesto oficial...')
-  const vehRes = await manageVehicle.run({
-    auth: { uid: 'enc-cbba-deliv' },
-    data: {
-      action: 'create',
-      vehicleData: {
-        mobileNumber: '09',
-        plate: '4500-EPX',
-        branchId: 'punata',
-        brand: 'Mercedes',
-        model: 'Sprinter',
-        capacityKg: 2000,
-        assignedDriverUid: 'chofer-deliv',
-        assignedDriverName: 'Don Juan Chofer Titular',
-      },
-    },
-  })
+  // 3. Despachar manifiesto
+  console.log('3. Despachando manifiesto oficial...')
 
   const manifestRes = await createDispatchManifest.run({
     auth: { uid: 'sec-punata-deliv' },

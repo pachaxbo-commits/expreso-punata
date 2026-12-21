@@ -12,6 +12,7 @@ export const DOCUMENT_PRINT_CATALOG: Array<{ type: DocumentPrintType; section: P
   { type: 'commission_voucher', section: 'Conductores', label: 'Vale de comisión', description: 'Comprobante de liquidación de comisión.' },
   { type: 'union_fine_receipt', section: 'Afiliados', label: 'Recibo de multa', description: 'Deportes, Transporte, Conflictos y Otros. Diseño exclusivo para multas.' },
   { type: 'member_due_receipt', section: 'Afiliados', label: 'Recibo de mensualidad', description: 'Recibo de aporte de socio.' },
+  { type: 'member_profile_sheet', section: 'Afiliados', label: 'Ficha individual de afiliado', description: 'Ficha administrativa personal del afiliado (no es extracto financiero ni recibo).' },
   { type: 'worker_payroll_receipt', section: 'Personal', label: 'Salario o anticipo', description: 'Comprobante de pago a personal.' },
   { type: 'general_expense_voucher', section: 'Gastos', label: 'Comprobante de egreso', description: 'Vale de egreso operativo.' },
   { type: 'fixed_asset_label', section: 'Inventario', label: 'Etiqueta de activo fijo', description: 'Etiqueta del activo fijo registrado.' },

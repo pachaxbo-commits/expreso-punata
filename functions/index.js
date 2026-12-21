@@ -145,9 +145,15 @@ async function createShipmentOperation(request) {
     paymentMethod = 'cash',
     discountCents = 0,
     prohibitedGoodsNoticeAccepted,
+    noPhoneContactConfirmed = false,
+    vehicleId: rawVehicleId = null,
+    driverId: rawDriverId = null,
+    transportAssignment: rawTransportAssignment = null,
     idempotencyKey,
     cashShiftId = null,
   } = payload
+  const requestedVehicleId = String(rawVehicleId || rawTransportAssignment?.vehicleId || '').trim()
+  const requestedDriverId = String(rawDriverId || rawTransportAssignment?.driverId || '').trim()
 
   // 3. Validar sucursal autorizada para el usuario
   const userAllowedBranches = userProfile.allowedBranchIds || [userProfile.primaryBranchId]
@@ -167,22 +173,46 @@ async function createShipmentOperation(request) {
     throw new HttpsError('invalid-argument', 'La sucursal de origen y destino deben ser distintas.')
   }
 
-  // 5. Validar datos de personas
+  // 5. Validar datos de personas (nombre y CI obligatorios; teléfonos opcionales con confirmación si faltan ambos)
   if (!sender || !sender.name || sender.name.trim().length < 2) {
     throw new HttpsError('invalid-argument', 'El nombre del remitente es obligatorio (mínimo 2 caracteres).')
   }
-  if (!sender.phone || sender.phone.trim().length < 5) {
-    throw new HttpsError('invalid-argument', 'El teléfono del remitente es obligatorio (mínimo 5 dígitos).')
+  const cleanSenderDoc = String(sender.docNumber || '').trim()
+  if (cleanSenderDoc.length < 4 || cleanSenderDoc.length > 25) {
+    throw new HttpsError('invalid-argument', 'El documento de identidad (CI) del remitente es obligatorio (mínimo 4 caracteres).')
   }
+  const senderPhoneCheck = validateOptionalPhoneServer(sender.phone)
+  if (!senderPhoneCheck.valid) {
+    throw new HttpsError('invalid-argument', `Teléfono del remitente inválido: ${senderPhoneCheck.error}`)
+  }
+
   if (!recipient || !recipient.name || recipient.name.trim().length < 2) {
     throw new HttpsError('invalid-argument', 'El nombre del destinatario es obligatorio (mínimo 2 caracteres).')
   }
-  if (!recipient.phone || recipient.phone.trim().length < 5) {
-    throw new HttpsError('invalid-argument', 'El teléfono del destinatario es obligatorio (mínimo 5 dígitos).')
+  const cleanRecipientDoc = String(recipient.docNumber || '').trim()
+  if (cleanRecipientDoc.length < 4 || cleanRecipientDoc.length > 25) {
+    throw new HttpsError('invalid-argument', 'El documento de identidad (CI) del destinatario es obligatorio (mínimo 4 caracteres).')
+  }
+  const recipientPhoneCheck = validateOptionalPhoneServer(recipient.phone)
+  if (!recipientPhoneCheck.valid) {
+    throw new HttpsError('invalid-argument', `Teléfono del destinatario inválido: ${recipientPhoneCheck.error}`)
   }
 
-  // 6. Validar modalidad de entrega
-  if (!['agency', 'home', 'direct_driver'].includes(deliveryType)) {
+  const bothPhonesEmpty = senderPhoneCheck.normalized === '' && recipientPhoneCheck.normalized === ''
+  if (bothPhonesEmpty && noPhoneContactConfirmed !== true) {
+    throw new HttpsError('invalid-argument', 'Debe ingresar al menos un teléfono (remitente o destinatario) o confirmar expresamente el registro sin contacto telefónico.')
+  }
+
+  // 5b. Validar selección obligatoria de móvil y conductor para nuevas encomiendas
+  if (!requestedVehicleId || !requestedDriverId) {
+    throw new HttpsError('invalid-argument', 'Debe seleccionar el móvil y conductor asignado para registrar la encomienda.')
+  }
+
+  // 6. Validar modalidad de entrega (direct_driver retirado para nuevas encomiendas)
+  if (deliveryType === 'direct_driver') {
+    throw new HttpsError('invalid-argument', 'La modalidad "Entrega por conductor" ya no está habilitada para nuevas encomiendas. Seleccione Retiro en agencia o Entrega a domicilio.')
+  }
+  if (!['agency', 'home'].includes(deliveryType)) {
     throw new HttpsError('invalid-argument', 'Modalidad de entrega inválida.')
   }
   if (deliveryType === 'home' && (!deliveryAddress || deliveryAddress.trim().length < 4)) {
@@ -234,14 +264,17 @@ async function createShipmentOperation(request) {
     deliveryAddress: deliveryType === 'home' ? (deliveryAddress || '').trim().toLowerCase() : null,
     sender: {
       name: sender.name.trim().toLowerCase(),
-      phone: sender.phone.trim(),
-      docNumber: sender.docNumber ? sender.docNumber.trim() : null,
+      phone: senderPhoneCheck.normalized,
+      docNumber: cleanSenderDoc,
     },
     recipient: {
       name: recipient.name.trim().toLowerCase(),
-      phone: recipient.phone.trim(),
-      docNumber: recipient.docNumber ? recipient.docNumber.trim() : null,
+      phone: recipientPhoneCheck.normalized,
+      docNumber: cleanRecipientDoc,
     },
+    noPhoneContactConfirmed: bothPhonesEmpty && noPhoneContactConfirmed === true,
+    vehicleId: requestedVehicleId,
+    driverId: requestedDriverId,
     items: items.map(it => ({
       description: it.description.trim().toLowerCase(),
       quantity: Number(it.quantity) || 1,
@@ -407,6 +440,30 @@ async function createShipmentOperation(request) {
       }
     }
 
+    // B0. Validar móvil y conductor en la misma transacción (todas las lecturas antes de escrituras)
+    const vehicleRef = db.collection('vehicles').doc(requestedVehicleId)
+    const [vehicleDoc, assignedDriver] = await Promise.all([
+      transaction.get(vehicleRef),
+      getOperationalDriver(transaction, requestedDriverId, true),
+    ])
+    if (!vehicleDoc.exists) {
+      throw new HttpsError('not-found', 'El móvil seleccionado no existe en el catálogo de vehículos.')
+    }
+    const vehicleData = vehicleDoc.data() || {}
+    if (vehicleData.status !== 'active') {
+      throw new HttpsError('failed-precondition', 'El móvil seleccionado se encuentra inactivo o en mantenimiento.')
+    }
+    if (!assignedDriver) {
+      throw new HttpsError('failed-precondition', 'El conductor seleccionado no existe o está inactivo.')
+    }
+    const vehicleAssignedId = vehicleData.assignedDriverId || vehicleData.assignedDriverUid || null
+    const matchesDriver = !vehicleAssignedId ||
+      vehicleAssignedId === assignedDriver.driverId ||
+      (assignedDriver.authUid && vehicleAssignedId === assignedDriver.authUid)
+    if (!matchesDriver) {
+      throw new HttpsError('failed-precondition', `El vehículo ${vehicleData.plate} está asignado a otro conductor (${vehicleData.assignedDriverName || 'asignado'}).`)
+    }
+
     // B. Validación estricta del turno de caja en la misma transacción
     let isDefinitivePayment = false
     let movementId = null
@@ -499,13 +556,44 @@ async function createShipmentOperation(request) {
 
       sender: {
         name: sender.name.trim(),
-        phone: sender.phone.trim(),
-        docNumber: sender.docNumber ? sender.docNumber.trim() : null,
+        phone: senderPhoneCheck.normalized,
+        docType: sender.docType || 'CI',
+        docNumber: cleanSenderDoc,
       },
       recipient: {
         name: recipient.name.trim(),
-        phone: recipient.phone.trim(),
-        docNumber: recipient.docNumber ? recipient.docNumber.trim() : null,
+        phone: recipientPhoneCheck.normalized,
+        docType: recipient.docType || 'CI',
+        docNumber: cleanRecipientDoc,
+      },
+      noPhoneContactConfirmed: bothPhonesEmpty && noPhoneContactConfirmed === true,
+
+      assignedVehicle: {
+        vehicleId: vehicleDoc.id,
+        mobileNumber: vehicleData.mobileNumber || assignedDriver.mobileNumber || '',
+        vehiclePlate: vehicleData.plate || assignedDriver.plate || '',
+        driverId: assignedDriver.driverId,
+        driverUid: assignedDriver.authUid || null,
+        driverName: assignedDriver.fullName || 'Conductor',
+        driverPhone: assignedDriver.phone || '',
+        manifestId: null,
+        assignedAtIso: nowIso,
+        assignedByUid: callerUid,
+        assignedByName: userProfile.fullName || 'Secretaria',
+        assignmentMethod: 'shipment_registration',
+      },
+      transportAssignment: {
+        vehicleId: vehicleDoc.id,
+        mobileNumber: vehicleData.mobileNumber || assignedDriver.mobileNumber || '',
+        vehiclePlate: vehicleData.plate || assignedDriver.plate || '',
+        driverId: assignedDriver.driverId,
+        driverUid: assignedDriver.authUid || null,
+        driverName: assignedDriver.fullName || 'Conductor',
+        driverPhone: assignedDriver.phone || '',
+        hasAuthAccount: Boolean(assignedDriver.hasAuthAccount),
+        assignedAtIso: nowIso,
+        assignedByUid: callerUid,
+        assignedByName: userProfile.fullName || 'Secretaria',
       },
 
       items: items.map(it => ({
@@ -835,11 +923,15 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
         updatedSender.name = sender.name.trim()
         changed = true
       }
-      if (sender.phone && sender.phone.trim().length >= 5 && sender.phone.trim() !== currentData.sender?.phone) {
-        previousValues['sender.phone'] = currentData.sender?.phone
-        newValues['sender.phone'] = sender.phone.trim()
-        updatedSender.phone = sender.phone.trim()
-        changed = true
+      if (sender.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(sender.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', `Teléfono del remitente inválido: ${phoneCheck.error}`)
+        if (phoneCheck.normalized !== (currentData.sender?.phone || '')) {
+          previousValues['sender.phone'] = currentData.sender?.phone
+          newValues['sender.phone'] = phoneCheck.normalized
+          updatedSender.phone = phoneCheck.normalized
+          changed = true
+        }
       }
       if (sender.docNumber !== undefined && sender.docNumber !== currentData.sender?.docNumber) {
         previousValues['sender.docNumber'] = currentData.sender?.docNumber
@@ -862,11 +954,15 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
         updatedRecipient.name = recipient.name.trim()
         changed = true
       }
-      if (recipient.phone && recipient.phone.trim().length >= 5 && recipient.phone.trim() !== currentData.recipient?.phone) {
-        previousValues['recipient.phone'] = currentData.recipient?.phone
-        newValues['recipient.phone'] = recipient.phone.trim()
-        updatedRecipient.phone = recipient.phone.trim()
-        changed = true
+      if (recipient.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(recipient.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', `Teléfono del destinatario inválido: ${phoneCheck.error}`)
+        if (phoneCheck.normalized !== (currentData.recipient?.phone || '')) {
+          previousValues['recipient.phone'] = currentData.recipient?.phone
+          newValues['recipient.phone'] = phoneCheck.normalized
+          updatedRecipient.phone = phoneCheck.normalized
+          changed = true
+        }
       }
       if (recipient.docNumber !== undefined && recipient.docNumber !== currentData.recipient?.docNumber) {
         previousValues['recipient.docNumber'] = currentData.recipient?.docNumber
@@ -2442,13 +2538,98 @@ export const collectShipmentPayment = onCall({ cors: true }, async (request) => 
  */
 const singleTransfer = Symbol('singleTransfer')
 
-async function getOperationalDriver(transaction, uid, allowDirectory = true) {
-  const profile = (await transaction.get(db.collection('users').doc(uid))).data()
-  if (['retiring', 'retired', 'auth_deleted'].includes(profile?.syncStatus)) return null
-  if (profile?.role === 'conductor') return profile.isActive === true ? profile : null
-  if (!allowDirectory) return null
-  const directory = (await transaction.get(db.collection('driver_directory').doc(uid))).data()
-  return directory?.isActive === true ? directory : null
+function validateOptionalPhoneServer(rawPhone) {
+  const value = typeof rawPhone === 'string' ? rawPhone.trim() : ''
+  if (!value) return { valid: true, normalized: '' }
+  if (!/^[+\d()\s-]+$/.test(value)) {
+    return { valid: false, normalized: value, error: 'El teléfono solo puede contener dígitos, espacios y los símbolos + - ( ).' }
+  }
+  const digits = value.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15) {
+    return { valid: false, normalized: value, error: 'El teléfono debe tener entre 7 y 15 dígitos.' }
+  }
+  return { valid: true, normalized: value }
+}
+
+function normalizePlateKeyServer(plate) {
+  return String(plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function normalizeMobileKeyServer(mobileNumber) {
+  return String(mobileNumber || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function normalizeOperationalDriver(driverId, data, source) {
+  const isAuth = source === 'users' || data.recordType === 'auth_user' || Boolean(data.authUid)
+  const authUid = source === 'users' ? driverId : (data.authUid || (data.recordType === 'auth_user' ? driverId : null))
+  const mobileNumber = data.mobileNumber || data.assignedMobileNumber || ''
+  const plate = data.plate || data.assignedVehiclePlate || ''
+  return {
+    id: driverId,
+    driverId,
+    uid: driverId,
+    authUid,
+    hasAuthAccount: isAuth && Boolean(authUid),
+    recordType: isAuth ? 'auth_user' : 'administrative',
+    fullName: data.fullName || 'Conductor',
+    phone: data.phone || '',
+    mobileNumber,
+    assignedMobileNumber: mobileNumber || null,
+    plate,
+    assignedVehiclePlate: plate || null,
+    vehicleId: data.vehicleId || null,
+    branchId: data.branchId || 'both',
+    unionMemberId: data.unionMemberId || null,
+    isActive: data.isActive === true && data.status !== 'inactive',
+    status: data.status || (data.isActive === true ? 'active' : 'inactive'),
+    notes: data.notes || '',
+  }
+}
+
+async function getOperationalDriver(transaction, driverId, allowDirectory = true) {
+  if (!driverId || typeof driverId !== 'string') return null
+  const cleanId = driverId.trim()
+  if (!cleanId) return null
+
+  const directoryRef = db.collection('driver_directory').doc(cleanId)
+  const userRef = db.collection('users').doc(cleanId)
+  const [directorySnap, userSnap] = await Promise.all([
+    allowDirectory ? transaction.get(directoryRef) : Promise.resolve(null),
+    transaction.get(userRef),
+  ])
+
+  const directoryData = directorySnap?.exists ? directorySnap.data() : null
+  const profile = userSnap?.exists ? userSnap.data() : null
+
+  // Bloquear siempre cualquier cuenta de usuario en proceso de baja o eliminada,
+  // aunque todavía exista una entrada compartida en driver_directory.
+  if (profile && ['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
+
+  if (directoryData) {
+    if (directoryData.recordType === 'administrative' || (!directoryData.authUid && directoryData.recordType !== 'auth_user')) {
+      if (directoryData.isActive === true && directoryData.status !== 'inactive') {
+        return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
+      }
+      if (!profile) return null
+    }
+  }
+
+  if (profile) {
+    if (profile.role === 'conductor') {
+      if (profile.isActive !== true) return null
+      return normalizeOperationalDriver(cleanId, {
+        ...profile,
+        mobileNumber: profile.assignedMobileNumber || directoryData?.mobileNumber || directoryData?.assignedMobileNumber || '',
+        plate: profile.assignedVehiclePlate || directoryData?.plate || directoryData?.assignedVehiclePlate || '',
+        vehicleId: directoryData?.vehicleId || null,
+      }, 'users')
+    }
+  }
+
+  if (allowDirectory && directoryData && directoryData.isActive === true && directoryData.status !== 'inactive') {
+    return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
+  }
+  return null
 }
 
 async function createDispatch(request) {
@@ -3199,6 +3380,268 @@ export const confirmShipmentReception = onCall({ cors: true }, async (request) =
 })
 
 /**
+ * Recepción física directa y simplificada en la agencia de destino (Acuerdos 20 de diciembre).
+ * No requiere crear un manifiesto manual. Si la guía histórica pertenece a un manifiesto,
+ * lo concilia de forma segura sin fingir aceptación previa de custodia por el conductor.
+ */
+export const receiveShipmentAtDestination = onCall({ cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Debe iniciar sesión para recibir encomiendas.')
+  }
+  const callerUid = request.auth.uid
+  const {
+    shipmentId,
+    receivedPackages: rawReceivedPackages,
+    condition = 'good',
+    notes = '',
+  } = request.data || {}
+
+  if (!shipmentId || typeof shipmentId !== 'string') {
+    throw new HttpsError('invalid-argument', 'Debe especificar la encomienda a recibir.')
+  }
+  if (!['good', 'damaged', 'missing'].includes(condition)) {
+    throw new HttpsError('invalid-argument', 'Condición física inválida.')
+  }
+  if (typeof notes !== 'string') {
+    throw new HttpsError('invalid-argument', 'Observación inválida.')
+  }
+
+  return await db.runTransaction(async (transaction) => {
+    // 1. TODAS LAS LECTURAS PRIMERO
+    const userRef = db.collection('users').doc(callerUid)
+    const shipmentRef = db.collection('shipments').doc(shipmentId.trim())
+    const [userSnap, shipmentSnap] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(shipmentRef),
+    ])
+
+    if (!userSnap.exists || userSnap.data()?.isActive !== true) {
+      throw new HttpsError('permission-denied', 'Perfil de usuario no encontrado o inactivo.')
+    }
+    const callerData = userSnap.data() || {}
+    if (!hasOperationalRole(callerData, ['secretaria', 'encargado_agencia', 'directiva_admin'])) {
+      throw new HttpsError('permission-denied', `El rol '${callerData.role}' no puede confirmar recepción en destino.`)
+    }
+    if (!shipmentSnap.exists) {
+      throw new HttpsError('not-found', 'La encomienda no existe.')
+    }
+    const sData = shipmentSnap.data() || {}
+
+    // Solo personal autorizado de la agencia de destino (o administración general)
+    if (!isOperationalAdmin(callerData)) {
+      const isAllowed = callerData.primaryBranchId === sData.destinationBranchId ||
+        (Array.isArray(callerData.allowedBranchIds) && callerData.allowedBranchIds.includes(sData.destinationBranchId))
+      if (!isAllowed) {
+        throw new HttpsError('permission-denied', `No tiene permiso para recibir encomiendas destinadas a '${sData.destinationBranchId}'.`)
+      }
+    }
+
+    // Evitar auto-recepción por conductor histórico con cuenta Auth
+    if (sData.assignedVehicle?.driverUid && sData.assignedVehicle.driverUid === callerUid) {
+      throw new HttpsError('permission-denied', 'El conductor asignado no puede auto-confirmar la recepción en la agencia de destino.')
+    }
+
+    const receivableStatuses = ['received', 'pending_dispatch', 'dispatched', 'in_transit']
+    if (!receivableStatuses.includes(sData.status)) {
+      throw new HttpsError('failed-precondition', 'Esta encomienda ya fue recibida o no está pendiente de recepción.')
+    }
+
+    const expectedPkg = Number(sData.packageCount) || 1
+    const recPkg = rawReceivedPackages === undefined || rawReceivedPackages === null
+      ? expectedPkg
+      : Number(rawReceivedPackages)
+
+    if (!Number.isInteger(recPkg) || recPkg < 0) {
+      throw new HttpsError('invalid-argument', 'La cantidad de bultos recibidos debe ser un número entero mayor o igual a 0.')
+    }
+
+    const cleanNotes = notes.trim().slice(0, 500)
+    const hasDiscrepancy = recPkg !== expectedPkg || condition !== 'good'
+    if (hasDiscrepancy && cleanNotes.length < 5) {
+      throw new HttpsError('invalid-argument', 'Si hay diferencia de bultos o daño visible, indica una observación de al menos 5 caracteres.')
+    }
+
+    // Leer manifiesto histórico (si existe) y notificación de destino ANTES de escribir
+    const manifestId = sData.manifestId || null
+    const manifestRef = manifestId ? db.collection('manifests').doc(manifestId) : null
+    const trackingCode = sData.trackingCode || shipmentId.trim()
+    const notificationRef = db.collection('shipment_notifications').doc(trackingCode)
+    const [manifestSnap, notificationSnap] = await Promise.all([
+      manifestRef ? transaction.get(manifestRef) : Promise.resolve(null),
+      transaction.get(notificationRef),
+    ])
+
+    let siblingShipmentSnaps = []
+    const manifestData = manifestSnap?.exists ? manifestSnap.data() || {} : null
+    if (manifestData && Array.isArray(manifestData.shipmentIds)) {
+      const siblingIds = manifestData.shipmentIds.filter((id) => id !== shipmentSnap.id)
+      if (siblingIds.length > 0) {
+        siblingShipmentSnaps = await Promise.all(
+          siblingIds.map((id) => transaction.get(db.collection('shipments').doc(id))),
+        )
+      }
+    }
+
+    // 2. DETERMINAR ESTADO DE RECEPCIÓN
+    const now = FieldValue.serverTimestamp()
+    const nowIso = new Date().toISOString()
+
+    let newStatus = 'received_at_dest'
+    let statusNote = `Recibido físicamente en ${sData.destinationBranchId} (${recPkg}/${expectedPkg} bultos conformes).`
+    if (recPkg === 0 || condition === 'missing') {
+      newStatus = 'incident_investigation'
+      statusNote = `RECEPCIÓN OBSERVADA: Paquete no localizado o faltante total (${recPkg}/${expectedPkg} bultos). ${cleanNotes}`
+    } else if (recPkg > 0 && recPkg < expectedPkg) {
+      newStatus = 'partially_received'
+      statusNote = `RECEPCIÓN PARCIAL: Llegaron ${recPkg} de ${expectedPkg} bultos. ${cleanNotes}`
+    } else if (recPkg > expectedPkg) {
+      newStatus = 'incident_investigation'
+      statusNote = `RECEPCIÓN OBSERVADA: Excedente de bultos (${recPkg}/${expectedPkg}). ${cleanNotes}`
+    } else if (condition === 'damaged') {
+      newStatus = 'received_at_dest'
+      statusNote = `Recibido en ${sData.destinationBranchId} con daño reportado (${recPkg}/${expectedPkg} bultos). ${cleanNotes}`
+    }
+
+    const receptionRecord = {
+      receivedAt: nowIso,
+      receivedAtIso: nowIso,
+      receivedByUid: callerUid,
+      receivedByName: callerData.fullName || 'Operador',
+      receivedByRole: callerData.role,
+      branchId: sData.destinationBranchId,
+      expectedPackages: expectedPkg,
+      receivedPackages: recPkg,
+      condition,
+      hasDiscrepancy,
+      notes: cleanNotes,
+    }
+
+    const shipmentUpdate = {
+      status: newStatus,
+      currentLocation: sData.destinationBranchId,
+      arrivedAt: now,
+      arrivedAtIso: nowIso,
+      arrivedAtBranchId: sData.destinationBranchId,
+      arrivedPackages: recPkg,
+      receptionCondition: condition,
+      receptionRecord,
+      updatedAt: now,
+      updatedAtIso: nowIso,
+      auditHistory: FieldValue.arrayUnion(transferAudit({
+        action: 'receive_shipment_at_destination',
+        previousStatus: sData.status,
+        newStatus,
+        callerUid,
+        callerData,
+        branchId: sData.destinationBranchId,
+        nowIso,
+        reason: cleanNotes || 'Recepción física confirmada en agencia de destino.',
+        newValues: { receivedPackages: recPkg, expectedPackages: expectedPkg, condition, hasDiscrepancy },
+      })),
+    }
+
+    if (hasDiscrepancy) {
+      shipmentUpdate.incidentNotes = cleanNotes
+    }
+
+    // 3. ESCRITURAS ATÓMICAS
+    transaction.update(shipmentRef, shipmentUpdate)
+
+    transaction.set(shipmentRef.collection('status_logs').doc(), {
+      status: newStatus,
+      previousStatus: sData.status,
+      receivedPackages: recPkg,
+      expectedPackages: expectedPkg,
+      condition,
+      hasDiscrepancy,
+      operatorUid: callerUid,
+      operatorName: callerData.fullName || 'Operador',
+      branchId: sData.destinationBranchId,
+      note: statusNote,
+      createdAt: now,
+      createdAtIso: nowIso,
+    })
+
+    // Conciliar manifiesto histórico sin fingir aceptación previa de custodia
+    if (manifestRef && manifestData && (manifestData.status === 'dispatched' || manifestData.status === 'in_transit')) {
+      const previouslyReceived = new Set(Array.isArray(manifestData.receivedShipmentIds) ? manifestData.receivedShipmentIds : [])
+      previouslyReceived.add(shipmentSnap.id)
+      const allSiblingsReceived = siblingShipmentSnaps.every((snap) => {
+        if (!snap.exists) return true
+        const st = snap.data()?.status
+        return ['received_at_dest', 'partially_received', 'incident_investigation', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered', 'cancelled', 'returned'].includes(st)
+      })
+      const manifestUpdate = {
+        receivedShipmentIds: FieldValue.arrayUnion(shipmentSnap.id),
+        updatedAt: now,
+      }
+      if (hasDiscrepancy) {
+        manifestUpdate.discrepancies = FieldValue.arrayUnion({
+          shipmentId: shipmentSnap.id,
+          trackingCode,
+          issueType: condition === 'good' ? (recPkg < expectedPkg ? 'missing' : 'excess') : condition,
+          expectedPackages: expectedPkg,
+          receivedPackages: recPkg,
+          notes: cleanNotes,
+          reportedAt: nowIso,
+          reportedByUid: callerUid,
+        })
+      }
+      if (allSiblingsReceived) {
+        manifestUpdate.status = 'received'
+        manifestUpdate.receivedAt = now
+        manifestUpdate.receivedAtIso = nowIso
+        manifestUpdate.receivedByUid = callerUid
+        manifestUpdate.receivedByName = callerData.fullName || 'Operador'
+        manifestUpdate.reconciledViaDirectReception = true
+      }
+      transaction.update(manifestRef, manifestUpdate)
+    }
+
+    if (notificationSnap.exists) {
+      transaction.update(notificationRef, {
+        status: newStatus,
+        receivedAtIso: nowIso,
+        readByUids: FieldValue.arrayUnion(callerUid),
+      })
+    }
+
+    transaction.set(db.collection('audit_logs').doc(), {
+      entityType: 'shipment',
+      entityId: shipmentSnap.id,
+      action: 'receive_shipment_at_destination',
+      performedByUid: callerUid,
+      performedByName: callerData.fullName || 'Operador',
+      details: {
+        trackingCode,
+        originBranchId: sData.originBranchId,
+        destinationBranchId: sData.destinationBranchId,
+        previousStatus: sData.status,
+        newStatus,
+        expectedPackages: expectedPkg,
+        receivedPackages: recPkg,
+        condition,
+        hasDiscrepancy,
+        manifestReconciled: Boolean(manifestData),
+      },
+      timestamp: now,
+    })
+
+    return {
+      success: true,
+      shipmentId: shipmentSnap.id,
+      trackingCode,
+      status: newStatus,
+      receivedPackages: recPkg,
+      expectedPackages: expectedPkg,
+      condition,
+      hasDiscrepancy,
+      receivedAtIso: nowIso,
+    }
+  })
+})
+
+/**
  * Cloud Function Callable para asignar físicamente una encomienda a un estante y módulo de almacén.
  * Valida estado de recepción formal, existencia dinámica de estante y módulo, y trazabilidad física.
  */
@@ -3492,6 +3935,7 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
       brand = '',
       model = '',
       capacityKg = 1000,
+      assignedDriverId = null,
       assignedDriverUid = null,
       assignedDriverName = null,
       notes = '',
@@ -3503,54 +3947,63 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
 
     const cleanMobile = String(mobileNumber).trim()
     const cleanPlate = String(plate).trim().toUpperCase()
-
-    // Validar que no exista un vehículo con la misma placa
-    const existingSnap = await db.collection('vehicles')
-      .where('plate', '==', cleanPlate)
-      .limit(1)
-      .get()
-
-    if (!existingSnap.empty) {
-      throw new HttpsError('already-exists', `Ya existe un vehículo registrado con la placa ${cleanPlate}.`)
+    const plateKey = normalizePlateKeyServer(cleanPlate)
+    const mobileKey = normalizeMobileKeyServer(cleanMobile)
+    if (!plateKey || !mobileKey) {
+      throw new HttpsError('invalid-argument', 'Número de móvil o placa inválidos.')
     }
 
-    // Validar que no exista un vehículo activo con el mismo número de móvil
-    const existingMobileSnap = await db.collection('vehicles')
-      .where('mobileNumber', '==', cleanMobile)
-      .limit(1)
-      .get()
+    const plateLockRef = db.collection('system_locks').doc(`vehicle_plate_${plateKey}`)
+    const mobileLockRef = db.collection('system_locks').doc(`vehicle_mobile_${mobileKey}`)
 
-    if (!existingMobileSnap.empty) {
-      throw new HttpsError('already-exists', `Ya existe un vehículo registrado con el número de móvil ${cleanMobile}.`)
-    }
+    return await db.runTransaction(async (transaction) => {
+      const [plateLock, mobileLock, existingSnap, existingMobileSnap] = await Promise.all([
+        transaction.get(plateLockRef),
+        transaction.get(mobileLockRef),
+        transaction.get(db.collection('vehicles').where('plate', '==', cleanPlate).limit(1)),
+        transaction.get(db.collection('vehicles').where('mobileNumber', '==', cleanMobile).limit(1)),
+      ])
 
-    const newVehicleRef = db.collection('vehicles').doc()
-    const id = newVehicleRef.id
+      if (plateLock.exists || !existingSnap.empty) {
+        throw new HttpsError('already-exists', `Ya existe un vehículo registrado con la placa ${cleanPlate}.`)
+      }
+      if (mobileLock.exists || !existingMobileSnap.empty) {
+        throw new HttpsError('already-exists', `Ya existe un vehículo registrado con el número de móvil ${cleanMobile}.`)
+      }
 
-    await newVehicleRef.set({
-      id,
-      mobileNumber: cleanMobile,
-      plate: cleanPlate,
-      branchId,
-      brand: brand || '',
-      model: model || '',
-      capacityKg: Number(capacityKg) || 1000,
-      assignedDriverUid,
-      assignedDriverName,
-      status: 'active',
-      notes,
-      createdAt: now,
-      createdAtIso: nowIso,
-      updatedAt: now,
-      updatedAtIso: nowIso,
+      const newVehicleRef = db.collection('vehicles').doc()
+      const id = newVehicleRef.id
+
+      transaction.set(plateLockRef, { type: 'vehicle_plate', plate: cleanPlate, vehicleId: id, updatedAt: now })
+      transaction.set(mobileLockRef, { type: 'vehicle_mobile', mobileNumber: cleanMobile, vehicleId: id, updatedAt: now })
+      transaction.set(newVehicleRef, {
+        id,
+        mobileNumber: cleanMobile,
+        plate: cleanPlate,
+        plateKey,
+        mobileKey,
+        branchId,
+        brand: brand || '',
+        model: model || '',
+        capacityKg: Number(capacityKg) || 1000,
+        assignedDriverId: assignedDriverId || assignedDriverUid || null,
+        assignedDriverUid: assignedDriverUid || null,
+        assignedDriverName,
+        status: 'active',
+        notes,
+        createdAt: now,
+        createdAtIso: nowIso,
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      })
+
+      return {
+        success: true,
+        vehicleId: id,
+        mobileNumber: cleanMobile,
+        plate: cleanPlate,
+      }
     })
-
-    return {
-      success: true,
-      vehicleId: id,
-      mobileNumber: cleanMobile,
-      plate: cleanPlate,
-    }
   } else if (action === 'update') {
     if (!vehicleId) {
       throw new HttpsError('invalid-argument', 'Debe especificar el ID del vehículo.')
@@ -3572,6 +4025,10 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
     if (vehicleData.brand !== undefined) updateFields.brand = vehicleData.brand
     if (vehicleData.model !== undefined) updateFields.model = vehicleData.model
     if (vehicleData.capacityKg !== undefined) updateFields.capacityKg = Number(vehicleData.capacityKg)
+    if (vehicleData.assignedDriverId !== undefined) {
+      updateFields.assignedDriverId = vehicleData.assignedDriverId || null
+      updateFields.assignedDriverName = vehicleData.assignedDriverName || null
+    }
     if (vehicleData.assignedDriverUid !== undefined) {
       updateFields.assignedDriverUid = vehicleData.assignedDriverUid
       updateFields.assignedDriverName = vehicleData.assignedDriverName || null
@@ -3591,8 +4048,444 @@ export const manageVehicle = onCall({ cors: true }, async (request) => {
 })
 
 /**
+ * Gestión administrativa independiente de conductores y móviles para encomiendas (sin requerir Firebase Auth).
+ * Evita duplicados de placa y móvil mediante candados transaccionales, preserva el historial (solo desactiva)
+ * y mantiene explícitamente separado el padrón de afiliados.
+ */
+export const manageOperationalDriver = onCall({ cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Debe iniciar sesión para gestionar conductores y móviles.')
+  }
+
+  const callerUid = request.auth.uid
+  const userDoc = await db.collection('users').doc(callerUid).get()
+  if (!userDoc.exists || userDoc.data()?.isActive === false) {
+    throw new HttpsError('permission-denied', 'Perfil de usuario no encontrado o inactivo.')
+  }
+  const callerData = userDoc.data() || {}
+  const allowedRoles = ['secretaria', 'encargado_agencia', 'directiva_admin']
+  if (!hasOperationalRole(callerData, allowedRoles)) {
+    throw new HttpsError('permission-denied', 'No tiene permiso para gestionar conductores y móviles.')
+  }
+
+  const isManager = isOperationalAdmin(callerData) || callerData.role === 'encargado_agencia'
+  const userAllowedBranches = new Set([
+    callerData.primaryBranchId,
+    ...(Array.isArray(callerData.allowedBranchIds) ? callerData.allowedBranchIds : []),
+  ])
+
+  const { action = 'create', driverId: rawDriverId, driverData = {}, isActive, syncVehicleStatus = true } = request.data || {}
+  const now = FieldValue.serverTimestamp()
+  const nowIso = new Date().toISOString()
+
+  const assertBranchScope = (branchScope) => {
+    if (!['punata', 'cochabamba', 'both'].includes(branchScope)) {
+      throw new HttpsError('invalid-argument', 'Agencia u ámbito operativo inválido.')
+    }
+    if (!isOperationalAdmin(callerData) && branchScope !== 'both' && !userAllowedBranches.has(branchScope)) {
+      throw new HttpsError('permission-denied', `No está autorizado para operar conductores de la agencia '${branchScope}'.`)
+    }
+  }
+
+  if (action === 'create') {
+    const fullName = String(driverData.fullName || '').trim()
+    const mobileNumber = String(driverData.mobileNumber || '').trim()
+    const plate = String(driverData.plate || '').trim().toUpperCase()
+    const branchId = driverData.branchId || 'both'
+    const notes = String(driverData.notes || '').trim().slice(0, 300)
+    const brand = String(driverData.brand || '').trim().slice(0, 60)
+    const model = String(driverData.model || '').trim().slice(0, 60)
+    const unionMemberId = driverData.unionMemberId ? String(driverData.unionMemberId).trim() : null
+    const existingVehicleId = driverData.existingVehicleId ? String(driverData.existingVehicleId).trim() : null
+
+    if (fullName.length < 3 || fullName.length > 120) {
+      throw new HttpsError('invalid-argument', 'El nombre completo del conductor es obligatorio (mínimo 3 caracteres).')
+    }
+    if (!mobileNumber || mobileNumber.length > 20) {
+      throw new HttpsError('invalid-argument', 'El número de móvil es obligatorio (máximo 20 caracteres).')
+    }
+    if (plate.length < 4 || plate.length > 20) {
+      throw new HttpsError('invalid-argument', 'La placa del vehículo es obligatoria (mínimo 4 caracteres).')
+    }
+    const phoneCheck = validateOptionalPhoneServer(driverData.phone)
+    if (!phoneCheck.valid) {
+      throw new HttpsError('invalid-argument', phoneCheck.error)
+    }
+    assertBranchScope(branchId)
+
+    const plateKey = normalizePlateKeyServer(plate)
+    const mobileKey = normalizeMobileKeyServer(mobileNumber)
+    if (!plateKey || !mobileKey) {
+      throw new HttpsError('invalid-argument', 'El número de móvil y la placa deben contener caracteres alfanuméricos válidos.')
+    }
+
+    const driverId = `drv_${crypto.randomBytes(6).toString('hex')}`
+    const driverRef = db.collection('driver_directory').doc(driverId)
+    const plateLockRef = db.collection('system_locks').doc(`vehicle_plate_${plateKey}`)
+    const mobileLockRef = db.collection('system_locks').doc(`vehicle_mobile_${mobileKey}`)
+
+    return await db.runTransaction(async (transaction) => {
+      // TODAS LAS LECTURAS PRIMERO
+      const [
+        plateLockSnap,
+        mobileLockSnap,
+        existingPlateSnap,
+        existingMobileSnap,
+        existingVehicleSnap,
+        unionMemberSnap,
+      ] = await Promise.all([
+        transaction.get(plateLockRef),
+        transaction.get(mobileLockRef),
+        transaction.get(db.collection('vehicles').where('plate', '==', plate).limit(1)),
+        transaction.get(db.collection('vehicles').where('mobileNumber', '==', mobileNumber).limit(1)),
+        existingVehicleId ? transaction.get(db.collection('vehicles').doc(existingVehicleId)) : Promise.resolve(null),
+        unionMemberId ? transaction.get(db.collection('union_members').doc(unionMemberId)) : Promise.resolve(null),
+      ])
+
+      if (unionMemberId && !unionMemberSnap?.exists) {
+        throw new HttpsError('not-found', 'El afiliado vinculado no existe en el padrón.')
+      }
+
+      let vehicleRef
+      let vehicleId
+      let vehiclePayload
+
+      if (existingVehicleId) {
+        if (!existingVehicleSnap?.exists) {
+          throw new HttpsError('not-found', 'El vehículo seleccionado no existe.')
+        }
+        const vData = existingVehicleSnap.data() || {}
+        if (vData.status === 'inactive') {
+          throw new HttpsError('failed-precondition', 'El vehículo seleccionado está inactivo.')
+        }
+        if (vData.assignedDriverId || vData.assignedDriverUid) {
+          throw new HttpsError('already-exists', `El vehículo ${vData.plate} ya está vinculado a otro conductor (${vData.assignedDriverName || 'asignado'}).`)
+        }
+        vehicleRef = existingVehicleSnap.ref
+        vehicleId = existingVehicleSnap.id
+        vehiclePayload = {
+          ...vData,
+          assignedDriverId: driverId,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        }
+        transaction.update(vehicleRef, {
+          assignedDriverId: driverId,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        })
+      } else {
+        if (plateLockSnap.exists || !existingPlateSnap.empty) {
+          throw new HttpsError('already-exists', `Ya existe un móvil registrado con la placa ${plate}.`)
+        }
+        if (mobileLockSnap.exists || !existingMobileSnap.empty) {
+          throw new HttpsError('already-exists', `Ya existe un móvil registrado con el número de móvil ${mobileNumber}.`)
+        }
+        vehicleRef = db.collection('vehicles').doc()
+        vehicleId = vehicleRef.id
+        vehiclePayload = {
+          id: vehicleId,
+          mobileNumber,
+          plate,
+          plateKey,
+          mobileKey,
+          branchId: branchId === 'both' ? (callerData.primaryBranchId || 'punata') : branchId,
+          operatingScope: branchId,
+          brand,
+          model,
+          capacityKg: 1000,
+          assignedDriverId: driverId,
+          assignedDriverUid: null,
+          assignedDriverName: fullName,
+          assignedDriverPhone: phoneCheck.normalized,
+          status: 'active',
+          notes,
+          createdByUid: callerUid,
+          createdByName: callerData.fullName || 'Operador',
+          createdAt: now,
+          createdAtIso: nowIso,
+          updatedAt: now,
+          updatedAtIso: nowIso,
+        }
+        transaction.set(plateLockRef, { type: 'vehicle_plate', plate, vehicleId, driverId, updatedAt: now })
+        transaction.set(mobileLockRef, { type: 'vehicle_mobile', mobileNumber, vehicleId, driverId, updatedAt: now })
+        transaction.set(vehicleRef, vehiclePayload)
+      }
+
+      const driverDocPayload = {
+        id: driverId,
+        driverId,
+        uid: driverId,
+        authUid: null,
+        hasAuthAccount: false,
+        recordType: 'administrative',
+        fullName,
+        phone: phoneCheck.normalized,
+        mobileNumber: existingVehicleId ? (vehiclePayload.mobileNumber || mobileNumber) : mobileNumber,
+        assignedMobileNumber: existingVehicleId ? (vehiclePayload.mobileNumber || mobileNumber) : mobileNumber,
+        plate: existingVehicleId ? (vehiclePayload.plate || plate) : plate,
+        assignedVehiclePlate: existingVehicleId ? (vehiclePayload.plate || plate) : plate,
+        vehicleId,
+        branchId,
+        unionMemberId: unionMemberId || null,
+        isActive: true,
+        status: 'active',
+        notes,
+        createdByUid: callerUid,
+        createdByName: callerData.fullName || 'Operador',
+        createdAt: now,
+        createdAtIso: nowIso,
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      }
+      transaction.set(driverRef, driverDocPayload)
+
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: driverId,
+        action: 'manage_operational_driver_create',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId, vehicleId, fullName, mobileNumber: driverDocPayload.mobileNumber, plate: driverDocPayload.plate, branchId, unionMemberId },
+        timestamp: now,
+      })
+
+      return {
+        success: true,
+        action: 'create',
+        driverId,
+        vehicleId,
+        driver: { ...driverDocPayload, createdAt: nowIso, updatedAt: nowIso },
+        vehicle: { ...vehiclePayload, createdAt: nowIso, updatedAt: nowIso },
+      }
+    })
+  }
+
+  if (action === 'update') {
+    const cleanDriverId = String(rawDriverId || '').trim()
+    if (!cleanDriverId) {
+      throw new HttpsError('invalid-argument', 'Debe especificar el identificador del conductor.')
+    }
+    const driverRef = db.collection('driver_directory').doc(cleanDriverId)
+
+    return await db.runTransaction(async (transaction) => {
+      const driverSnap = await transaction.get(driverRef)
+      if (!driverSnap.exists) {
+        throw new HttpsError('not-found', 'Conductor no encontrado en el directorio operativo.')
+      }
+      const current = driverSnap.data() || {}
+      const currentBranch = current.branchId || 'both'
+      if (!isOperationalAdmin(callerData) && currentBranch !== 'both' && !userAllowedBranches.has(currentBranch)) {
+        throw new HttpsError('permission-denied', 'No tiene autorización para editar un conductor de otra agencia.')
+      }
+
+      const updates = {
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      }
+      const vehicleUpdates = { updatedAt: now, updatedAtIso: nowIso }
+      let changedIdentity = false
+
+      if (driverData.phone !== undefined) {
+        const phoneCheck = validateOptionalPhoneServer(driverData.phone)
+        if (!phoneCheck.valid) throw new HttpsError('invalid-argument', phoneCheck.error)
+        updates.phone = phoneCheck.normalized
+        vehicleUpdates.assignedDriverPhone = phoneCheck.normalized
+      }
+      if (driverData.notes !== undefined) {
+        const cleanNotes = String(driverData.notes || '').trim().slice(0, 300)
+        updates.notes = cleanNotes
+        vehicleUpdates.notes = cleanNotes
+      }
+
+      const wantsIdentityChange =
+        (driverData.fullName !== undefined && String(driverData.fullName).trim() !== current.fullName) ||
+        (driverData.mobileNumber !== undefined && String(driverData.mobileNumber).trim() !== (current.mobileNumber || current.assignedMobileNumber || '')) ||
+        (driverData.plate !== undefined && String(driverData.plate).trim().toUpperCase() !== (current.plate || current.assignedVehiclePlate || '')) ||
+        (driverData.branchId !== undefined && driverData.branchId !== currentBranch) ||
+        (driverData.unionMemberId !== undefined && (driverData.unionMemberId || null) !== (current.unionMemberId || null))
+
+      if (wantsIdentityChange && !isManager) {
+        throw new HttpsError('permission-denied', 'Solo Encargado de Agencia o Administración puede cambiar nombre, móvil, placa o ámbito.')
+      }
+
+      if (driverData.fullName !== undefined && isManager) {
+        const cleanName = String(driverData.fullName).trim()
+        if (cleanName.length < 3 || cleanName.length > 120) {
+          throw new HttpsError('invalid-argument', 'El nombre completo debe tener entre 3 y 120 caracteres.')
+        }
+        updates.fullName = cleanName
+        vehicleUpdates.assignedDriverName = cleanName
+        changedIdentity = true
+      }
+
+      if (driverData.branchId !== undefined && isManager) {
+        assertBranchScope(driverData.branchId)
+        updates.branchId = driverData.branchId
+        vehicleUpdates.operatingScope = driverData.branchId
+        if (driverData.branchId !== 'both') vehicleUpdates.branchId = driverData.branchId
+        changedIdentity = true
+      }
+
+      if (driverData.unionMemberId !== undefined && isManager) {
+        const cleanMemberId = driverData.unionMemberId ? String(driverData.unionMemberId).trim() : null
+        if (cleanMemberId) {
+          const memberSnap = await transaction.get(db.collection('union_members').doc(cleanMemberId))
+          if (!memberSnap.exists) throw new HttpsError('not-found', 'El afiliado vinculado no existe.')
+        }
+        updates.unionMemberId = cleanMemberId
+      }
+
+      const currentVehicleId = current.vehicleId || null
+      const vehicleSnap = currentVehicleId ? await transaction.get(db.collection('vehicles').doc(currentVehicleId)) : null
+
+      const oldPlate = current.plate || current.assignedVehiclePlate || ''
+      const oldPlateKey = normalizePlateKeyServer(oldPlate)
+      const oldMobile = current.mobileNumber || current.assignedMobileNumber || ''
+      const oldMobileKey = normalizeMobileKeyServer(oldMobile)
+
+      const newPlate = driverData.plate !== undefined && isManager ? String(driverData.plate).trim().toUpperCase() : oldPlate
+      const newPlateKey = normalizePlateKeyServer(newPlate)
+      const newMobile = driverData.mobileNumber !== undefined && isManager ? String(driverData.mobileNumber).trim() : oldMobile
+      const newMobileKey = normalizeMobileKeyServer(newMobile)
+
+      const plateChanged = isManager && driverData.plate !== undefined && newPlateKey !== oldPlateKey
+      const mobileChanged = isManager && driverData.mobileNumber !== undefined && newMobileKey !== oldMobileKey
+
+      if (plateChanged && (newPlate.length < 4 || !newPlateKey)) {
+        throw new HttpsError('invalid-argument', 'La placa del vehículo es inválida.')
+      }
+      if (mobileChanged && (!newMobile || !newMobileKey)) {
+        throw new HttpsError('invalid-argument', 'El número de móvil es inválido.')
+      }
+
+      const newPlateLockRef = plateChanged ? db.collection('system_locks').doc(`vehicle_plate_${newPlateKey}`) : null
+      const newMobileLockRef = mobileChanged ? db.collection('system_locks').doc(`vehicle_mobile_${newMobileKey}`) : null
+      const [newPlateLockSnap, newMobileLockSnap, dupPlateSnap, dupMobileSnap] = await Promise.all([
+        newPlateLockRef ? transaction.get(newPlateLockRef) : Promise.resolve(null),
+        newMobileLockRef ? transaction.get(newMobileLockRef) : Promise.resolve(null),
+        plateChanged ? transaction.get(db.collection('vehicles').where('plate', '==', newPlate).limit(1)) : Promise.resolve(null),
+        mobileChanged ? transaction.get(db.collection('vehicles').where('mobileNumber', '==', newMobile).limit(1)) : Promise.resolve(null),
+      ])
+
+      if (plateChanged) {
+        if ((newPlateLockSnap?.exists && newPlateLockSnap.data()?.vehicleId !== currentVehicleId) ||
+            (dupPlateSnap && !dupPlateSnap.empty && dupPlateSnap.docs[0].id !== currentVehicleId)) {
+          throw new HttpsError('already-exists', `Ya existe otro móvil con la placa ${newPlate}.`)
+        }
+        updates.plate = newPlate
+        updates.assignedVehiclePlate = newPlate
+        vehicleUpdates.plate = newPlate
+        vehicleUpdates.plateKey = newPlateKey
+        changedIdentity = true
+      }
+
+      if (mobileChanged) {
+        if ((newMobileLockSnap?.exists && newMobileLockSnap.data()?.vehicleId !== currentVehicleId) ||
+            (dupMobileSnap && !dupMobileSnap.empty && dupMobileSnap.docs[0].id !== currentVehicleId)) {
+          throw new HttpsError('already-exists', `Ya existe otro móvil con el número ${newMobile}.`)
+        }
+        updates.mobileNumber = newMobile
+        updates.assignedMobileNumber = newMobile
+        vehicleUpdates.mobileNumber = newMobile
+        vehicleUpdates.mobileKey = newMobileKey
+        changedIdentity = true
+      }
+
+      // TODAS LAS ESCRITURAS DESPUÉS DE TODAS LAS LECTURAS
+      if (plateChanged) {
+        if (oldPlateKey) transaction.delete(db.collection('system_locks').doc(`vehicle_plate_${oldPlateKey}`))
+        transaction.set(newPlateLockRef, { type: 'vehicle_plate', plate: newPlate, vehicleId: currentVehicleId, driverId: cleanDriverId, updatedAt: now })
+      }
+      if (mobileChanged) {
+        if (oldMobileKey) transaction.delete(db.collection('system_locks').doc(`vehicle_mobile_${oldMobileKey}`))
+        transaction.set(newMobileLockRef, { type: 'vehicle_mobile', mobileNumber: newMobile, vehicleId: currentVehicleId, driverId: cleanDriverId, updatedAt: now })
+      }
+
+      transaction.update(driverRef, updates)
+      if (vehicleSnap?.exists) {
+        transaction.update(vehicleSnap.ref, vehicleUpdates)
+      }
+
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: cleanDriverId,
+        action: 'manage_operational_driver_update',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId: cleanDriverId, vehicleId: currentVehicleId, changedIdentity, fields: Object.keys(updates) },
+        timestamp: now,
+      })
+
+      return {
+        success: true,
+        action: 'update',
+        driverId: cleanDriverId,
+        vehicleId: currentVehicleId,
+        driver: { ...current, ...updates, updatedAt: nowIso },
+      }
+    })
+  }
+
+  if (action === 'set_status') {
+    if (!isManager) {
+      throw new HttpsError('permission-denied', 'Solo Encargado de Agencia o Administración puede activar o desactivar conductores.')
+    }
+    const cleanDriverId = String(rawDriverId || '').trim()
+    if (!cleanDriverId || typeof isActive !== 'boolean') {
+      throw new HttpsError('invalid-argument', 'Debe especificar conductor y nuevo estado activo/inactivo.')
+    }
+    const driverRef = db.collection('driver_directory').doc(cleanDriverId)
+
+    return await db.runTransaction(async (transaction) => {
+      const driverSnap = await transaction.get(driverRef)
+      if (!driverSnap.exists) {
+        throw new HttpsError('not-found', 'Conductor no encontrado.')
+      }
+      const current = driverSnap.data() || {}
+      const vehicleSnap = current.vehicleId && syncVehicleStatus
+        ? await transaction.get(db.collection('vehicles').doc(current.vehicleId))
+        : null
+
+      const nextStatus = isActive ? 'active' : 'inactive'
+      transaction.update(driverRef, {
+        isActive,
+        status: nextStatus,
+        updatedByUid: callerUid,
+        updatedByName: callerData.fullName || 'Operador',
+        updatedAt: now,
+        updatedAtIso: nowIso,
+      })
+      if (vehicleSnap?.exists) {
+        transaction.update(vehicleSnap.ref, { status: nextStatus, updatedAt: now, updatedAtIso: nowIso })
+      }
+      transaction.set(db.collection('audit_logs').doc(), {
+        entityType: 'operational_driver',
+        entityId: cleanDriverId,
+        action: isActive ? 'manage_operational_driver_reactivate' : 'manage_operational_driver_deactivate',
+        performedByUid: callerUid,
+        performedByName: callerData.fullName || 'Operador',
+        details: { driverId: cleanDriverId, vehicleId: current.vehicleId || null, isActive },
+        timestamp: now,
+      })
+      return { success: true, action: 'set_status', driverId: cleanDriverId, vehicleId: current.vehicleId || null, isActive }
+    })
+  }
+
+  throw new HttpsError('invalid-argument', `Acción '${action}' no soportada.`)
+})
+
+/**
  * A4: Cloud Function Callable para listar conductores activos protegiendo la privacidad de los empleados.
- * Sincroniza y expone únicamente campos operativos públicos en /driver_directory.
+ * Sincroniza conductores históricos con rol Auth 'conductor' SIN sobrescribir ni borrar conductores administrativos.
  */
 export const listActiveDrivers = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
@@ -3609,32 +4502,68 @@ export const listActiveDrivers = onCall({ cors: true }, async (request) => {
     throw new HttpsError('permission-denied', 'No tiene acceso al directorio de conductores.')
   }
 
-  const snapshot = await db.collection('users')
-    .where('role', '==', 'conductor')
-    .get()
+  const [snapshot, directory] = await Promise.all([
+    db.collection('users').where('role', '==', 'conductor').get(),
+    db.collection('driver_directory').get(),
+  ])
 
-  const directory = await db.collection('driver_directory').where('isActive', '==', true).get()
   const drivers = new Map()
-  const driverEntry = (uid, data) => ({
-    uid, fullName: data.fullName || 'Conductor', phone: data.phone || '',
-    assignedVehiclePlate: data.assignedVehiclePlate || null,
-    assignedMobileNumber: data.assignedMobileNumber || null, isActive: true,
-  })
-  for (const doc of directory.docs) drivers.set(doc.id, driverEntry(doc.id, doc.data()))
+  const existingDirectoryMap = new Map()
+  for (const doc of directory.docs) {
+    const data = doc.data() || {}
+    existingDirectoryMap.set(doc.id, data)
+    if (data.isActive === true && data.status !== 'inactive') {
+      drivers.set(doc.id, normalizeOperationalDriver(doc.id, data, 'driver_directory'))
+    }
+  }
+
   const batch = db.batch()
+  let hasBatchWrites = false
 
   snapshot.forEach((doc) => {
     const data = doc.data() || {}
-    if (data.isActive !== true) {
+    const existingDir = existingDirectoryMap.get(doc.id)
+    // Nunca sobrescribir un registro administrativo independiente
+    if (existingDir?.recordType === 'administrative') return
+
+    if (data.isActive !== true || ['retiring', 'retired', 'auth_deleted'].includes(data.syncStatus)) {
       drivers.delete(doc.id)
+      if (existingDir?.isActive === true) {
+        batch.set(db.collection('driver_directory').doc(doc.id), {
+          isActive: false,
+          status: 'inactive',
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true })
+        hasBatchWrites = true
+      }
       return
     }
-    const entry = driverEntry(doc.id, data)
+    const mobileNumber = data.assignedMobileNumber || existingDir?.mobileNumber || existingDir?.assignedMobileNumber || ''
+    const plate = data.assignedVehiclePlate || existingDir?.plate || existingDir?.assignedVehiclePlate || ''
+    const entry = {
+      id: doc.id,
+      driverId: doc.id,
+      uid: doc.id,
+      authUid: doc.id,
+      hasAuthAccount: true,
+      recordType: 'auth_user',
+      fullName: data.fullName || 'Conductor',
+      phone: data.phone || '',
+      mobileNumber,
+      assignedMobileNumber: mobileNumber || null,
+      plate,
+      assignedVehiclePlate: plate || null,
+      vehicleId: existingDir?.vehicleId || null,
+      branchId: existingDir?.branchId || 'both',
+      isActive: true,
+      status: 'active',
+    }
     drivers.set(doc.id, entry)
     batch.set(db.collection('driver_directory').doc(doc.id), { ...entry, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+    hasBatchWrites = true
   })
 
-  await batch.commit()
+  if (hasBatchWrites) await batch.commit()
 
   return { success: true, drivers: [...drivers.values()] }
 })
@@ -5106,6 +6035,9 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     ciComplement,
     phone,
     alternatePhone,
+    alternatePhoneRelationship,
+    alternatePhoneRelationshipOther,
+    driverLicenseCategory,
     address,
     locality,
     birthDate,
@@ -5162,12 +6094,69 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   const memberRef = db.collection('union_members').doc(memberId)
   const existingDoc = await memberRef.get()
   const isNew = !existingDoc.exists
-  const existingBranchId = existingDoc.data()?.branchId || caller.primaryBranchId || 'punata'
+  const existingData = existingDoc.data() || {}
+  const existingBranchId = existingData.branchId || caller.primaryBranchId || 'punata'
   const requestedCategory = category === undefined
-    ? (existingDoc.data()?.category || 'propietario_transporte')
+    ? (existingData.category || 'propietario_transporte')
     : category
   if (isAffiliateAdmin && !(caller.allowedBranchIds || [caller.primaryBranchId]).includes(existingBranchId)) {
     throw new HttpsError('permission-denied', 'El afiliado pertenece a una sucursal no autorizada.')
+  }
+
+  const ALLOWED_ALT_PHONE_RELATIONSHIPS = ['madre', 'padre', 'hijo_a', 'hermano_a', 'esposo_a', 'otros']
+  const ALLOWED_DRIVER_LICENSE_CATEGORIES = ['A', 'B', 'C']
+  const cleanControlText = (value, maxLen = 60) => Array.from(String(value ?? '').trim()).filter((ch) => {
+    const code = ch.charCodeAt(0)
+    return code >= 32 && code !== 127
+  }).join('').trim().slice(0, maxLen)
+
+  const resolvedAlternatePhone = alternatePhone === undefined
+    ? (existingData.alternatePhone || '')
+    : String(alternatePhone || '').trim()
+
+  let resolvedAlternatePhoneRelationship = existingData.alternatePhoneRelationship || null
+  if (alternatePhoneRelationship !== undefined) {
+    if (alternatePhoneRelationship === null || alternatePhoneRelationship === '') {
+      resolvedAlternatePhoneRelationship = null
+    } else if (typeof alternatePhoneRelationship === 'string') {
+      const normalizedRel = alternatePhoneRelationship.trim().toLowerCase()
+      if (!ALLOWED_ALT_PHONE_RELATIONSHIPS.includes(normalizedRel)) {
+        throw new HttpsError('invalid-argument', 'El parentesco del teléfono alternativo no es válido.')
+      }
+      resolvedAlternatePhoneRelationship = normalizedRel
+    } else {
+      throw new HttpsError('invalid-argument', 'El parentesco del teléfono alternativo no es válido.')
+    }
+  }
+
+  let resolvedAlternatePhoneRelationshipOther = null
+  if (resolvedAlternatePhoneRelationship === 'otros') {
+    const rawOther = alternatePhoneRelationshipOther === undefined
+      ? (existingData.alternatePhoneRelationshipOther || '')
+      : alternatePhoneRelationshipOther
+    if (rawOther !== null && typeof rawOther !== 'string') {
+      throw new HttpsError('invalid-argument', 'El texto de parentesco personalizado no es válido.')
+    }
+    const cleanOther = cleanControlText(rawOther || '', 60)
+    if (cleanOther.length < 2) {
+      throw new HttpsError('invalid-argument', 'Especifique el parentesco cuando seleccione "Otros".')
+    }
+    resolvedAlternatePhoneRelationshipOther = cleanOther
+  }
+
+  let resolvedDriverLicenseCategory = existingData.driverLicenseCategory || null
+  if (driverLicenseCategory !== undefined) {
+    if (driverLicenseCategory === null || driverLicenseCategory === '') {
+      resolvedDriverLicenseCategory = null
+    } else if (typeof driverLicenseCategory === 'string') {
+      const normalizedLicense = driverLicenseCategory.trim().toUpperCase()
+      if (!ALLOWED_DRIVER_LICENSE_CATEGORIES.includes(normalizedLicense)) {
+        throw new HttpsError('invalid-argument', 'La categoría de licencia debe ser A, B, C o quedar sin registrar.')
+      }
+      resolvedDriverLicenseCategory = normalizedLicense
+    } else {
+      throw new HttpsError('invalid-argument', 'La categoría de licencia debe ser A, B, C o quedar sin registrar.')
+    }
   }
 
   const memberData = {
@@ -5175,21 +6164,24 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     memberNumber: cleanMemberNumber,
     fullName: cleanFullName,
     ci: ci ? String(ci).trim().toUpperCase().replace(/\s+/g, '') : '',
-    ciComplement: ciComplement === undefined ? (existingDoc.data()?.ciComplement || '') : String(ciComplement).trim().toUpperCase(),
-    phone: phone === undefined ? (existingDoc.data()?.phone || '') : String(phone).trim(),
-    alternatePhone: alternatePhone === undefined ? (existingDoc.data()?.alternatePhone || '') : String(alternatePhone).trim(),
-    address: address === undefined ? (existingDoc.data()?.address || '') : String(address).trim(),
-    locality: locality === undefined ? (existingDoc.data()?.locality || '') : String(locality).trim(),
-    birthDate: birthDate === undefined ? (existingDoc.data()?.birthDate || null) : birthDate || null,
-    joinedAt: joinedAt || existingDoc.data()?.joinedAt || nowIso.slice(0, 10),
-    retiredAt: retiredAt === undefined ? (existingDoc.data()?.retiredAt || null) : retiredAt || null,
-    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingDoc.data()?.status || 'active'),
+    ciComplement: ciComplement === undefined ? (existingData.ciComplement || '') : String(ciComplement).trim().toUpperCase(),
+    phone: phone === undefined ? (existingData.phone || '') : String(phone).trim(),
+    alternatePhone: resolvedAlternatePhone,
+    alternatePhoneRelationship: resolvedAlternatePhoneRelationship,
+    alternatePhoneRelationshipOther: resolvedAlternatePhoneRelationshipOther,
+    driverLicenseCategory: resolvedDriverLicenseCategory,
+    address: address === undefined ? (existingData.address || '') : String(address).trim(),
+    locality: locality === undefined ? (existingData.locality || '') : String(locality).trim(),
+    birthDate: birthDate === undefined ? (existingData.birthDate || null) : birthDate || null,
+    joinedAt: joinedAt || existingData.joinedAt || nowIso.slice(0, 10),
+    retiredAt: retiredAt === undefined ? (existingData.retiredAt || null) : retiredAt || null,
+    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingData.status || 'active'),
     category: ['propietario_transporte', 'hijo_propietario', 'conductor', 'socio_general'].includes(requestedCategory) ? requestedCategory : 'propietario_transporte',
-    vehiclePlate: vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null,
-    assignedMobileNumber: assignedMobileNumber ? String(assignedMobileNumber).trim() : null,
+    vehiclePlate: vehiclePlate === undefined ? (existingData.vehiclePlate || null) : (vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null),
+    assignedMobileNumber: assignedMobileNumber === undefined ? (existingData.assignedMobileNumber || null) : (assignedMobileNumber ? String(assignedMobileNumber).trim() : null),
     monthlyFeeBob: feeCents / 100,
     monthlyFeeCents: feeCents,
-    notes: notes ? String(notes).trim() : null,
+    notes: notes === undefined ? (existingData.notes || null) : (notes ? String(notes).trim() : null),
     branchId: existingBranchId,
     updatedAtIso: nowIso,
     updatedByUid: callerUid,
@@ -5965,6 +6957,9 @@ export const getUnionMembersRoster = onCall({ cors: true }, async (request) => {
       ciComplement: data.ciComplement || '',
       phone: data.phone || '',
       alternatePhone: data.alternatePhone || '',
+      alternatePhoneRelationship: data.alternatePhoneRelationship || null,
+      alternatePhoneRelationshipOther: data.alternatePhoneRelationshipOther || null,
+      driverLicenseCategory: data.driverLicenseCategory || null,
       address: data.address || '',
       locality: data.locality || '',
       birthDate: data.birthDate || '',
@@ -7366,14 +8361,14 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     throw new HttpsError('permission-denied', 'Los conductores solo tienen acceso a su reporte personal de viajes y custodia.')
   }
 
-  if (role === 'secretaria') {
-    throw new HttpsError('permission-denied', 'Secretaría solo puede consultar el Reporte del día.')
+  if (role === 'secretaria' && reportType !== 'shipments') {
+    throw new HttpsError('permission-denied', 'Secretaría solo puede consultar el historial de encomiendas y el Reporte del día de su agencia.')
   }
-  if (!hasOperationalRole(caller, ['directiva_admin', 'encargado_agencia', 'tesoreria', 'conductor'])) {
+  if (!hasOperationalRole(caller, ['secretaria', 'directiva_admin', 'encargado_agencia', 'tesoreria', 'conductor'])) {
     throw new HttpsError('permission-denied', 'No tiene acceso a reportes generales.')
   }
 
-  const isBranchScopedManager = role === 'encargado_agencia'
+  const isBranchScopedManager = role === 'encargado_agencia' || role === 'secretaria'
   const branchScopedUser = isBranchScopedManager || role === 'conductor'
   const userBranchIds = [...new Set([
     caller.primaryBranchId,
@@ -7609,7 +8604,13 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
   // REPORTE B1: ENCOMIENDAS Y LOGÍSTICA
   // =========================================================================
   if (reportType === 'shipments') {
-    let docs = await getDatedReportRecords('shipments', startIso, endIso)
+    const rawDocs = await getDatedReportRecords('shipments', startIso, endIso)
+    // Deduplicación estricta por ID para evitar dobles conteos entre agencias
+    const uniqueById = new Map()
+    for (const s of rawDocs) {
+      if (s && s.id && !uniqueById.has(s.id)) uniqueById.set(s.id, s)
+    }
+    let docs = Array.from(uniqueById.values())
 
     // Filtrado en memoria para criterios combinados
     if (effectiveBranchId && effectiveBranchId !== 'all') {
@@ -7638,6 +8639,32 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let totalBilledCents = 0
     let totalCollectedCents = 0
     let totalPendingCodCents = 0
+    let emittedCount = 0
+    let destinedCount = 0
+    let originPaidCollectedCents = 0
+    let destinationCodCollectedCents = 0
+    let agencyCollectedCents = 0
+    let otherAgencyCollectedCents = 0
+
+    const isGlobalScope = !effectiveBranchId || effectiveBranchId === 'all'
+
+    const resolveCollectionAttribution = (s, finalCents) => {
+      if (s.paymentStatus !== 'paid') return { collectedBranch: null, collectedHereCents: 0 }
+      if (s.paymentTiming === 'origin_paid') {
+        const collectedBranch = s.originBranchId || null
+        const here = isGlobalScope || collectedBranch === effectiveBranchId
+        return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+      }
+      if (s.paymentTiming === 'destination_cod') {
+        const collectedBranch = s.deliveryRecord?.branchId ||
+          (!s.collectedByDriverUid && !s.deliveryRecord?.collectedByDriverUid ? s.destinationBranchId : null)
+        const here = isGlobalScope || (collectedBranch !== null && collectedBranch === effectiveBranchId)
+        return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+      }
+      const collectedBranch = s.originBranchId || null
+      const here = isGlobalScope || collectedBranch === effectiveBranchId
+      return { collectedBranch, collectedHereCents: here ? finalCents : 0 }
+    }
 
     const byStatus = {
       received: 0,
@@ -7645,6 +8672,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       dispatched: 0,
       in_transit: 0,
       received_at_dest: 0,
+      partially_received: 0,
+      incident_investigation: 0,
       stored: 0,
       ready_for_pickup: 0,
       in_delivery: 0,
@@ -7688,8 +8717,19 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       totalWeightKg += weight
       totalBilledCents += finalCents
 
+      if (isGlobalScope || s.originBranchId === effectiveBranchId) emittedCount++
+      if (isGlobalScope || s.destinationBranchId === effectiveBranchId) destinedCount++
+
       if (s.paymentStatus === 'paid') {
         totalCollectedCents += finalCents
+        const { collectedHereCents } = resolveCollectionAttribution(s, finalCents)
+        if (collectedHereCents > 0) {
+          agencyCollectedCents += collectedHereCents
+          if (s.paymentTiming === 'origin_paid') originPaidCollectedCents += collectedHereCents
+          else if (s.paymentTiming === 'destination_cod') destinationCodCollectedCents += collectedHereCents
+        } else {
+          otherAgencyCollectedCents += finalCents
+        }
       } else if (s.paymentTiming === 'destination_cod') {
         totalPendingCodCents += finalCents
       }
@@ -7748,27 +8788,44 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     // Paginación
     const totalRecords = docs.length
     const startIndex = (safePage - 1) * safePageSize
-    const paginatedDocs = docs.slice(startIndex, startIndex + safePageSize).map(s => ({
-      id: s.id,
-      trackingCode: s.trackingCode,
-      guideNumber: s.guideNumber || s.trackingCode,
-      senderName: s.sender?.name || s.senderName || '',
-      senderPhone: s.sender?.phone || '',
-      recipientName: s.recipient?.name || s.recipientName || '',
-      recipientPhone: s.recipient?.phone || '',
-      originBranchId: s.originBranchId,
-      destinationBranchId: s.destinationBranchId,
-      status: s.status,
-      paymentTiming: s.paymentTiming,
-      paymentStatus: s.paymentStatus,
-      paymentMethod: s.paymentMethod || 'cash',
-      amountCents: s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100),
-      amountBob: (s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100)) / 100,
-      totalPackages: Array.isArray(s.items) ? s.items.length : (s.totalPackages || 1),
-      totalWeightKg: s.totalWeightKg || 0,
-      createdAt: s.createdAt,
-      deliveredAt: s.deliveredAt || null,
-    }))
+    const paginatedDocs = docs.slice(startIndex, startIndex + safePageSize).map(s => {
+      const amountCents = s.finalAmountCents || Math.round((Number(s.amountBob) || 0) * 100) || 0
+      const pkgs = Number(s.packageCount) || (Array.isArray(s.items) && s.items.length > 0
+        ? s.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0)
+        : (s.totalPackages || 1))
+      const { collectedBranch, collectedHereCents } = resolveCollectionAttribution(s, amountCents)
+      const isOrig = s.originBranchId === effectiveBranchId
+      const isDest = s.destinationBranchId === effectiveBranchId
+      const agencyRole = isGlobalScope ? 'both' : isOrig && isDest ? 'both' : isOrig ? 'origin' : 'destination'
+      return {
+        id: s.id,
+        trackingCode: s.trackingCode,
+        guideNumber: s.guideNumber || s.trackingCode,
+        senderName: s.sender?.name || s.senderName || '',
+        senderPhone: s.sender?.phone || '',
+        recipientName: s.recipient?.name || s.recipientName || '',
+        recipientPhone: s.recipient?.phone || '',
+        originBranchId: s.originBranchId,
+        destinationBranchId: s.destinationBranchId,
+        mobileNumber: s.assignedVehicle?.mobileNumber || '',
+        vehiclePlate: s.assignedVehicle?.vehiclePlate || '',
+        driverName: s.assignedVehicle?.driverName || '',
+        status: s.status,
+        paymentTiming: s.paymentTiming,
+        paymentStatus: s.paymentStatus,
+        paymentMethod: s.paymentStatus === 'paid' ? (s.paymentMethod || 'cash') : '',
+        amountCents,
+        amountBob: amountCents / 100,
+        collectedBranchId: collectedBranch,
+        collectedBySelectedBranchCents: collectedHereCents,
+        agencyRole,
+        totalPackages: pkgs,
+        totalWeightKg: s.totalWeightKg || 0,
+        createdAt: s.createdAtIso || s.createdAt,
+        receivedAtIso: s.receptionRecord?.receivedAtIso || s.arrivedAtIso || null,
+        deliveredAt: s.deliveredAtIso || s.deliveredAt || null,
+      }
+    })
 
     return {
       success: true,
@@ -7777,12 +8834,19 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       branchId: effectiveBranchId,
       summary: {
         totalShipments: totalRecords,
+        emittedCount,
+        destinedCount,
         totalPackages,
         totalWeightKg: Number(totalWeightKg.toFixed(2)),
         totalBilledCents,
         totalBilledBob: totalBilledCents / 100,
         totalCollectedCents,
         totalCollectedBob: totalCollectedCents / 100,
+        agencyCollectedCents,
+        agencyCollectedBob: agencyCollectedCents / 100,
+        originPaidCollectedCents,
+        destinationCodCollectedCents,
+        otherAgencyCollectedCents,
         totalPendingCodCents,
         totalPendingCodBob: totalPendingCodCents / 100,
         averageTurnaroundHours,
@@ -11279,14 +12343,17 @@ function validatePassengerTicketTrip(data) {
   if (!parsedTravelDate || !Number.isFinite(parsedTravelDate.getTime()) || parsedTravelDate.toISOString().slice(0, 10) !== data.travelDate) {
     throw new HttpsError('invalid-argument', 'Ingrese una fecha de viaje válida.')
   }
-  if (typeof data.driverUid !== 'string' || !data.driverUid.trim()) throw new HttpsError('invalid-argument', 'Seleccione el chofer del viaje.')
+  const requestedDriverId = typeof data.driverId === 'string' && data.driverId.trim()
+    ? data.driverId.trim()
+    : (typeof data.driverUid === 'string' && data.driverUid.trim() ? data.driverUid.trim() : '')
+  if (!requestedDriverId) throw new HttpsError('invalid-argument', 'Seleccione el chofer del viaje.')
   const quantity = Number(data.quantity)
   const unitAmountCents = Number(data.unitAmountCents)
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new HttpsError('invalid-argument', 'La cantidad debe ser un número entero entre 1 y 100.')
   if (!Number.isSafeInteger(unitAmountCents) || unitAmountCents <= 0 || !Number.isSafeInteger(unitAmountCents * quantity)) {
     throw new HttpsError('invalid-argument', 'Ingrese un importe positivo por pasaje, en centavos enteros.')
   }
-  return { quantity, unitAmountCents, totalAmountCents: unitAmountCents * quantity }
+  return { quantity, unitAmountCents, totalAmountCents: unitAmountCents * quantity, driverId: requestedDriverId }
 }
 
 export const createPassengerTicket = onCall({ cors: true }, async (request) => {
@@ -11295,11 +12362,12 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
   const payload = request.data || {}
   const idempotencyKey = requireTicketIdempotencyKey(payload.idempotencyKey)
   const amounts = validatePassengerTicketTrip(payload)
+  const requestedDriverId = amounts.driverId
   const passengerName = typeof payload.passengerName === 'string' ? payload.passengerName.trim().slice(0, 120) : ''
   const vehicleId = typeof payload.vehicleId === 'string' && payload.vehicleId.trim() ? payload.vehicleId.trim() : null
   const payloadFingerprint = ticketFingerprint({
     branchId: payload.branchId, originBranchId: payload.originBranchId, destinationBranchId: payload.destinationBranchId,
-    travelDate: payload.travelDate, driverUid: payload.driverUid, vehicleId, passengerName,
+    travelDate: payload.travelDate, driverUid: requestedDriverId, vehicleId, passengerName,
     quantity: amounts.quantity, unitAmountCents: amounts.unitAmountCents,
   })
   const now = new Date()
@@ -11317,7 +12385,7 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       getTicketCaller(transaction, uid, PASSENGER_TICKET_STAFF_ROLES),
       transaction.get(idemRef),
       transaction.get(counterRef),
-      getOperationalDriver(transaction, payload.driverUid),
+      getOperationalDriver(transaction, requestedDriverId, true),
       vehicleRef ? transaction.get(vehicleRef) : Promise.resolve(null),
     ])
     if (!ticketBranchAllowed(caller, payload.branchId)) throw new HttpsError('permission-denied', 'No puede registrar pasajes para esta sucursal.')
@@ -11332,8 +12400,17 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       throw new HttpsError('failed-precondition', 'El chofer seleccionado no está activo en el directorio del sistema.')
     }
     const vehicle = vehicleSnap?.exists ? vehicleSnap.data() || {} : null
-    if (vehicleId && (!vehicle || vehicle.status !== 'active' || (vehicle.assignedDriverUid && vehicle.assignedDriverUid !== payload.driverUid))) {
-      throw new HttpsError('failed-precondition', 'El vehículo no está activo o está asignado a otro chofer.')
+    if (vehicleId) {
+      if (!vehicle || vehicle.status !== 'active') {
+        throw new HttpsError('failed-precondition', 'El vehículo no está activo o no existe.')
+      }
+      const vehicleAssignedId = vehicle.assignedDriverId || vehicle.assignedDriverUid || null
+      const matchesDriver = !vehicleAssignedId ||
+        vehicleAssignedId === driver.driverId ||
+        (driver.authUid && vehicleAssignedId === driver.authUid)
+      if (!matchesDriver) {
+        throw new HttpsError('failed-precondition', 'El vehículo está asignado a otro conductor.')
+      }
     }
     const sequence = Number(counterSnap.data()?.current || 0) + 1
     const operationNumber = `PAS-${branchCode}-${year}-${String(sequence).padStart(6, '0')}`
@@ -11345,11 +12422,14 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       originBranchId: payload.originBranchId,
       destinationBranchId: payload.destinationBranchId,
       travelDate: payload.travelDate,
-      driverUid: payload.driverUid,
+      driverUid: driver.authUid || driver.driverId,
+      driverId: driver.driverId,
+      driverHasAuthAccount: Boolean(driver.hasAuthAccount),
+      driverRecordType: driver.recordType || (driver.hasAuthAccount ? 'auth_user' : 'administrative'),
       driverName: driver.fullName || 'Chofer',
       vehicleId,
-      vehiclePlate: vehicle?.plate || driver.assignedVehiclePlate || null,
-      vehicleMobileNumber: vehicle?.mobileNumber || driver.assignedMobileNumber || null,
+      vehiclePlate: vehicle?.plate || driver.plate || driver.assignedVehiclePlate || null,
+      vehicleMobileNumber: vehicle?.mobileNumber || driver.mobileNumber || driver.assignedMobileNumber || null,
       passengerName: passengerName || null,
       quantity: amounts.quantity,
       unitAmountCents: amounts.unitAmountCents,
@@ -11555,7 +12635,8 @@ export const validatePassengerTicket = onCall({ cors: true }, async (request) =>
     if (!operationSnap.exists) throw new HttpsError('not-found', 'No se encontró un pasaje con ese código.')
     const operation = { id: operationSnap.id, ...(operationSnap.data() || {}) }
     const isDriver = caller.role === 'conductor'
-    if (isDriver ? operation.driverUid !== uid : !ticketBranchAllowed(caller, operation.originBranchId)) {
+    const driverMatches = operation.driverHasAuthAccount !== false && (operation.driverUid === uid || operation.driverId === uid)
+    if (isDriver ? !driverMatches : !ticketBranchAllowed(caller, operation.originBranchId)) {
       throw new HttpsError('permission-denied', 'No tiene permiso para validar este pasaje.')
     }
     if (idemSnap.exists) {
@@ -11587,7 +12668,7 @@ export const validatePassengerTicket = onCall({ cors: true }, async (request) =>
     }
     transaction.create(validationRef, {
       id: validationRef.id, operationId: operation.id, operationNumber: operation.operationNumber,
-      ticketCode, branchId: operation.branchId, driverUid: operation.driverUid, driverName: operation.driverName,
+      ticketCode, branchId: operation.branchId, driverUid: operation.driverUid, driverId: operation.driverId || operation.driverUid, driverName: operation.driverName,
       validationNumber: nextUsedCount, validatedByUid: uid, validatedByName: caller.fullName || 'Operador', validatedByRole: caller.role,
       validatedAtIso: nowIso, createdAt: FieldValue.serverTimestamp(),
     })
@@ -11675,7 +12756,7 @@ export const deliverPassengerTicketToDriver = onCall({ cors: true }, async (requ
       type: 'passenger_ticket_payout', category: 'pasajes_chofer', amountCents,
       paymentMethod: 'cash', concept: `Entrega en efectivo de pasajes ${operation.operationNumber} a ${operation.driverName}`,
       referenceId: operation.operationNumber, ticketOperationId: operation.id,
-      driverUid: operation.driverUid, driverName: operation.driverName,
+      driverUid: operation.driverUid, driverId: operation.driverId || operation.driverUid, driverName: operation.driverName,
       status: 'completed', timestamp: nowIso, createdAt: FieldValue.serverTimestamp(),
     })
     transaction.update(shiftRef, {

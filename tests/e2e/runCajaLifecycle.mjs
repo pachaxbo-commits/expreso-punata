@@ -38,6 +38,33 @@ async function runFullCajaLifecycle() {
     isActive: true,
   })
 
+  // 0.1 Sembrar móvil y conductor administrativo (sin cuenta Auth)
+  const vehicleId = 'veh-caja-recorrido'
+  const driverId = 'drv-caja-recorrido'
+  await Promise.all([
+    db.collection('vehicles').doc(vehicleId).set({
+      id: vehicleId,
+      mobileNumber: '11',
+      plate: '1111-CAJ',
+      branchId: 'both',
+      status: 'active',
+      assignedDriverId: driverId,
+      assignedDriverName: 'Conductor Recorrido Caja',
+    }),
+    db.collection('driver_directory').doc(driverId).set({
+      driverId,
+      fullName: 'Conductor Recorrido Caja',
+      recordType: 'administrative',
+      hasAuthAccount: false,
+      mobileNumber: '11',
+      plate: '1111-CAJ',
+      vehicleId,
+      branchId: 'both',
+      isActive: true,
+      status: 'active',
+    }),
+  ])
+
   // 1. Apertura de turno con Bs 100 (10000 cts)
   console.log('1. Abriendo turno de caja con Bs 100.00 de fondo inicial...')
   const openRes = await openCashShift.run({
@@ -63,6 +90,8 @@ async function runFullCajaLifecycle() {
       sender: { name: 'Remitente Prueba 1', phone: '70011111', docType: 'CI', docNumber: '445566' },
       recipient: { name: 'Destinatario Prueba 1', phone: '70022222', docType: 'CI', docNumber: '778899' },
       items: [{ description: 'Documentos urgentes', quantity: 1, packaging: 'sobre', isFragile: false, category: 'documents' }],
+      vehicleId,
+      driverId,
       agreedAmountCents: 1500,
       serviceType: 'regular',
       paymentTiming: 'origin_paid',
@@ -84,6 +113,8 @@ async function runFullCajaLifecycle() {
       sender: { name: 'Remitente Prueba QR', phone: '70033333', docType: 'CI', docNumber: '556677' },
       recipient: { name: 'Destinatario Prueba QR', phone: '70044444', docType: 'CI', docNumber: '889900' },
       items: [{ description: 'Caja de repuestos', quantity: 1, packaging: 'caja', isFragile: true, category: 'parts' }],
+      vehicleId,
+      driverId,
       agreedAmountCents: 2000,
       serviceType: 'regular',
       paymentTiming: 'origin_paid',

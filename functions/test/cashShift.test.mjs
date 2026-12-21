@@ -32,6 +32,8 @@ async function clearCollections() {
     'expense_authorizations',
     'audit_logs',
     'system_locks',
+    'vehicles',
+    'driver_directory',
   ]
   for (const col of collections) {
     const snapshot = await db.collection(col).get()
@@ -45,8 +47,38 @@ before(async () => {
   await clearCollections()
 })
 
+const TEST_VEHICLE_ID = 'veh-cash-test-1'
+const TEST_DRIVER_ID = 'drv-cash-test-1'
+
+async function seedDefaultTransport() {
+  await Promise.all([
+    db.collection('vehicles').doc(TEST_VEHICLE_ID).set({
+      id: TEST_VEHICLE_ID,
+      mobileNumber: '50',
+      plate: '5050-CSH',
+      branchId: 'both',
+      status: 'active',
+      assignedDriverId: TEST_DRIVER_ID,
+      assignedDriverName: 'Conductor Caja Test',
+    }),
+    db.collection('driver_directory').doc(TEST_DRIVER_ID).set({
+      driverId: TEST_DRIVER_ID,
+      fullName: 'Conductor Caja Test',
+      recordType: 'administrative',
+      hasAuthAccount: false,
+      mobileNumber: '50',
+      plate: '5050-CSH',
+      vehicleId: TEST_VEHICLE_ID,
+      branchId: 'both',
+      isActive: true,
+      status: 'active',
+    }),
+  ])
+}
+
 beforeEach(async () => {
   await clearCollections()
+  await seedDefaultTransport()
 })
 
 // Auxiliares de prueba
@@ -190,9 +222,11 @@ test('4. COBRO EN EFECTIVO VINCULADO A CAJA: Encomienda de Bs 15 en efectivo sub
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Remitente Punata', phone: '71711111' },
-      recipient: { name: 'Destinatario Cbb', phone: '72222222' },
+      sender: { name: 'Remitente Punata', docNumber: '4567890', phone: '71711111' },
+      recipient: { name: 'Destinatario Cbb', docNumber: '7894561', phone: '72222222' },
       items: [{ description: 'Paquete de prueba', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
@@ -238,9 +272,11 @@ test('5. COBRO POR QR NO AUMENTA EFECTIVO FÍSICO: Cobro de Bs 20 por QR no aume
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Cliente 1', phone: '71711111' },
-      recipient: { name: 'Cliente 2', phone: '72222222' },
+      sender: { name: 'Cliente 1', docNumber: '4567891', phone: '71711111' },
+      recipient: { name: 'Cliente 2', docNumber: '7894562', phone: '72222222' },
       items: [{ description: 'Sobre 1', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
@@ -255,9 +291,11 @@ test('5. COBRO POR QR NO AUMENTA EFECTIVO FÍSICO: Cobro de Bs 20 por QR no aume
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Cliente QR', phone: '71733333' },
-      recipient: { name: 'Cliente Destino', phone: '72244444' },
+      sender: { name: 'Cliente QR', docNumber: '4567892', phone: '71733333' },
+      recipient: { name: 'Cliente Destino', docNumber: '7894563', phone: '72244444' },
       items: [{ description: 'Sobre QR', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_paid',
       paymentMethod: 'qr',
@@ -295,9 +333,11 @@ test('6. IDEMPOTENCIA: Petición repetida no vuelve a cobrar ni a duplicar movim
   const payload = {
     originBranchId: 'punata',
     destinationBranchId: 'cochabamba',
-    sender: { name: 'Cliente Idemp', phone: '71711111' },
-    recipient: { name: 'Destino Idemp', phone: '72222222' },
+    sender: { name: 'Cliente Idemp', docNumber: '4567893', phone: '71711111' },
+    recipient: { name: 'Destino Idemp', docNumber: '7894564', phone: '72222222' },
     items: [{ description: 'Carga Idemp', quantity: 1, weightKg: 1 }],
+    vehicleId: TEST_VEHICLE_ID,
+    driverId: TEST_DRIVER_ID,
     agreedAmountCents: 1500,
     paymentTiming: 'origin_paid',
     paymentMethod: 'cash',
@@ -338,9 +378,11 @@ test('7. RECHAZO SIN CAJA ABIERTA: origin_paid sin turno abierto y sin fallback 
         data: {
           originBranchId: 'punata',
           destinationBranchId: 'cochabamba',
-          sender: { name: 'Cliente Sin Caja', phone: '71711111' },
-          recipient: { name: 'Destino', phone: '72222222' },
+          sender: { name: 'Cliente Sin Caja', docNumber: '4567894', phone: '71711111' },
+          recipient: { name: 'Destino', docNumber: '7894565', phone: '72222222' },
           items: [{ description: 'Item', quantity: 1, weightKg: 1 }],
+          vehicleId: TEST_VEHICLE_ID,
+          driverId: TEST_DRIVER_ID,
           agreedAmountCents: 1500,
           paymentTiming: 'origin_paid',
           paymentMethod: 'cash',
@@ -363,9 +405,11 @@ test('Secretaria necesita Caja activa para todas las modalidades de alta y se bl
   const makePayload = (idempotencyKey, paymentTiming = 'destination_cod') => ({
     originBranchId: 'punata',
     destinationBranchId: 'cochabamba',
-    sender: { name: 'Remitente de prueba', phone: '71711111' },
-    recipient: { name: 'Destinatario de prueba', phone: '72222222' },
+    sender: { name: 'Remitente de prueba', docNumber: '4567895', phone: '71711111' },
+    recipient: { name: 'Destinatario de prueba', docNumber: '7894566', phone: '72222222' },
     items: [{ description: 'Paquete ficticio', quantity: 1, weightKg: 1 }],
+    vehicleId: TEST_VEHICLE_ID,
+    driverId: TEST_DRIVER_ID,
     agreedAmountCents: 1500,
     paymentTiming,
     paymentMethod: paymentTiming === 'origin_paid' ? 'cash' : undefined,
@@ -422,9 +466,11 @@ test('8. CIERRE DE CAJA CON ARQUEO CONFORME: Arqueo exacto con diferencia cero',
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Cierre Remitente', phone: '71711111' },
-      recipient: { name: 'Cierre Destino', phone: '72222222' },
+      sender: { name: 'Cierre Remitente', docNumber: '4567896', phone: '71711111' },
+      recipient: { name: 'Cierre Destino', docNumber: '7894567', phone: '72222222' },
       items: [{ description: 'Paquete Cierre', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
@@ -471,9 +517,11 @@ test('9. CIERRE CON FALTANTE: Registra diferencia negativa y movimiento de ajust
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Remitente', phone: '71711111' },
-      recipient: { name: 'Destino', phone: '72222222' },
+      sender: { name: 'Remitente', docNumber: '4567897', phone: '71711111' },
+      recipient: { name: 'Destino', docNumber: '7894568', phone: '72222222' },
       items: [{ description: 'Paquete', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_paid',
       paymentMethod: 'cash',
@@ -525,9 +573,11 @@ test('10. TURNO CERRADO BLOQUEA MOVIMIENTOS POSTERIORES: No permite cobrar con u
         data: {
           originBranchId: 'punata',
           destinationBranchId: 'cochabamba',
-          sender: { name: 'Cliente Tardío', phone: '71711111' },
-          recipient: { name: 'Destino', phone: '72222222' },
+          sender: { name: 'Cliente Tardío', docNumber: '4567898', phone: '71711111' },
+          recipient: { name: 'Destino', docNumber: '7894569', phone: '72222222' },
           items: [{ description: 'Paquete tardío', quantity: 1, weightKg: 1 }],
+          vehicleId: TEST_VEHICLE_ID,
+          driverId: TEST_DRIVER_ID,
           agreedAmountCents: 1500,
           paymentTiming: 'origin_paid',
           paymentMethod: 'cash',
@@ -597,9 +647,11 @@ test('12. COBRO EN VENTANILLA DE ENCOMIENDA PENDIENTE: collectShipmentPayment co
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
-      sender: { name: 'Cliente Pendiente', phone: '71711111' },
-      recipient: { name: 'Destino', phone: '72222222' },
+      sender: { name: 'Cliente Pendiente', docNumber: '4567899', phone: '71711111' },
+      recipient: { name: 'Destino', docNumber: '7894570', phone: '72222222' },
       items: [{ description: 'Paquete por pagar', quantity: 1, weightKg: 1 }],
+      vehicleId: TEST_VEHICLE_ID,
+      driverId: TEST_DRIVER_ID,
       agreedAmountCents: 1500,
       paymentTiming: 'origin_pending',
       allowPendingFallback: true,

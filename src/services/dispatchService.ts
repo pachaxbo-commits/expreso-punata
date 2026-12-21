@@ -106,6 +106,39 @@ export async function confirmShipmentReception(input: ReceiveManifestInput['rece
   await httpsCallable(functions, 'confirmShipmentReception')(input)
 }
 
+export interface ReceiveShipmentAtDestinationInput {
+  shipmentId: string
+  receivedPackages: number
+  condition?: 'good' | 'damaged' | 'missing'
+  notes?: string
+}
+
+export interface ReceiveShipmentAtDestinationResult {
+  success: boolean
+  shipmentId: string
+  trackingCode: string
+  status: string
+  receivedPackages: number
+  expectedPackages: number
+  condition: 'good' | 'damaged' | 'missing'
+  hasDiscrepancy: boolean
+  receivedAtIso: string
+}
+
+/**
+ * Confirma la recepción física directa de una encomienda en la agencia de destino.
+ */
+export async function receiveShipmentAtDestinationThroughBackend(
+  input: ReceiveShipmentAtDestinationInput,
+): Promise<ReceiveShipmentAtDestinationResult> {
+  const callable = httpsCallable<ReceiveShipmentAtDestinationInput, ReceiveShipmentAtDestinationResult>(
+    functions,
+    'receiveShipmentAtDestination',
+  )
+  const response = await callable(input)
+  return response.data
+}
+
 /**
  * Confirma la custodia de la carga por parte del conductor asignado.
  */

@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf'
 import type { UnionRosterMember } from './unionService.ts'
+import { formatAlternateContact, formatDriverLicenseCategory } from '../modules/union/memberMetadata.ts'
 
 export type UnionRosterScope = 'completo' | 'filtrado'
 
@@ -57,7 +58,15 @@ export function buildUnionRosterEntries(members: UnionRosterMember[]): UnionRost
     fields: [
       { label: 'CI', value: `${display(member.ci)}${member.ciComplement ? ` ${member.ciComplement}` : ''}` },
       { label: 'Teléfono', value: display(member.phone) },
-      { label: 'Teléfono alternativo', value: display(member.alternatePhone) },
+      {
+        label: 'Contacto alternativo',
+        value: formatAlternateContact(
+          member.alternatePhone,
+          member.alternatePhoneRelationship,
+          member.alternatePhoneRelationshipOther,
+        ),
+      },
+      { label: 'Categoría de licencia', value: formatDriverLicenseCategory(member.driverLicenseCategory) },
       { label: 'Domicilio', value: [member.address, member.locality].filter(Boolean).join(' · ') || 'No registrado' },
       { label: 'Fecha de nacimiento', value: formatDate(member.birthDate) },
       { label: 'Fecha de ingreso', value: formatDate(member.joinedAt) },
