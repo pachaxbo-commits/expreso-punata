@@ -18,6 +18,7 @@ import {
 
 interface UseTutorialOptions {
   scope: TutorialStorageScope
+  isOperationalAdminUser?: boolean
   simplifiedTransfer?: boolean
   onNavigateToTab?: (tabId: string) => void
   onSetSubTab?: (module: string, subTabId: string) => void
@@ -28,6 +29,7 @@ interface UseTutorialOptions {
 
 export function useTutorial({
   scope,
+  isOperationalAdminUser = false,
   simplifiedTransfer = false,
   onNavigateToTab,
   onSetSubTab,
@@ -49,11 +51,12 @@ export function useTutorial({
 
   // Rol-filtered sections
   const roleSections = useMemo(() => {
-    const existing = getSectionsForRole(scope.role)
+    const tutorialRole = isOperationalAdminUser ? 'directiva_admin' : scope.role
+    const existing = getSectionsForRole(tutorialRole)
     if (!simplifiedTransfer) return existing
-    const transfer = SIMPLE_TRANSFER_TUTORIAL.filter(section => section.allowedRoles.includes(scope.role))
+    const transfer = SIMPLE_TRANSFER_TUTORIAL.filter(section => section.allowedRoles.includes(tutorialRole))
     return [...transfer, ...existing.filter(section => section.moduleId !== 'manifests')]
-  }, [scope.role, simplifiedTransfer])
+  }, [isOperationalAdminUser, scope.role, simplifiedTransfer])
 
   const sectionsById = useMemo(() => {
     return new Map(roleSections.map((sec) => [sec.id, sec]))

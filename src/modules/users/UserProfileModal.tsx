@@ -6,6 +6,7 @@ import {
   LogOut,
 } from 'lucide-react'
 import { useAuth } from '../auth/authContextValue.ts'
+import { isOperationalAdmin } from '../auth/operationalRoles'
 import { updateMyPassword, sendUserPasswordResetEmail } from '../../services/userService'
 import { INITIAL_BRANCHES } from '../../domain/expresoPunataConfig'
 import type { UserRole } from '../../types'
@@ -37,7 +38,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose }) =
   if (!userProfile) return null
 
   const branchInfo = INITIAL_BRANCHES.find((b) => b.id === userProfile.primaryBranchId)
-  const roleName = ROLE_LABELS[userProfile.role] || userProfile.role
+  const roleName = userProfile.role === 'afiliado_admin' && isOperationalAdmin(userProfile)
+    ? 'Administrador de Expreso Punata'
+    : (ROLE_LABELS[userProfile.role] || userProfile.role)
   const displayName = typeof userProfile.fullName === 'string' && userProfile.fullName.trim()
     ? userProfile.fullName.trim()
     : 'Operador'

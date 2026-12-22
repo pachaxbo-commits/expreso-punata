@@ -8387,7 +8387,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       throw new HttpsError('permission-denied', 'No tiene autorización para consultar reportes de esa sucursal.')
     }
   }
-  if (['commissions', 'driver_commissions'].includes(reportType) && !['directiva_admin', 'tesoreria'].includes(role)) {
+  if (['commissions', 'driver_commissions'].includes(reportType) && !hasOperationalRole(caller, ['directiva_admin', 'tesoreria'])) {
     throw new HttpsError('permission-denied', 'El reporte global de comisiones está reservado a Directiva y Tesorería.')
   }
 
@@ -8413,10 +8413,25 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       return docs.map(doc => ({ ...doc.data(), id: doc.id }))
         .sort((a, b) => financialMovementDateKey(b).localeCompare(financialMovementDateKey(a)) || a.id.localeCompare(b.id))
     }
+    const laPazDateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' })
     const inDateRange = (value) => {
       if (!value) return true
-      const iso = typeof value === 'string' ? value : value?.toDate?.()?.toISOString?.() || ''
-      return (!startDate || iso.slice(0, 10) >= startDate) && (!endDate || iso.slice(0, 10) <= endDate)
+      let dayKey = ''
+      if (typeof value === 'string') {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+          dayKey = value
+        } else {
+          const parsed = new Date(value)
+          dayKey = Number.isNaN(parsed.getTime()) ? value.slice(0, 10) : laPazDateFormatter.format(parsed)
+        }
+      } else if (value instanceof Date) {
+        dayKey = Number.isNaN(value.getTime()) ? '' : laPazDateFormatter.format(value)
+      } else if (typeof value?.toDate === 'function') {
+        const dt = value.toDate()
+        dayKey = Number.isNaN(dt.getTime()) ? '' : laPazDateFormatter.format(dt)
+      }
+      if (!dayKey) return true
+      return (!startDate || dayKey >= startDate) && (!endDate || dayKey <= endDate)
     }
     const byMember = (record) => !memberId || record.memberId === memberId
     const byStatus = (record) => status === 'all' || !status || record.status === status
@@ -9060,7 +9075,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let custodyDocs = []
     let custodyDataScope = 'unavailable'
     let custodyTruncated = false
-    if (['directiva_admin', 'tesoreria'].includes(role)) {
+    if (hasOperationalRole(caller, ['directiva_admin', 'tesoreria'])) {
       const custodySnap = await db.collection('driver_custody_accounts').limit(5000).get()
       custodyDocs = custodySnap.docs
       custodyTruncated = custodySnap.size >= 5000
