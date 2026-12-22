@@ -1,4 +1,4 @@
-import { hasOperationalRole } from '../auth/operationalRoles'
+import { hasOperationalRole, isOperationalAdmin } from '../auth/operationalRoles'
 import { ShipmentTransfer } from './ShipmentTransfer'
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import type { QueryDocumentSnapshot } from 'firebase/firestore'
@@ -260,7 +260,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
     (s: Shipment) => {
       if (!hasOperationalRole(currentUser, ['secretaria', 'encargado_agencia', 'directiva_admin'])) return false
       if (!isShipmentPendingDestinationReception(s.status)) return false
-      const isAdmin = currentUser.role === 'directiva_admin'
+      const isAdmin = isOperationalAdmin(currentUser)
       const allowed = new Set([currentUser.primaryBranchId, ...(currentUser.allowedBranchIds || [])])
       if (!isAdmin && !allowed.has(s.destinationBranchId)) return false
       return s.destinationBranchId === currentBranch.id || isAdmin
@@ -272,7 +272,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
     (s: Shipment) => {
       if (!hasOperationalRole(currentUser, ['secretaria', 'encargado_agencia', 'directiva_admin'])) return false
       if (!isShipmentReadyForCounterDelivery(s.status)) return false
-      const isAdmin = currentUser.role === 'directiva_admin'
+      const isAdmin = isOperationalAdmin(currentUser)
       const allowed = new Set([currentUser.primaryBranchId, ...(currentUser.allowedBranchIds || [])])
       if (!isAdmin && !allowed.has(s.destinationBranchId)) return false
       return s.destinationBranchId === currentBranch.id || isAdmin

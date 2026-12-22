@@ -187,6 +187,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
       uid: userProfile.uid,
       primaryBranchId: userProfile.primaryBranchId,
     },
+    isOperationalAdminUser: isOperationalAdmin(userProfile),
     simplifiedTransfer: true,
     onNavigateToTab: (tabId) => { if (tabs.some(tab => tab.id === tabId)) setActiveTab(tabId) },
     onSetSubTab: (module, subTabId) => {

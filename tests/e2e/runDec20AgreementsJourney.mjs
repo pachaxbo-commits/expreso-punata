@@ -26,6 +26,8 @@ const runId = Date.now().toString(36)
 const punSec = { uid: `sec-pun-${runId}`, email: `sec.pun.${runId}@example.test`, password: 'LocalOnly!2026', role: 'secretaria', branch: 'punata', name: 'Secretaría Punata' }
 const cbbSec = { uid: `sec-cbb-${runId}`, email: `sec.cbb.${runId}@example.test`, password: 'LocalOnly!2026', role: 'secretaria', branch: 'cochabamba', name: 'Secretaría Cochabamba' }
 const dirAdmin = { uid: `dir-adm-${runId}`, email: `dir.adm.${runId}@example.test`, password: 'LocalOnly!2026', role: 'directiva_admin', branch: 'cochabamba', name: 'Directiva Admin E2E' }
+const nelsonAdmin = { uid: `nelson-adm-${runId}`, email: `nelson.${runId}@example.test`, password: 'LocalOnly!2026', role: 'afiliado_admin', branch: 'punata', allowedBranchIds: ['punata', 'cochabamba'], name: 'Nelson Admin E2E' }
+const singleAffAdmin = { uid: `aff-one-${runId}`, email: `aff.one.${runId}@example.test`, password: 'LocalOnly!2026', role: 'afiliado_admin', branch: 'punata', allowedBranchIds: ['punata'], name: 'Afiliado Admin Una Agencia' }
 
 function startStaticServer(port = 4178) {
   const distDir = path.resolve('dist')
@@ -48,7 +50,7 @@ async function seedAccount(account) {
     role: account.role,
     fullName: account.name,
     primaryBranchId: account.branch,
-    allowedBranchIds: account.role === 'directiva_admin' ? ['punata', 'cochabamba'] : [account.branch],
+    allowedBranchIds: account.allowedBranchIds || (account.role === 'directiva_admin' ? ['punata', 'cochabamba'] : [account.branch]),
     isActive: true,
   })
   await authAdmin.createUser({ uid: account.uid, email: account.email, password: account.password, displayName: account.name })
@@ -91,6 +93,8 @@ async function run() {
   await seedAccount(punSec)
   await seedAccount(cbbSec)
   await seedAccount(dirAdmin)
+  await seedAccount(nelsonAdmin)
+  await seedAccount(singleAffAdmin)
 
   // Seed one affiliate to verify row actions & individual sheet printing
   await db.collection('union_members').doc(`mem-${runId}`).set({
@@ -300,7 +304,93 @@ async function run() {
     await assertNoHorizontalOverflow(pageAdmin, 'Ficha Afiliado Admin')
     await pageAdmin.getByRole('button', { name: 'Cerrar', exact: true }).click()
     await ctxAdmin.close()
-    console.log(JSON.stringify({ ok: true, trackingCode, message: 'E2E Acuerdos 20 Dic completado en ambas agencias y 4 tamaños de pantalla.' }))
+
+    // =========================================================================
+    // 4. NELSON (afiliado_admin multisucursal): Todas las pestañas admin,
+    //    alta de secretarias Punata/Cochabamba, conductores, plantillas y reportes
+    // =========================================================================
+    const ctxNelson = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const pageNelson = await ctxNelson.newPage()
+    pageNelson.on('dialog', async (dialog) => { await dialog.accept() })
+    await signIn(pageNelson, nelsonAdmin)
+    const sidebarNelson = pageNelson.getByRole('complementary', { name: 'Navegación principal' })
+
+    for (const label of [
+      'Pasajes',
+      'Encomiendas',
+      'Módulos de Almacén',
+      'Caja del Turno',
+      'Afiliados & Aportes',
+      'Personal & Gastos',
+      'Inventario / Bienes Fijos',
+      'Reportes & Estadísticas',
+      'Configuración',
+    ]) {
+      await sidebarNelson.getByRole('button', { name: label, exact: true }).waitFor({ timeout: 10000 })
+    }
+    assert.equal(await sidebarNelson.getByText(/Despachos y Ruta/i).count(), 0, 'Nelson no debe ver Despachos y Ruta')
+    assert.equal(await sidebarNelson.getByText(/Comisiones de conductores/i).count(), 0, 'Nelson no debe ver Comisiones de conductores')
+
+    // Configuración -> Usuarios y Permisos: crear secretaria Punata y secretaria Cochabamba
+    await sidebarNelson.getByRole('button', { name: 'Configuración', exact: true }).click()
+    await pageNelson.getByRole('button', { name: /Usuarios y Permisos/i }).click()
+    await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').waitFor({ timeout: 10000 })
+
+    // Crear secretaria Punata
+    await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').click()
+    await pageNelson.locator('input[placeholder="Ej. María Flores Rocha"]').fill('Secretaria Punata Creada')
+    await pageNelson.locator('input[placeholder="usuario@expresopunata.com"]').fill(`sec.pun.ui.${runId}@example.test`)
+    await pageNelson.locator('input[placeholder="Ej. 75999279"]').fill('71720001')
+    await pageNelson.getByRole('button', { name: 'Crear Operador', exact: true }).click()
+    await pageNelson.getByText('Secretaria Punata Creada').waitFor({ timeout: 15000 })
+
+    // Crear secretaria Cochabamba
+    await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').click()
+    const newUserForm = pageNelson.locator('form').filter({ hasText: 'Rol Operativo' })
+    await newUserForm.locator('input[placeholder="Ej. María Flores Rocha"]').fill('Secretaria Cbb Creada')
+    await newUserForm.locator('input[placeholder="usuario@expresopunata.com"]').fill(`sec.cbb.ui.${runId}@example.test`)
+    await newUserForm.locator('input[placeholder="Ej. 75999279"]').fill('71720002')
+    await newUserForm.locator('select').nth(1).selectOption('cochabamba')
+    await newUserForm.getByRole('button', { name: 'Crear Operador', exact: true }).click()
+    await pageNelson.getByText('Secretaria Cbb Creada').waitFor({ timeout: 15000 })
+
+    // Configuración -> Conductores y Móviles: registrar conductor/móvil sin Auth
+    await pageNelson.getByRole('button', { name: /Conductores y Móviles/i }).click()
+    await pageNelson.getByRole('button', { name: /Nuevo conductor y móvil/i }).click()
+    await pageNelson.locator('input[placeholder="Ej. Juan Carlos Mamani"]').fill('Chofer Nelson E2E')
+    await pageNelson.locator('input[placeholder="Ej. 14"]').fill('33')
+    await pageNelson.locator('input[placeholder="Ej. 4055-XYZ"]').fill('3333-EPN')
+    await pageNelson.getByRole('button', { name: /Registrar y usar|Guardar conductor/i }).click()
+    await pageNelson.getByText('Chofer Nelson E2E', { exact: true }).waitFor({ timeout: 15000 })
+
+    // Configuración -> Impresoras y Tickets -> Centro de plantillas (edición habilitada)
+    await pageNelson.getByRole('button', { name: /Impresoras y Tickets/i }).click()
+    await pageNelson.getByRole('button', { name: /Centro de plantillas/i }).click()
+    await pageNelson.getByRole('button', { name: /Guía de encomienda/i }).click()
+    await pageNelson.getByText(/Mostrando el diseño predeterminado|Plantilla sincronizada/i).waitFor({ timeout: 15000 })
+    assert.equal(await pageNelson.getByText(/Vista de solo lectura/i).count(), 0, 'Nelson debe poder editar plantillas de impresión')
+
+    // Reportes & Estadísticas: consultar ambas agencias sin error de permisos
+    await sidebarNelson.getByRole('button', { name: 'Reportes & Estadísticas', exact: true }).click()
+    await pageNelson.waitForTimeout(1000)
+    assert.equal(await pageNelson.getByText(/No tiene acceso|No tiene autorización|permission-denied/i).count(), 0, 'Nelson no debe recibir errores de permisos en Reportes')
+    await assertNoHorizontalOverflow(pageNelson, 'Nelson Configuracion y Reportes')
+    await ctxNelson.close()
+
+    // =========================================================================
+    // 5. AFILIADO_ADMIN DE UNA SOLA AGENCIA: Mantiene acceso restringido
+    // =========================================================================
+    const ctxSingle = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const pageSingle = await ctxSingle.newPage()
+    await signIn(pageSingle, singleAffAdmin)
+    const sidebarSingle = pageSingle.getByRole('complementary', { name: 'Navegación principal' })
+    await sidebarSingle.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).waitFor({ timeout: 10000 })
+    for (const forbidden of ['Configuración', 'Encomiendas', 'Pasajes', 'Caja del Turno', 'Reportes & Estadísticas']) {
+      assert.equal(await sidebarSingle.getByRole('button', { name: forbidden, exact: true }).count(), 0, `afiliado_admin de una agencia no debe ver ${forbidden}`)
+    }
+    await ctxSingle.close()
+
+    console.log(JSON.stringify({ ok: true, trackingCode, message: 'E2E Acuerdos 20 Dic + Hotfix Nelson completado en ambas agencias y 4 tamaños de pantalla.' }))
   } finally {
     await browser.close()
     server.close()

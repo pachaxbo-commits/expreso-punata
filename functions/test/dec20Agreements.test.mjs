@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import {
+  adminProvisionUser,
   manageOperationalDriver,
   listActiveDrivers,
   createShipment,
@@ -735,4 +736,103 @@ test('PR #81: pasajes funciona con conductores sin Auth, valida vehículo/conduc
 
   const daily = await getDailyOperationsReport.run(req('sec-pun', { branchId: 'punata' }))
   assert.equal(daily.income.tickets, 4500)
+})
+
+test('hotfix Nelson: afiliado_admin multisucursal tiene permisos administrativos completos y afiliado_admin de una sola agencia sigue restringido', async () => {
+  await seedUser('nelson-admin', 'afiliado_admin', 'punata', ['punata', 'cochabamba'], true)
+  await seedUser('single-aff-admin', 'afiliado_admin', 'punata', ['punata'], true)
+
+  // Nelson puede aprovisionar secretarias en Punata y Cochabamba
+  const secPun = await adminProvisionUser.run(req('nelson-admin', {
+    fullName: 'Secretaria Punata Nueva',
+    email: 'sec.pun.nelson@example.test',
+    phone: '71710001',
+    role: 'secretaria',
+    primaryBranchId: 'punata',
+    allowedBranchIds: ['punata'],
+    isActive: true,
+  }))
+  const secCbb = await adminProvisionUser.run(req('nelson-admin', {
+    fullName: 'Secretaria Cochabamba Nueva',
+    email: 'sec.cbb.nelson@example.test',
+    phone: '71710002',
+    role: 'secretaria',
+    primaryBranchId: 'cochabamba',
+    allowedBranchIds: ['cochabamba'],
+    isActive: true,
+  }))
+  assert.equal(secPun.success, true)
+  assert.equal(secCbb.success, true)
+  assert.equal(secPun.profile.role, 'secretaria')
+  assert.equal(secCbb.profile.role, 'secretaria')
+
+  // Nelson puede registrar conductores y móviles sin Auth
+  const drv = await manageOperationalDriver.run(req('nelson-admin', {
+    action: 'create',
+    driverData: { fullName: 'Conductor Nelson Test', mobileNumber: '45', plate: '4545-EPN', phone: '71745000', branchId: 'both' },
+  }))
+  assert.equal(drv.success, true)
+  assert.equal(drv.driver.hasAuthAccount, false)
+
+  // Nelson puede editar plantillas de impresión
+  const tplBefore = await getDocumentPrintTemplate.run(req('nelson-admin', { documentType: 'shipment_guide' }))
+  assert.equal(tplBefore.canEdit, true)
+
+  // Nelson puede consultar todos los reportes administrativos (incl. custodia global y comisiones históricas)
+  const shipReport = await getSystemReport.run(req('nelson-admin', { reportType: 'shipments', branchId: 'all' }))
+  assert.equal(shipReport.reportType, 'shipments')
+  const dashReport = await getSystemReport.run(req('nelson-admin', { reportType: 'consolidated_dashboard', branchId: 'all' }))
+  assert.equal(dashReport.reportType, 'consolidated_dashboard')
+  const drvReport = await getSystemReport.run(req('nelson-admin', { reportType: 'drivers', branchId: 'all' }))
+  assert.equal(drvReport.custodyDataScope, 'global')
+  const commReport = await getSystemReport.run(req('nelson-admin', { reportType: 'commissions', branchId: 'all' }))
+  assert.equal(commReport.reportType, 'commissions')
+
+  // afiliado_admin de UNA sola sucursal sigue rechazado en todas las operaciones administrativas
+  await assert.rejects(
+    () => adminProvisionUser.run(req('single-aff-admin', {
+      fullName: 'No Autorizada',
+      email: 'no.auth@example.test',
+      phone: '70001111',
+      role: 'secretaria',
+      primaryBranchId: 'punata',
+      allowedBranchIds: ['punata'],
+      isActive: true,
+    })),
+    { code: 'permission-denied' },
+  )
+  await assert.rejects(
+    () => manageOperationalDriver.run(req('single-aff-admin', {
+      action: 'create',
+      driverData: { fullName: 'Conductor Bloqueado', mobileNumber: '88', plate: '8888-BLK', branchId: 'punata' },
+    })),
+    { code: 'permission-denied' },
+  )
+  await assert.rejects(
+    () => getSystemReport.run(req('single-aff-admin', { reportType: 'shipments', branchId: 'punata' })),
+    { code: 'permission-denied' },
+  )
+  await assert.rejects(
+    () => saveDocumentPrintTemplate.run(req('single-aff-admin', {
+      documentType: 'shipment_guide',
+      expectedVersion: 0,
+      template: {
+        documentType: 'shipment_guide',
+        version: 0,
+        paperFormat: '80mm',
+        marginsMm: 2,
+        fontSize: 'normal',
+        separator: 'dashed',
+        secondCopyEnabled: true,
+        cutBetweenCopies: 'page_break',
+        cutAtEnd: 'driver',
+        cutPreference: 'partial',
+        copies: [
+          { label: 'CLIENTE', visibleFields: ['title', 'tracking', 'timestamp', 'route', 'footer'], order: ['title', 'tracking', 'timestamp', 'route', 'footer'], showBranchContact: true, showLogo: true, fieldStyles: {}, compact: false },
+          { label: 'COPIA AGENCIA', visibleFields: ['title', 'tracking', 'timestamp', 'route', 'footer'], order: ['title', 'tracking', 'timestamp', 'route', 'footer'], showBranchContact: false, showLogo: false, fieldStyles: {}, compact: true },
+        ],
+      },
+    })),
+    { code: 'permission-denied' },
+  )
 })
