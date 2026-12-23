@@ -1,4 +1,5 @@
 import QRCode from 'qrcode'
+import { THERMAL_TICKET_LOGO, ticketLogoCss, ticketLogoUrl } from './ticketLogoPresentation.ts'
 import type { PaperFormat, UnifiedDocumentPayload } from '../../types/printing.ts'
 import { getRequiredTemplateFields, normalizeDocumentTemplate, resolveSwornDeclarationText, templateFieldValue, TEMPLATE_FIELD_CATALOG, type DocumentPrintTemplate, type TemplateFieldId } from '../../services/printing/documentTemplates.ts'
 
@@ -20,8 +21,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   const isGuide = doc.documentType === 'shipment_guide'
   const isUnionFinePaymentReceipt = doc.metadata?.unionFinePaymentReceipt === true
   const isUnionPaymentReceipt = doc.documentType === 'member_due_receipt' || isUnionFinePaymentReceipt
-  const renderedLogoUrl = isUnionPaymentReceipt ? '/brand/expreso-punata-logo-thermal.png' : doc.logoUrl
-  const logoMaxHeight = isGuide && width === 58 ? '24mm' : '14mm'
+  const renderedLogoUrl = isUnionPaymentReceipt ? THERMAL_TICKET_LOGO : ticketLogoUrl(doc.logoUrl, true)
   const requiredGuideFields = new Set(getRequiredTemplateFields('shipment_guide'))
   const renderGuideFields = (copy: DocumentPrintTemplate['copies'][number], fields: TemplateFieldId[]) => {
     const groups: { name: string; rows: string[] }[] = []
@@ -82,7 +82,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${e(doc.title)} · ${e(doc.documentNumber)}</title><style>
     @page{size:${width}mm auto;margin:${template.marginsMm}mm}*{box-sizing:border-box}body{width:${doc.documentType === 'shipment_guide' ? Math.min(width - 2 * template.marginsMm, width === 58 ? 48 : 72) : width}mm;margin:0 auto;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:${font};line-height:1.3;color:#111;padding-bottom:2mm}
     ${doc.documentType === 'shipment_guide' ? '.agency .field{margin:.55mm 0}.agency header{margin-bottom:1mm}.agency .separator{margin:1mm 0}' : ''}
-    .copy{width:100%;padding:0 1mm var(--copy-pad);break-inside:avoid}header{text-align:center;margin-bottom:2mm}.company{display:block;font-size:1.2em;letter-spacing:.1px}.institution-detail{font-size:.85em}.copy-label{display:block;font-size:1.05em;margin-top:1mm}.logo{display:block;max-width:34mm;max-height:${logoMaxHeight};object-fit:contain;margin:0 auto 1mm}.separator{border-top:${separator};margin:2mm 0}.field{margin:1.2mm 0;overflow-wrap:anywhere}.field span{font-weight:500}.qr{text-align:center;margin:2mm}.qr img{width:28mm;height:28mm;display:block;margin:auto}.qr small{font-size:.8em}.page-break{break-after:page;height:0}.continuous-gap{height:2mm;border-top:1px dashed #aaa;margin:2mm 0}
+    .copy{width:100%;padding:0 1mm var(--copy-pad);break-inside:avoid}header{text-align:center;margin-bottom:2mm}.company{display:block;font-size:1.2em;letter-spacing:.1px}.institution-detail{font-size:.85em}.copy-label{display:block;font-size:1.05em;margin-top:1mm}${ticketLogoCss(paper)}.separator{border-top:${separator};margin:2mm 0}.field{margin:1.2mm 0;overflow-wrap:anywhere}.field span{font-weight:500}.qr{text-align:center;margin:2mm}.qr img{width:28mm;height:28mm;display:block;margin:auto}.qr small{font-size:.8em}.page-break{break-after:page;height:0}.continuous-gap{height:2mm;border-top:1px dashed #aaa;margin:2mm 0}
     .thermal-guide{font-family:Arial,Helvetica,sans-serif;font-size:${template.fontSize === 'compact' ? '11px' : template.fontSize === 'large' ? '14px' : '12px'};line-height:1.25;color:#000}
     .thermal-guide header{border-bottom:1px solid #000;padding-bottom:1.3mm;margin-bottom:1.3mm}
     .thermal-guide .institution-detail,.thermal-guide .qr small{font-size:.94em}
