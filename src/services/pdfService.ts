@@ -111,8 +111,8 @@ export async function generateShipmentGuidePdf(shipment: Shipment): Promise<Blob
   doc.setFillColor(255, 255, 255)
   doc.roundedRect(8, 6.5, 23, 22, 1, 1, 'F')
   const logoSourceSize = await getImageDimensions(EXPRESO_PUNATA_LOGO_DATA_URL)
-  const logoSize = containedImageSize(logoSourceSize.width, logoSourceSize.height, 20, 20)
-  doc.addImage(EXPRESO_PUNATA_LOGO_DATA_URL, 'WEBP', 9.5 + (20 - logoSize.width) / 2, 7 + (20 - logoSize.height) / 2, logoSize.width, logoSize.height)
+  const logoSize = containedImageSize(logoSourceSize.width, logoSourceSize.height, 22, 21)
+  doc.addImage(EXPRESO_PUNATA_LOGO_DATA_URL, 'WEBP', 19.5 - logoSize.width / 2, 17.5 - logoSize.height / 2, logoSize.width, logoSize.height)
 
   doc.setTextColor(250, 204, 21)
   doc.setFont('helvetica', 'bold')

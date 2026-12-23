@@ -1,4 +1,5 @@
 import QRCode from 'qrcode'
+import { ticketLogoCss, ticketLogoUrl } from './ticketLogoPresentation.ts'
 import { readableError } from '../../utils/readableError.ts'
 import { buildShipmentTicketTemplateHtml } from './shipmentTicketTemplateRenderer.ts'
 import type { ShipmentTicketTemplate } from '../../services/printing/ticketTemplates.ts'
@@ -122,6 +123,7 @@ export async function buildDocumentHtml(
     .bold { font-weight: bold; }
     .uppercase { text-transform: uppercase; }
     .header-box { text-align: center; margin-bottom: 5px; }
+    ${ticketLogoCss(paperFormat === '58mm' || paperFormat === '80mm' ? paperFormat : 'office')}
     .company-title { font-size: ${isThermal ? '16px' : '20px'}; font-weight: 800; letter-spacing: 0.5px; margin: 0; }
     .doc-title { font-size: ${isThermal ? '13px' : '15px'}; font-weight: bold; margin: 3px 0 1px 0; }
     .doc-num { font-size: ${isThermal ? '12px' : '14px'}; font-weight: 800; }
@@ -146,7 +148,7 @@ export async function buildDocumentHtml(
 
   <!-- ENCABEZADO INSTITUCIONAL OFICIAL (EXCLUSIVAMENTE EXPRESO PUNATA) -->
   <div class="header-box">
-    ${options.includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img alt="" src="${escapeHtml(doc.logoUrl)}" referrerpolicy="no-referrer" style="max-width: 38mm; max-height: 15mm; object-fit: contain;">` : ''}
+    ${options.includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" alt="Logo institucional" src="${escapeHtml(ticketLogoUrl(doc.logoUrl, isThermal))}" referrerpolicy="no-referrer">` : ''}
     <div class="company-title">${escapeHtml(doc.companyName || 'EXPRESO PUNATA')}</div>
     <div style="font-size: 10px; margin-top: 1px;">Agencia: ${escapeHtml(doc.branchName || doc.branchId)} ${doc.branchAddress ? '— ' + escapeHtml(doc.branchAddress) : ''}</div>
     ${doc.branchPhone ? `<div style="font-size: 10px;">Teléfono: ${escapeHtml(doc.branchPhone)}</div>` : ''}

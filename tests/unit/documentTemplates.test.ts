@@ -75,10 +75,10 @@ test('official logo is enabled for browser shipment guides at 58mm without enabl
   const template = createDefaultDocumentTemplate('shipment_guide')
   const includeLogo = shouldIncludeDocumentLogo(false, doc.documentType, '58mm', 'browser_dialog')
   const html = await buildDocumentHtml(doc, '58mm', { documentTemplate: template, includeLogo, copyIndex: 0 })
-  assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp" alt="Logo institucional">/)
-  assert.match(html, /max-width:34mm;max-height:24mm;object-fit:contain;margin:0 auto 1mm/)
+  assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo-thermal\.png" alt="Logo institucional">/)
+  assert.match(html, /width:46mm;max-width:100%;height:auto;max-height:26mm;object-fit:contain;margin:0 auto 1.5mm/)
   const html80 = await buildDocumentHtml(doc, '80mm', { documentTemplate: template, includeLogo: true, copyIndex: 0 })
-  assert.match(html80, /max-width:34mm;max-height:14mm;object-fit:contain;margin:0 auto 1mm/)
+  assert.match(html80, /width:64mm;max-width:100%;height:auto;max-height:36mm;object-fit:contain;margin:0 auto 1.5mm/)
 
   const duesReceipt = sample('member_due_receipt')
   duesReceipt.logoUrl = '/brand/expreso-punata-logo.webp'
@@ -224,7 +224,7 @@ test('guide prints both official addresses before a single notice in each copy',
     for (const copyIndex of [0, 1] as const) {
       const html = await buildDocumentHtml(doc, width, { documentTemplate: template, copyIndex, includeLogo: true })
       assert.doesNotMatch(html, /<header>[^]*?Dirección[^]*?<\/header>|Detalle \/ bultos|Condición de pago|PAGADO EN ORIGEN/)
-      assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo\.webp"/)
+      assert.match(html, /<img class="logo" src="\/brand\/expreso-punata-logo-thermal\.png"/)
       assert.match(html, /Detalle<\/span>.*Cajas <b>\(2\)<\/b>/)
       assert.match(html, /Oficina Punata:<\/b> Calle Bolívar y Antofagasta\. · Tel\. 4577050/)
       assert.match(html, /Oficina Cochabamba:<\/b> Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
@@ -237,7 +237,7 @@ test('guide prints both official addresses before a single notice in each copy',
     }
   }
   const genericHtml = await buildDocumentHtml(doc, 'letter', { includeLogo: true })
-  assert.match(genericHtml, /<img alt="" src="\/brand\/expreso-punata-logo\.webp"/)
+  assert.match(genericHtml, /<img class="logo" alt="Logo institucional" src="\/brand\/expreso-punata-logo\.webp"/)
   assert.match(genericHtml, /Calle Bolívar y Antofagasta\. · Tel\. 4577050/)
   assert.match(genericHtml, /Av\. República, esquina Guayaramerín\. · Tel\. 4569662/)
   assert.match(genericHtml, /Celulares:<\/b> 67401648 · 68581654 · 67402367/)

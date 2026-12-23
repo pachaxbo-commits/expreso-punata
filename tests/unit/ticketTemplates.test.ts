@@ -69,12 +69,12 @@ test('thermal shipment logo is enlarged proportionally for 58 mm and 80 mm paper
   const template = normalizeShipmentTicketTemplate({ ...DEFAULT_SHIPMENT_TICKET_TEMPLATE, secondCopyEnabled: false })
 
   const html58 = await buildShipmentTicketTemplateHtml(doc, '58mm', template, { includeLogo: true })
-  assert.match(html58, /max-width:44mm;max-height:23mm;object-fit:contain/)
+  assert.match(html58, /width:46mm;max-width:100%;height:auto;max-height:26mm;object-fit:contain/)
   assert.match(html58, /src="\/brand\/expreso-punata-logo-thermal\.png"/)
   assert.doesNotMatch(html58, /src="\/brand\/expreso-punata-logo\.webp"/)
 
   const html80 = await buildShipmentTicketTemplateHtml(doc, '80mm', template, { includeLogo: true })
-  assert.match(html80, /max-width:58mm;max-height:30mm;object-fit:contain/)
+  assert.match(html80, /width:64mm;max-width:100%;height:auto;max-height:36mm;object-fit:contain/)
   assert.match(html80, /src="\/brand\/expreso-punata-logo-thermal\.png"/)
 })
 
