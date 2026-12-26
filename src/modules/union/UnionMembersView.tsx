@@ -928,6 +928,9 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
           editingMember={editingMember}
           onClose={() => setIsMemberModalOpen(false)}
           onSuccess={(saved) => {
+            setMembers(current => current.map(member =>
+              member.id === saved.id ? { ...member, ...saved } : member
+            ))
             setIsMemberModalOpen(false)
             setFeedback({
               type: 'success',
@@ -1189,10 +1192,10 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
         locality: locality.trim(), birthDate, joinedAt, retiredAt,
         status: retiredAt ? 'retired' : status,
         category,
-        vehiclePlate: vehiclePlate.trim().toUpperCase() || undefined,
-        assignedMobileNumber: assignedMobileNumber.trim() || undefined,
+        vehiclePlate: vehiclePlate.trim().toUpperCase(),
+        assignedMobileNumber: assignedMobileNumber.trim(),
         monthlyFeeBob: feeNum,
-        notes: notes.trim() || undefined,
+        notes: notes.trim(),
       })
       onSuccess(res.member)
     } catch (err: unknown) {
@@ -1223,7 +1226,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
           </button>
         </div>
 
-        <form noValidate onSubmit={handleSubmit} className="p-3 sm:p-6 space-y-4 overflow-y-auto min-h-0 scroll-pt-20">
+        <form noValidate onChange={() => setErrorMessage(null)} onSubmit={handleSubmit} className="p-3 sm:p-6 space-y-4 overflow-y-auto min-h-0 scroll-pt-20">
           {errorMessage && (
             <div role="alert" className="sticky top-0 z-10 p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-800">
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
@@ -1444,8 +1447,13 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                   Estado *
                 </label>
                 <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as typeof status)}
+                  aria-label="Estado de afiliación"
+                  value={retiredAt ? 'retired' : status}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof status
+                    if (next !== 'retired') setRetiredAt('')
+                    setStatus(next)
+                  }}
                   className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 >
                   <option value="active">Activo</option>
@@ -1457,7 +1465,10 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
               </div>
               <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" name="birthDate" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
               <label className="text-xs font-bold text-slate-700">Ingreso *<input type="date" name="joinedAt" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
-              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" name="retiredAt" value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" name="retiredAt" value={retiredAt} onChange={e => {
+                setRetiredAt(e.target.value)
+                if (!e.target.value && status === 'retired') setStatus('active')
+              }} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1">

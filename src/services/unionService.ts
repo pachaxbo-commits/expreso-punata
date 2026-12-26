@@ -615,7 +615,7 @@ export function subscribeUnionMembers(
       ? query(base, where('branchId', 'in', profile.allowedBranchIds?.length ? profile.allowedBranchIds : [profile.primaryBranchId].filter(Boolean)))
       : query(base, orderBy('memberNumber', 'asc'))
     unsubscribe = onSnapshot(q, (snapshot) => {
-      if (!cancelled) onData(snapshot.docs.map((memberDoc) => ({ id: memberDoc.id, ...memberDoc.data() })) as UnionMember[])
+      if (!cancelled) onData(snapshot.docs.map((memberDoc) => ({ ...memberDoc.data(), id: memberDoc.id })) as UnionMember[])
     }, (err) => { console.warn('[unionService] Error al suscribir a socios:', err); onError?.(err) })
     if (cancelled) unsubscribe()
   })().catch((err) => onError?.(err as Error))
