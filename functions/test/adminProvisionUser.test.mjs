@@ -683,6 +683,17 @@ test('afiliado_admin gestiona altas, alcance y estados sin conceder soporte', as
   assert.equal(affiliate.unionMemberId, member.id)
   const limited = (await provision({ email: `limited-${suffix}@example.test`, role: 'afiliado_admin', allowedBranchIds: ['punata'] })).profile
   assert.equal(limited.unionMemberId, null)
+  const extraMember = await db.collection('union_members').add({ branchId: 'punata', status: 'active' })
+  const edit = { targetUid: limited.uid, role: 'afiliado_admin', allowedBranchIds: ['punata'] }
+  await provision({ ...edit, unionMemberId: extraMember.id })
+  await provision({ ...edit, phone: undefined })
+  const profileRef = db.collection('users').doc(limited.uid)
+  assert.equal((await profileRef.get()).data().unionMemberId, extraMember.id)
+  assert.equal((await profileRef.get()).data().phone, '70000000')
+  await provision({ ...edit, unionMemberId: '', phone: '' })
+  assert.equal((await profileRef.get()).data().unionMemberId, null)
+  assert.equal((await profileRef.get()).data().phone, '')
+  await assert.rejects(provision({ targetUid: affiliate.uid, role: 'afiliado', unionMemberId: '' }), { code: 'invalid-argument' })
   for (const uid of [affiliate.uid, limited.uid, secretary.uid]) {
     await assert.rejects(provision({ targetUid: secretary.uid, role: 'afiliado_admin', allowedBranchIds: branches }, uid), { code: 'permission-denied' })
   }

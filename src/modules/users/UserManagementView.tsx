@@ -1231,7 +1231,7 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ user, onClose, onSuccess 
               : [primaryBranchId, ...allowedBranches],
         assignedVehiclePlate: user.role === 'conductor' ? vehiclePlate.trim() : undefined,
         assignedMobileNumber: user.role === 'conductor' ? mobileNumber.trim() : undefined,
-        unionMemberId: ['afiliado', 'afiliado_admin'].includes(user.role) ? (unionMemberId || undefined) : undefined,
+        unionMemberId: ['afiliado', 'afiliado_admin'].includes(user.role) ? unionMemberId : undefined,
         isActive: user.isActive,
       }
 
@@ -1401,8 +1401,11 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ user, onClose, onSuccess 
           {['afiliado', 'afiliado_admin'].includes(user.role) && (
             <div>
               <label className="font-bold text-slate-700 block mb-1">Afiliado vinculado</label>
-              <select value={unionMemberId} onChange={(e) => setUnionMemberId(e.target.value)} className="w-full p-2.5 border border-slate-300 rounded-lg bg-white">
+              <select required={user.role === 'afiliado'} value={unionMemberId} onChange={(e) => setUnionMemberId(e.target.value)} className="w-full p-2.5 border border-slate-300 rounded-lg bg-white">
                 <option value="">Sin vinculación</option>
+                {unionMemberId && !availableMembers.some(member => member.id === unionMemberId) && (
+                  <option value={unionMemberId}>Vínculo actual · {unionMemberId}</option>
+                )}
                 {availableMembers.map(member => <option key={member.id} value={member.id}>{member.memberNumber} · {member.fullName}</option>)}
               </select>
               <p className="mt-1 text-xs text-slate-500">La vinculación se valida nuevamente en Cloud Functions.</p>

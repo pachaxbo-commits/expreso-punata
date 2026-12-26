@@ -856,6 +856,8 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
         currentBranchId={currentBranch.id}
         onShipmentUpdated={(updated) => {
           setSelectedShipment(updated)
+          setServerResults(previous => previous.map(item => item.id === updated.id ? updated : item))
+          setHistoricalShipments(previous => previous.map(item => item.id === updated.id ? updated : item))
           if (onShipmentUpdated) onShipmentUpdated(updated)
         }}
         onReceiveShipment={(target) => {

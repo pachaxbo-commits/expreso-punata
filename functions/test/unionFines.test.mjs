@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { manageUnionMember, createUnionFine, listUnionFines, collectUnionFinePayment, openCashShift, getSystemReport } from '../index.js'
+import { manageUnionMember, getMemberAccountStatement, createUnionFine, listUnionFines, collectUnionFinePayment, openCashShift, getSystemReport } from '../index.js'
 
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
@@ -12,6 +12,35 @@ const db = getFirestore()
 async function user(uid, role, primaryBranchId = 'punata') {
   await db.collection('users').doc(uid).set({ uid, role, primaryBranchId, allowedBranchIds: role === 'afiliado_admin' ? ['punata', 'cochabamba'] : ['punata'], fullName: `Test ${role}`, isActive: true })
 }
+
+test('Afiliados homónimos conservan cuotas y multas independientes en el mismo período', async () => {
+  const suffix = Date.now().toString(36)
+  const auth = { uid: `isolation-${suffix}` }
+  await user(auth.uid, 'afiliado_admin')
+  const cases = []
+  for (const cents of [1234, 4567]) {
+    const memberId = `hom-${suffix}-${cents}`
+    await manageUnionMember.run({ auth, data: {
+      id: memberId, memberNumber: memberId, fullName: 'Nombre compartido', monthlyFeeCents: cents,
+    } })
+    const dueId = `${memberId}_2026-12`
+    await db.collection('union_dues').doc(dueId).set({
+      memberId, period: '2026-12', branchId: 'punata', amountCents: cents, balanceCents: cents, status: 'pending',
+    })
+    const { fine } = await createUnionFine.run({ auth, data: {
+      memberId, category: 'deportes', reason: 'Prueba de homónimos',
+      date: new Date().toISOString().slice(0, 10), amountCents: cents,
+    } })
+    cases.push({ memberId, dueId, fineId: fine.id })
+  }
+  for (const { memberId, dueId, fineId } of cases) {
+    const request = { auth, data: { memberId } }
+    const statement = await getMemberAccountStatement.run(request)
+    const { fines } = await listUnionFines.run(request)
+    assert.deepEqual(statement.dues.map(due => due.id), [dueId])
+    assert.deepEqual(fines.map(fine => fine.id), [fineId])
+  }
+})
 
 test('Multas: ciclo Bs 200, Caja, parcialidades, historial, idempotencia, concurrencia, autorización y reportes', async () => {
   const suffix = Date.now().toString(36)

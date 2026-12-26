@@ -258,8 +258,9 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
 
   const transportOptions = useMemo(() => {
     if (demo) return DEMO_TRANSPORT_OPTIONS
-    return buildTransportPairOptions(drivers, vehicles, { onlyActive: true })
-  }, [demo, drivers, vehicles])
+    const eligible = drivers.filter(d => !d.branchId || d.branchId === 'both' || d.branchId === originBranchId)
+    return buildTransportPairOptions(eligible, vehicles, { onlyActive: true })
+  }, [demo, drivers, vehicles, originBranchId])
 
   const filteredTransportOptions = useMemo(
     () => filterDriversAndVehicles(transportOptions, transportQuery).slice(0, 8),

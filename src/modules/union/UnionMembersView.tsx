@@ -111,7 +111,8 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
   const [members, setMembers] = useState<UnionMember[]>([])
   const [loadingMembers, setLoadingMembers] = useState(true)
   const [membersError, setMembersError] = useState(false)
-  const [fichaMember, setFichaMember] = useState<UnionMember | null>(null)
+  const [fichaId, setFichaId] = useState<string | null>(null)
+  const fichaMember = members.find(member => member.id === fichaId) ?? null
 
   // Período para cuotas (por defecto mes actual AAAA-MM)
   const currentPeriodStr = useMemo(() => {
@@ -708,7 +709,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
                     <div className="text-right">
                       <span className="text-xs text-slate-500 block">Cuota mensual:</span>
                       <span className="text-sm font-extrabold font-mono text-[#064e3b]">
-                        {formatCurrencyBob((m.monthlyFeeCents || Math.round(m.monthlyFeeBob * 100) || 5000), true)}
+                        {m.category === 'conductor' ? 'Exento' : formatCurrencyBob(m.monthlyFeeCents ?? Math.round((m.monthlyFeeBob ?? 0) * 100), true)}
                       </span>
                     </div>
 
@@ -725,7 +726,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => setFichaMember(m)}
+                        onClick={() => setFichaId(m.id)}
                         className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#064e3b] text-xs font-bold rounded-lg transition flex items-center gap-1"
                         title="Vista previa e impresión de ficha administrativa individual"
                       >
@@ -1013,7 +1014,7 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         member={fichaMember}
         operatorName={currentUser.fullName || 'Operador'}
         branchId={currentBranch.id}
-        onClose={() => setFichaMember(null)}
+        onClose={() => setFichaId(null)}
       />
 
       {childMember && (
@@ -1110,7 +1111,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
   const [locality, setLocality] = useState(editingMember?.locality || '')
   const [birthDate, setBirthDate] = useState(editingMember?.birthDate || '')
   const [joinedAt, setJoinedAt] = useState(editingMember?.joinedAt || new Date().toISOString().slice(0, 10))
-  const [retiredAt, setRetiredAt] = useState(editingMember?.retiredAt || '')
+  const [retiredAt, setRetiredAt] = useState(editingMember?.status === 'retired' ? editingMember.retiredAt || '' : '')
   const [category, setCategory] = useState<UnionMemberCategory>(
     editingMember?.category || 'propietario_transporte'
   )
@@ -1119,7 +1120,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
     editingMember?.assignedMobileNumber || ''
   )
   const [monthlyFeeBob, setMonthlyFeeBob] = useState<string>(
-    String(editingMember?.monthlyFeeBob ?? 50)
+    String(editingMember?.monthlyFeeCents != null ? editingMember.monthlyFeeCents / 100 : editingMember?.monthlyFeeBob ?? 50)
   )
   const [notes, setNotes] = useState(editingMember?.notes || '')
   const [loading, setLoading] = useState(false)
@@ -1166,7 +1167,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
     }
 
     const feeField = fields.namedItem('monthlyFeeBob')
-    const feeNum = Number(monthlyFeeBob)
+    const feeNum = category === 'conductor' ? 0 : Number(monthlyFeeBob)
     if (feeField instanceof HTMLInputElement && (!feeField.validity.valid || !Number.isFinite(feeNum))) {
       showFieldError('monthlyFeeBob', 'Ingrese una cuota mensual mayor o igual a cero, con hasta dos decimales.')
       return
@@ -1190,7 +1191,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
         driverLicenseCategory: driverLicenseCategory || null,
         address: address.trim(),
         locality: locality.trim(), birthDate, joinedAt, retiredAt,
-        status: retiredAt ? 'retired' : status,
+        status,
         category,
         vehiclePlate: vehiclePlate.trim().toUpperCase(),
         assignedMobileNumber: assignedMobileNumber.trim(),
@@ -1414,25 +1415,29 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none uppercase"
                 />
               </div>
-              <div>
-                <label htmlFor="union-member-fee" className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                  Cuota (Bs) *
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Bs</span>
-                  <input
-                    type="number"
-                    id="union-member-fee"
-                    name="monthlyFeeBob"
-                    step="0.01"
-                    min="0"
-                    value={monthlyFeeBob}
-                    onChange={(e) => setMonthlyFeeBob(e.target.value)}
-                    className="w-full pl-8 pr-2 py-2 border border-slate-200 rounded-xl bg-white text-xs font-mono font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    required
-                  />
+              {category === 'conductor' ? (
+                <p className="text-xs font-semibold text-emerald-800">Sin cuota mensual. Puede registrar multas.</p>
+              ) : (
+                <div>
+                  <label htmlFor="union-member-fee" className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Cuota (Bs) *
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Bs</span>
+                    <input
+                      type="number"
+                      id="union-member-fee"
+                      name="monthlyFeeBob"
+                      step="0.01"
+                      min="0"
+                      value={monthlyFeeBob}
+                      onChange={(e) => setMonthlyFeeBob(e.target.value)}
+                      className="w-full pl-8 pr-2 py-2 border border-slate-200 rounded-xl bg-white text-xs font-mono font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      required
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
 
@@ -1448,7 +1453,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                 </label>
                 <select
                   aria-label="Estado de afiliación"
-                  value={retiredAt ? 'retired' : status}
+                  value={status}
                   onChange={(e) => {
                     const next = e.target.value as typeof status
                     if (next !== 'retired') setRetiredAt('')
@@ -1465,10 +1470,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
               </div>
               <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" name="birthDate" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
               <label className="text-xs font-bold text-slate-700">Ingreso *<input type="date" name="joinedAt" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
-              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" name="retiredAt" value={retiredAt} onChange={e => {
-                setRetiredAt(e.target.value)
-                if (!e.target.value && status === 'retired') setStatus('active')
-              }} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" name="retiredAt" disabled={status !== 'retired'} value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
@@ -1528,7 +1530,7 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const pendingAmountBob = due.balanceCents !== undefined ? due.balanceCents / 100 : due.balanceBob || 50
+  const pendingAmountBob = due.balanceCents != null ? due.balanceCents / 100 : due.balanceBob ?? 0
   const [amountBob, setAmountBob] = useState<string>(pendingAmountBob.toFixed(2))
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qr' | 'transfer'>('cash')
   const [notes, setNotes] = useState<string>('')
@@ -2107,7 +2109,7 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
             <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div>
                 <h5 className="text-sm font-extrabold text-slate-900">Choferes vinculados</h5>
-                <p className="mt-1 text-xs text-slate-600">Vínculos administrativos con conductores existentes. No modifican viajes, vehículos ni comisiones.</p>
+                <p className="mt-1 text-xs text-slate-600">Busque por nombre y móvil. Si falta, registre el conductor y su móvil una sola vez en Encomiendas y vuelva a abrir el extracto. Cada guía se asigna desde Encomiendas.</p>
               </div>
               {driverLinkError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">{driverLinkError}</p>}
               {driverLinkNotice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-800">{driverLinkNotice}</p>}

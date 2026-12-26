@@ -961,7 +961,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
 }
 
 const AuthenticatedAppContent: React.FC = () => {
-  const { userProfile, isInitializing } = useAuth()
+  const { userProfile, isInitializing, currentBranchId } = useAuth()
 
   if (isInitializing) {
     return (
@@ -980,7 +980,8 @@ const AuthenticatedAppContent: React.FC = () => {
     return <SupportCenter />
   }
 
-  return <MainDashboard userProfile={userProfile} />
+  // A new session or branch must start with its own subscriptions, drafts and cash shift.
+  return <MainDashboard key={userProfile.uid + ':' + currentBranchId} userProfile={userProfile} />
 }
 
 export const App: React.FC = () => {

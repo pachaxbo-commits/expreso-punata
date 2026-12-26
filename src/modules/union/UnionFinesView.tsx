@@ -1,5 +1,5 @@
 import { getDefaultPrinter } from '../../services/printing/printerProfiles'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, PlusCircle, Printer, RefreshCw } from 'lucide-react'
 import type { UnionMember } from '../../types/index.ts'
 import { formatCurrencyBob, parseBobToCents } from '../../domain/parcelEngine.ts'
@@ -32,13 +32,26 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
   const [paymentPrintError, setPaymentPrintError] = useState('')
   const operationRef = useRef<{ fingerprint: string; key: string } | null>(null)
   const [form, setForm] = useState({ memberId: '', category: 'transporte' as UnionFineCategory, reason: '', description: '', date: new Date().toLocaleDateString('en-CA'), amount: '', notes: '' })
-  const reload = useCallback(async () => {
-    setLoading(true); setError('')
-    try { setFines(await listUnionFinesThroughBackend({ ...(memberFilter ? { memberId: memberFilter } : {}), ...(categoryFilter ? { category: categoryFilter as UnionFineCategory } : {}), ...(statusFilter !== 'all' ? { status: statusFilter } : {}) })) }
-    catch (e: unknown) { setError(readableError(e, 'No se pudieron consultar las multas.')) }
-    finally { setLoading(false) }
-  }, [memberFilter, categoryFilter, statusFilter])
-  useEffect(() => { void reload() }, [reload])
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    let current = true
+    setLoading(true)
+    setError('')
+    setFines([])
+    setPayingFineId(null)
+    void listUnionFinesThroughBackend({
+      ...(memberFilter ? { memberId: memberFilter } : {}),
+      ...(categoryFilter ? { category: categoryFilter as UnionFineCategory } : {}),
+      ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+    }).then(results => {
+      if (current) setFines(results)
+    }).catch(error => {
+      if (current) setError(readableError(error, 'No se pudieron consultar las multas.'))
+    }).finally(() => {
+      if (current) setLoading(false)
+    })
+    return () => { current = false }
+  }, [memberFilter, categoryFilter, statusFilter, revision])
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const filtered = fines.filter(fine => (!fromDate || fine.date >= fromDate) && (!toDate || fine.date <= toDate))
@@ -50,10 +63,18 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
       const fine = await createUnionFineThroughBackend({ memberId: form.memberId, category: form.category, reason: form.reason, description: form.description, date: form.date, amountCents, notes: form.notes })
       setNotice(`Multa ${fine.fineNumber} registrada como pendiente.`)
       setForm((current) => ({ ...current, reason: '', description: '', amount: '', notes: '' }))
-      await reload()
+      setRevision(value => value + 1)
     } catch (e: unknown) { setError(readableError(e, 'No se pudo registrar la multa.')) }
     finally { setSaving(false) }
   }
+  const startPayment = (fineId: string) => {
+    setError('')
+    setPaymentAmount('')
+    setPaymentNotes('')
+    setPaymentMethod('cash')
+    setPayingFineId(fineId)
+  }
+
   const submitPayment = async (event: React.FormEvent, fine: UnionFine) => {
     event.preventDefault()
     if (!activeShift || !canCollect || saving) return
@@ -133,7 +154,7 @@ export const UnionFinesView: React.FC<{ members: UnionMember[]; canCreate: boole
     {completedPayment && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs"><div><strong className="block text-emerald-900">Comprobante generado: {completedPayment.result.payment.receiptNumber}</strong><span>Pago: {formatCurrencyBob(completedPayment.result.payment.amountCents, true)} · Saldo restante: {formatCurrencyBob(completedPayment.result.balanceCents, true)}</span></div><button type="button" onClick={() => void reprintPayment(completedPayment.fine, completedPayment.result.payment, completedPayment.result.balanceCents)} disabled={printingFinePaymentId === completedPayment.result.payment.id} className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 font-bold text-white"><Printer className="h-4 w-4" />Imprimir comprobante</button><button type="button" onClick={() => setCompletedPayment(null)} className="rounded-lg border border-emerald-300 px-3 py-2 font-bold text-emerald-900">Cerrar</button></div>}
     {loading ? <div className="p-8 text-center text-sm text-slate-500"><RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin" />Cargando multas…</div> : filtered.length === 0 ? <div className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500"><AlertTriangle className="mx-auto mb-2 h-5 w-5" />No hay multas con los filtros seleccionados.</div> : <div className="space-y-2">{filtered.map((fine) => <article key={fine.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap justify-between gap-2"><div><strong className="text-sm">{fine.memberNumber} · {fine.memberName}</strong><p className="text-xs text-slate-600">{fine.fineNumber} · {categories.find((c) => c.value === fine.category)?.label} · {fine.date}</p>{fine.source === 'sports_attendance' && <p className="text-xs font-bold text-blue-700">Origen deportivo · {fine.description?.split('·').at(-1)?.trim()}</p>}<p className="mt-1 text-xs">{fine.reason}{fine.description ? ` — ${fine.description}` : ''}</p>{fine.notes && <p className="mt-1 text-xs text-slate-500">Observaciones: {fine.notes}</p>}{fine.financialReviewRequired && <p className="mt-1 text-xs font-bold text-red-700">Situación financiera pendiente de revisión autorizada.</p>}</div><div className="text-right text-xs"><span className="block">Importe {formatCurrencyBob(fine.amountCents, true)}</span><span className="block text-emerald-700">Pagado {formatCurrencyBob(fine.paidCents || 0, true)}</span><strong className={fine.balanceCents > 0 ? 'text-amber-700' : 'text-emerald-700'}>Saldo {formatCurrencyBob(fine.balanceCents, true)}</strong><span className="block">{fine.status === 'paid' ? 'Pagada' : fine.status === 'partial' ? 'Parcialmente pagada' : fine.status === 'voided' ? 'Anulada por corrección' : 'Pendiente'}</span></div></div>
       <details className="mt-3 border-t pt-2"><summary className="cursor-pointer text-xs font-bold text-emerald-800">Historial de pagos ({fine.payments?.length || 0})</summary>{!fine.payments?.length ? <p className="mt-2 text-xs text-slate-500">Sin pagos registrados.</p> : <div className="mt-2 space-y-1">{fine.payments.map((payment) => <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 p-2 text-xs"><span>{payment.receiptNumber} · {new Date(payment.paidAtIso).toLocaleString('es-BO')} · {payment.collectedByName} · {payment.paymentMethod}</span><div className="flex items-center gap-2"><strong>{formatCurrencyBob(payment.amountCents, true)}</strong>{payment.receiptNumber && payment.amountCents > 0 && payment.paidAtIso && <button type="button" onClick={() => void reprintPayment(fine, payment)} disabled={printingFinePaymentId !== null} className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-white px-2 py-1.5 text-[10px] font-bold text-emerald-800 disabled:opacity-50"><Printer className="h-3.5 w-3.5" />{printingFinePaymentId === payment.id ? 'Imprimiendo…' : 'Reimprimir'}</button>}</div></div>)}</div>}{paymentPrintError && <p role="alert" className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs font-semibold text-red-800">{paymentPrintError}</p>}</details>
-      {canCollect && fine.balanceCents > 0 && fine.status !== 'voided' && !fine.financialReviewRequired && <div className="mt-3 border-t pt-3">{!activeShift ? <p className="text-xs font-semibold text-amber-700">No hay un turno de Caja abierto disponible para este usuario. El pago requiere el turno autorizado.</p> : payingFineId !== fine.id ? <button type="button" onClick={() => { setError(''); setPaymentAmount(''); setPayingFineId(fine.id) }} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950">Registrar pago</button> : <form onSubmit={(event) => void submitPayment(event, fine)} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><label className="text-xs font-bold">Saldo disponible<strong className="mt-1 block text-amber-700">{formatCurrencyBob(fine.balanceCents, true)}</strong></label><label className="text-xs font-bold">Importe del pago (Bs)<input required type="number" min="0.01" max={(fine.balanceCents / 100).toFixed(2)} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><label className="text-xs font-bold">Medio<select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'qr' | 'transfer')} className="mt-1 w-full rounded border p-2"><option value="cash">Efectivo</option><option value="qr">QR</option><option value="transfer">Transferencia</option></select></label><label className="text-xs font-bold">Observaciones<input maxLength={2000} value={paymentNotes} onChange={(e) => setPaymentNotes(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{saving ? 'Procesando…' : 'Confirmar pago'}</button><button type="button" disabled={saving} onClick={() => setPayingFineId(null)} className="rounded-lg border px-4 py-2 text-xs font-bold">Cancelar</button></div></form>}</div>}
+      {canCollect && fine.balanceCents > 0 && fine.status !== 'voided' && !fine.financialReviewRequired && <div className="mt-3 border-t pt-3">{!activeShift ? <p className="text-xs font-semibold text-amber-700">No hay un turno de Caja abierto disponible para este usuario. El pago requiere el turno autorizado.</p> : payingFineId !== fine.id ? <button type="button" onClick={() => startPayment(fine.id)} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950">Registrar pago</button> : <form onSubmit={(event) => void submitPayment(event, fine)} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><label className="text-xs font-bold">Saldo disponible<strong className="mt-1 block text-amber-700">{formatCurrencyBob(fine.balanceCents, true)}</strong></label><label className="text-xs font-bold">Importe del pago (Bs)<input required type="number" min="0.01" max={(fine.balanceCents / 100).toFixed(2)} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><label className="text-xs font-bold">Medio<select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'qr' | 'transfer')} className="mt-1 w-full rounded border p-2"><option value="cash">Efectivo</option><option value="qr">QR</option><option value="transfer">Transferencia</option></select></label><label className="text-xs font-bold">Observaciones<input maxLength={2000} value={paymentNotes} onChange={(e) => setPaymentNotes(e.target.value)} className="mt-1 w-full rounded border p-2" /></label><div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{saving ? 'Procesando…' : 'Confirmar pago'}</button><button type="button" disabled={saving} onClick={() => setPayingFineId(null)} className="rounded-lg border px-4 py-2 text-xs font-bold">Cancelar</button></div></form>}</div>}
     </article>)}</div>}
     </section>
   </div>

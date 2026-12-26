@@ -91,14 +91,38 @@ async function runLogisticsLifecycle() {
   const shiftId = openRes.shift.id
   console.log(`   ✓ Turno de caja abierto: ${shiftId}\n`)
 
-  // 2. Secretaria Punata registra 2 encomiendas en ventanilla
-  console.log('2. Registrando encomiendas en ventanilla Punata...')
+  // 2. Encargado registra Móvil 07 en el padrón de flota
+  console.log('2. Registrando vehículo Móvil 07 en el padrón de flota...')
+  const vehicleRes = await manageVehicle.run({
+    auth: { uid: 'enc-punata-e2e' },
+    data: {
+      action: 'create',
+      vehicleData: {
+        mobileNumber: '07',
+        plate: '3142-EXP',
+        branchId: 'punata',
+        brand: 'Toyota',
+        model: 'HiAce',
+        capacityKg: 1600,
+        assignedDriverUid: 'chofer-e2e',
+        assignedDriverName: 'Don Juan Conductor',
+      },
+    },
+  })
+  assert.equal(vehicleRes.success, true)
+  const vehicleId = vehicleRes.vehicleId
+  console.log(`   ✓ Vehículo registrado: Móvil ${vehicleRes.mobileNumber} (${vehicleRes.plate}), ID: ${vehicleId}\n`)
+
+  // 3. Secretaria Punata registra 2 encomiendas en ventanilla
+  console.log('3. Registrando encomiendas en ventanilla Punata...')
   const ship1Res = await createShipment.run({
     auth: { uid: 'sec-punata-e2e' },
     data: {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
+      vehicleId,
+      driverId: 'chofer-e2e',
       sender: { name: 'Mario Flores', phone: '71234567', docType: 'CI', docNumber: '4567890' },
       recipient: { name: 'Elena Quispe', phone: '79876543', docType: 'CI', docNumber: '9876543' },
       items: [{ description: 'Caja con repuestos de motor', quantity: 1, packaging: 'caja', weightKg: 4.5, isFragile: false, category: 'parts' }],
@@ -119,8 +143,10 @@ async function runLogisticsLifecycle() {
       originBranchId: 'punata',
       destinationBranchId: 'cochabamba',
       deliveryType: 'agency',
-      sender: { name: 'Rosmery Claros', phone: '72345678', docType: 'CI' },
-      recipient: { name: 'Víctor Morales', phone: '78765432', docType: 'CI' },
+      vehicleId,
+      driverId: 'chofer-e2e',
+      sender: { name: 'Rosmery Claros', phone: '72345678', docType: 'CI', docNumber: '1234567' },
+      recipient: { name: 'Víctor Morales', phone: '78765432', docType: 'CI', docNumber: '7654321' },
       items: [{ description: 'Fardo de ropa tradicional', quantity: 2, packaging: 'fardo', weightKg: 8.0, isFragile: false, category: 'clothing' }],
       agreedAmountCents: 2000,
       paymentTiming: 'destination_cod',
@@ -132,28 +158,6 @@ async function runLogisticsLifecycle() {
   })
   assert.equal(ship2Res.success, true)
   console.log(`   ✓ Encomienda 2 creada: ${ship2Res.trackingCode} (CONTRAENTREGA COD, Bs ${(ship2Res.shipment.finalAmountCents / 100).toFixed(2)})\n`)
-
-  // 3. Encargado registra Móvil 07 en el padrón de flota
-  console.log('3. Registrando vehículo Móvil 07 en el padrón de flota...')
-  const vehicleRes = await manageVehicle.run({
-    auth: { uid: 'enc-punata-e2e' },
-    data: {
-      action: 'create',
-      vehicleData: {
-        mobileNumber: '07',
-        plate: '3142-EXP',
-        branchId: 'punata',
-        brand: 'Toyota',
-        model: 'HiAce',
-        capacityKg: 1600,
-        assignedDriverUid: 'chofer-e2e',
-        assignedDriverName: 'Don Juan Conductor',
-      },
-    },
-  })
-  assert.equal(vehicleRes.success, true)
-  const vehicleId = vehicleRes.vehicleId
-  console.log(`   ✓ Vehículo registrado: Móvil ${vehicleRes.mobileNumber} (${vehicleRes.plate}), ID: ${vehicleId}\n`)
 
   // 4. Secretaria Punata genera manifiesto de despacho
   console.log('4. Secretaria Punata crea y despacha el manifiesto oficial...')
@@ -293,6 +297,7 @@ async function runLogisticsLifecycle() {
     auth: cochabambaUser,
     data: {
       originBranchId: 'cochabamba', destinationBranchId: 'punata', deliveryType: 'agency',
+      vehicleId, driverId: 'chofer-e2e',
       sender: { name: 'Mario Flores', phone: '71234567', docType: 'CI', docNumber: '4567890' },
       recipient: { name: 'Elena Quispe', phone: '79876543', docType: 'CI', docNumber: '9876543' },
       items: [{ description: 'Paquete de retorno', quantity: 1, packaging: 'caja', weightKg: 2, category: 'parts' }],

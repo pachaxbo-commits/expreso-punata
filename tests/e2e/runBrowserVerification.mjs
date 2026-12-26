@@ -208,7 +208,7 @@ async function runE2E() {
     const cashGate = page.locator('[data-cash-gate-dialog]')
     await cashGate.waitFor({ timeout: 5000 })
     await page.getByText('Para registrar una nueva encomienda, primero debes abrir Caja.', { exact: true }).waitFor()
-    if (await page.getByText('1. Ruta', { exact: true }).count()) throw new Error('El formulario se abrió antes de contar con Caja.')
+    if (await page.getByText('Paso 1 de 2 — Trayecto y Clientes', { exact: true }).count()) throw new Error('El formulario se abrió antes de contar con Caja.')
     await page.screenshot({ path: path.join(evidenceDir, '03-cash-required-desktop.png') })
     if ((await operatorShipments()).size !== shipmentCountBeforeCashGate) throw new Error('El aviso de Caja creó una encomienda inesperadamente.')
     await cashGate.getByRole('button', { name: 'Cancelar', exact: true }).click()
@@ -224,13 +224,13 @@ async function runE2E() {
     await page.locator('input[type="number"]').fill('100')
     await page.getByRole('button', { name: 'Confirmar y Abrir Turno', exact: true }).click()
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.getByText('1. Ruta', { exact: true }).waitFor({ timeout: 30_000 })
+    await page.getByText('Paso 1 de 2 — Trayecto y Clientes', { exact: true }).waitFor({ timeout: 30_000 })
     await page.screenshot({ path: path.join(evidenceDir, '06-wizard-resumed-desktop.png') })
-    await page.getByRole('button', { name: 'Cerrar asistente de encomienda' }).click()
+    await page.getByRole('button', { name: 'Cerrar asistente de nueva encomienda' }).click()
 
     // Con Caja abierta, el botón debe abrir el asistente directamente.
     await page.click('button:has-text("Nueva Encomienda")')
-    await page.waitForSelector('text=1. Ruta', { timeout: 5000 })
+    await page.waitForSelector('text=Paso 1 de 2 — Trayecto y Clientes', { timeout: 5000 })
     if (await cashGate.count()) throw new Error('Con Caja abierta se mostró el aviso para abrirla nuevamente.')
 
     // 4. Revisar el wizard en escritorio
@@ -239,63 +239,32 @@ async function runE2E() {
     // Captura Paso 1 en Escritorio
     await page.screenshot({ path: path.join(evidenceDir, '03-wizard-step1-desktop.png') })
 
-    // Seleccionar modalidad Domicilio y escribir dirección
-    await page.click('button:has-text("A Domicilio")')
-    await page.fill('input[placeholder*="Calle, número, zona"]', 'Av. San Martín esq. Aroma #450')
-
-    // Avanzar a Paso 2
-    console.log('[E2E] Avanzando a Paso 2 (Personas)...')
-    await page.click('button:has-text("Siguiente")')
-    await page.waitForSelector('text=Datos del Remitente', { timeout: 5000 })
-
-    await page.fill('input[placeholder="Ej. Juan Pérez"]', 'Carlos Mendoza Torrico')
-    await page.fill('input[placeholder="Ej. 71712345"]', '71745678')
-    await page.fill('input[placeholder="Ej. María López"]', 'Patricia Vargas Fuentes')
-    await page.fill('input[placeholder="Ej. 72234567"]', '72298765')
-
+    await page.getByLabel('Modalidad de entrega').selectOption('home')
+    const address = page.getByPlaceholder(/Av. Heroínas/)
+    await address.fill('Av. San Martín esq. Aroma #450')
+    const names = page.getByPlaceholder('Nombres y apellidos')
+    await names.nth(0).fill('Carlos Mendoza Torrico')
+    await names.nth(1).fill('Patricia Vargas Fuentes')
+    await page.getByPlaceholder('Ej. 4567890').fill('4567890')
+    await page.getByPlaceholder('Ej. 7891234').fill('7891234')
+    await page.getByPlaceholder('Ej. 71712345').fill('71745678')
+    await page.getByPlaceholder('Ej. 76543210').fill('72298765')
+    const next = page.getByRole('button', { name: /Continuar a Carga/ })
+    await next.click()
+    const description = page.getByPlaceholder('Ej. Caja con repuestos')
+    await description.fill('Repuestos mecánicos para tractor')
+    await page.locator('input[type="number"]').nth(1).fill('7')
+    await page.getByPlaceholder('Ej. 25', { exact: true }).fill('25')
+    await page.getByRole('button', { name: 'Volver al Paso 1' }).click()
+    if (await names.first().inputValue() !== 'Carlos Mendoza Torrico' ||
+        await address.inputValue() !== 'Av. San Martín esq. Aroma #450') {
+      throw new Error('Se perdió el remitente o el domicilio al retroceder')
+    }
+    await next.click()
+    if (await description.inputValue() !== 'Repuestos mecánicos para tractor') {
+      throw new Error('Se perdió la descripción al volver a la carga')
+    }
     await page.screenshot({ path: path.join(evidenceDir, '04-wizard-step2-desktop.png') })
-
-    // Avanzar a Paso 3
-    console.log('[E2E] Avanzando a Paso 3 (Carga)...')
-    await page.click('button:has-text("Siguiente")')
-    await page.waitForSelector('text=Paquetes a Registrar', { timeout: 5000 })
-
-    // Llenar detalles del bulto
-    const descInput = page.locator('input[placeholder*="Ropa, repuestos"]').first()
-    await descInput.fill('Repuestos mecánicos para tractor')
-
-    const weightInput = page.locator('input[type="number"]').nth(1)
-    await weightInput.fill('7')
-
-    await page.screenshot({ path: path.join(evidenceDir, '05-wizard-step3-desktop.png') })
-
-    // Probar Preservación de Datos al Retroceder (Atrás a Paso 2 y Paso 1)
-    console.log('[E2E] Verificando preservación de datos al retroceder...')
-    await page.click('button:has-text("Atrás")')
-    await page.waitForSelector('text=Datos del Remitente', { timeout: 5000 })
-
-    const senderVal = await page.inputValue('input[placeholder="Ej. Juan Pérez"]')
-    if (senderVal !== 'Carlos Mendoza Torrico') {
-      throw new Error(`Pérdida de datos en Paso 2 al retroceder: valor actual "${senderVal}"`)
-    }
-
-    await page.click('button:has-text("Atrás")')
-    await page.waitForSelector('text=1. Ruta', { timeout: 5000 })
-
-    const addrVal = await page.inputValue('input[placeholder*="Calle, número, zona"]')
-    if (addrVal !== 'Av. San Martín esq. Aroma #450') {
-      throw new Error(`Pérdida de datos en Paso 1 al retroceder: valor actual "${addrVal}"`)
-    }
-    console.log('[E2E] Preservación de datos comprobada con éxito.')
-
-    // Regresar a Paso 4
-    await page.click('button:has-text("Siguiente")')
-    await page.click('button:has-text("Siguiente")')
-    await page.getByLabel(/Precio del Envío/).fill('25')
-    await page.click('button:has-text("Siguiente")')
-    await page.getByText('Confirmación de Datos', { exact: true }).waitFor({ timeout: 5000 })
-
-    await page.screenshot({ path: path.join(evidenceDir, '06-wizard-step4-desktop.png') })
 
     // 4. Verificación en Viewports Móviles (360x800 y 390x844)
     console.log('[E2E] Comprobando viewport móvil 360 x 800 (Samsung Android)...')
@@ -309,9 +278,9 @@ async function runE2E() {
     // 5. Cerrar modal y probar Búsqueda por Guía
     console.log('[E2E] Cerrando modal y comprobando buscador exacto por guía...')
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.getByRole('button', { name: 'Cerrar asistente de encomienda' }).click()
+    await page.getByRole('button', { name: 'Cerrar asistente de nueva encomienda' }).click()
 
-    const searchInput = page.getByPlaceholder(/^Ingrese guía/)
+    const searchInput = page.locator('[data-tutorial-target="shipment-search-input"]')
     await searchInput.fill('PUN-2026-00042')
     await page.screenshot({ path: path.join(evidenceDir, '09-search-exact-guide.png') })
 
@@ -332,7 +301,8 @@ async function runE2E() {
       await page.click('button:has-text("Listo")')
     }
 
-    await page.getByRole('button', { name: 'Reporte del día', exact: true }).click()
+    await page.getByRole('button', { name: 'Historial y Reporte', exact: true }).click()
+    await page.getByRole('button', { name: 'Resumen del día', exact: true }).click()
     const dailyReport = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Reporte del día' }) })
     await dailyReport.getByText('Encomiendas registradas', { exact: true }).waitFor()
     await dailyReport.getByRole('button', { name: 'Imprimir reporte' }).waitFor()

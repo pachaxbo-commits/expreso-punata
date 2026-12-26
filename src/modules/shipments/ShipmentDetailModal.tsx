@@ -174,6 +174,10 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     isOperationalAdmin(currentUser)
 
   const isPaid = shipment.paymentStatus === 'paid'
+  // Las guías antiguas guardaban la nota en el primer bulto. Un null explícito indica que se borró.
+  const handlingNotes = shipment.handlingNotes === undefined
+    ? shipment.items?.[0]?.handlingNotes || ''
+    : shipment.handlingNotes || ''
   const isPostDispatch = ['dispatched', 'in_transit', 'received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered'].includes(shipment.status)
   const isDelivered = shipment.status === 'delivered'
   const canEdit = isOperationalAdmin(currentUser) || currentUser.role === 'encargado_agencia' || (!isDelivered && currentUser.role === 'secretaria' && (isOriginBranch || isDestBranch))
@@ -204,7 +208,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     setEditRecipientPhone(shipment.recipient.phone || '')
     setEditRecipientDoc(shipment.recipient.docNumber || '')
     setEditDeliveryAddress(shipment.deliveryAddress || '')
-    setEditHandlingNotes(shipment.items?.[0]?.handlingNotes || '')
+    setEditHandlingNotes(handlingNotes)
     setEditPriceBob((shipment.finalAmountCents / 100).toFixed(2))
     setPriceReason(shipment.priceAdjustmentReason || '')
     setRectificationReason('')
@@ -220,6 +224,20 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     setEditSuccess(null)
 
     try {
+      if (editSenderName.trim().length < 2 || editRecipientName.trim().length < 2) {
+        throw new Error('El nombre de remitente y destinatario debe tener al menos dos caracteres.')
+      }
+      if (!editSenderPhone.trim() && !editRecipientPhone.trim() &&
+          (shipment.sender.phone?.trim() || shipment.recipient.phone?.trim())) {
+        throw new Error('Conserve al menos un teléfono de contacto del remitente o destinatario.')
+      }
+      if (shipment.deliveryType === 'home' && editDeliveryAddress.trim().length < 4) {
+        throw new Error('Ingrese la dirección de entrega a domicilio.')
+      }
+      if ((shipment.sender.docNumber && !editSenderDoc.trim()) ||
+          (shipment.recipient.docNumber && !editRecipientDoc.trim())) {
+        throw new Error('Para corregir un documento de identidad, ingrese el número correcto.')
+      }
       const payload: Parameters<typeof updateShipmentThroughBackend>[0] = {
         trackingCode: shipment.trackingCode,
         sender: {
@@ -232,9 +250,11 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
           phone: editRecipientPhone.trim(),
           docNumber: editRecipientDoc.trim() || undefined,
         },
-        deliveryAddress: editDeliveryAddress.trim() || undefined,
-        handlingNotes: editHandlingNotes.trim() || undefined,
       }
+      if (editDeliveryAddress.trim() !== (shipment.deliveryAddress || '')) {
+        payload.deliveryAddress = editDeliveryAddress.trim()
+      }
+      if (editHandlingNotes.trim() !== handlingNotes) payload.handlingNotes = editHandlingNotes.trim()
 
       // Edición de precio si no está cobrado y está en origen
       if (!isPaid && (shipment.status === 'received' || shipment.status === 'pending_dispatch')) {
@@ -254,9 +274,13 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
       }
 
       const res = await updateShipmentThroughBackend(payload)
+      if (res.message) {
+        setEditSuccess(res.message)
+        return
+      }
       setEditSuccess('Encomienda rectificada y registrada en auditoría exitosamente.')
       if (onShipmentUpdated) {
-        onShipmentUpdated(res.shipment)
+        onShipmentUpdated({ ...shipment, ...res.shipment, id: shipment.id })
       }
       setTimeout(() => {
         setActiveTab('info')
@@ -508,7 +532,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 <p className="text-[11px] text-slate-600">
                   Modalidad: <strong className="text-slate-800">{shipment.deliveryType === 'home' ? 'Entrega a domicilio' : shipment.deliveryType === 'direct_driver' ? 'Entrega por conductor (histórica)' : 'Retiro en agencia'}</strong>
                 </p>
-                {shipment.deliveryType === 'home' && shipment.deliveryAddress && (
+                {shipment.deliveryAddress && (
                   <p className="text-[11px] text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 font-medium">
                     Dirección: {shipment.deliveryAddress}
                   </p>
@@ -584,8 +608,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                       <div>
                         <span className="font-bold text-slate-800">{it.quantity}× {it.description}</span>
                         <span className="text-slate-400 text-[11px] ml-2 font-mono">({it.packaging})</span>
-                        {it.handlingNotes && (
-                          <p className="text-[11px] text-amber-800 mt-0.5">Nota: {it.handlingNotes}</p>
+                        {(idx === 0 ? handlingNotes : it.handlingNotes) && (
+                          <p className="text-[11px] text-amber-800 mt-0.5">Nota: {idx === 0 ? handlingNotes : it.handlingNotes}</p>
                         )}
                       </div>
                       <span className="font-mono text-slate-600">{it.weightKg ? `${it.weightKg} kg` : '-'}</span>
@@ -783,9 +807,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     type="tel"
                     value={editSenderPhone}
                     onChange={e => setEditSenderPhone(e.target.value)}
-                    placeholder="Teléfono"
+                    placeholder="Teléfono del remitente"
                     className="p-2 border rounded-lg bg-white"
-                    required
                   />
                   <input
                     type="text"
@@ -813,9 +836,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     type="tel"
                     value={editRecipientPhone}
                     onChange={e => setEditRecipientPhone(e.target.value)}
-                    placeholder="Teléfono"
+                    placeholder="Teléfono del destinatario"
                     className="p-2 border rounded-lg bg-white"
-                    required
                   />
                   <input
                     type="text"
