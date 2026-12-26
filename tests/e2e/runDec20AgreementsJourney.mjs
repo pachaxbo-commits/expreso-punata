@@ -200,6 +200,7 @@ async function run() {
 
     const openShipment = async () => {
       await pagePun.locator('tr', { hasText: trackingCode }).getByText(trackingCode, { exact: true }).click()
+      await pagePun.getByRole('button', { name: 'Opciones administrativas y técnicas' }).click()
       await pagePun.getByRole('button', { name: /Editar \/ Rectificar/ }).click()
     }
     const notes = pagePun.getByPlaceholder(/Frágil, entregar por la mañana/)
