@@ -1116,7 +1116,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
     editingMember?.assignedMobileNumber || ''
   )
   const [monthlyFeeBob, setMonthlyFeeBob] = useState<string>(
-    editingMember ? String(editingMember.monthlyFeeBob || 50) : '50'
+    String(editingMember?.monthlyFeeBob ?? 50)
   )
   const [notes, setNotes] = useState(editingMember?.notes || '')
   const [loading, setLoading] = useState(false)
@@ -1124,28 +1124,48 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
 
   if (!isOpen) return null
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!memberNumber.trim()) {
-      setErrorMessage('El número de afiliado es obligatorio (ej. SOC-001).')
+    if (loading) return
+
+    const fields = e.currentTarget.elements
+    const showFieldError = (name: string, message: string) => {
+      setErrorMessage(message)
+      const field = fields.namedItem(name)
+      if (field instanceof HTMLInputElement) field.focus()
+    }
+    if (memberNumber.trim().length < 2) {
+      showFieldError('memberNumber', 'Ingrese un número de afiliado de al menos 2 caracteres (ej. SOC-001).')
       return
     }
-    if (!fullName.trim() || fullName.trim().length < 3) {
-      setErrorMessage('El nombre completo es obligatorio.')
+    if (fullName.trim().length < 3) {
+      showFieldError('fullName', 'Ingrese el nombre completo del afiliado (mínimo 3 caracteres).')
+      return
+    }
+    for (const [name, label] of [['birthDate', 'nacimiento'], ['joinedAt', 'ingreso'], ['retiredAt', 'retiro']]) {
+      const field = fields.namedItem(name)
+      if (field instanceof HTMLInputElement && !field.validity.valid) {
+        showFieldError(name, `Ingrese una fecha de ${label} válida.`)
+        return
+      }
+    }
+    if (!joinedAt) {
+      showFieldError('joinedAt', 'Ingrese la fecha de ingreso.')
       return
     }
     if (retiredAt && retiredAt < joinedAt) {
-      setErrorMessage('La fecha de retiro no puede ser anterior a la fecha de ingreso.')
+      showFieldError('retiredAt', 'La fecha de retiro no puede ser anterior a la fecha de ingreso.')
       return
     }
     if (alternatePhoneRelationship === 'otros' && alternatePhoneRelationshipOther.trim().length < 2) {
-      setErrorMessage('Especifique el parentesco del contacto alternativo cuando seleccione "Otros".')
+      showFieldError('alternatePhoneRelationshipOther', 'Especifique el parentesco del contacto alternativo cuando seleccione "Otros".')
       return
     }
 
-    const feeNum = parseFloat(monthlyFeeBob)
-    if (isNaN(feeNum) || feeNum < 0) {
-      setErrorMessage('La cuota mensual debe ser un número válido.')
+    const feeField = fields.namedItem('monthlyFeeBob')
+    const feeNum = Number(monthlyFeeBob)
+    if (feeField instanceof HTMLInputElement && (!feeField.validity.valid || !Number.isFinite(feeNum))) {
+      showFieldError('monthlyFeeBob', 'Ingrese una cuota mensual mayor o igual a cero, con hasta dos decimales.')
       return
     }
 
@@ -1184,9 +1204,9 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200">
-        <div className="bg-[#064e3b] px-6 py-4 flex items-center justify-between text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-full flex flex-col overflow-hidden border border-slate-200">
+        <div className="bg-[#064e3b] px-6 py-4 shrink-0 flex items-center justify-between text-white">
           <div className="flex items-center gap-2.5">
             <Users className="w-5 h-5 text-[#facc15]" />
             <h3 className="text-base font-extrabold text-[#facc15]">
@@ -1194,6 +1214,8 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
             </h3>
           </div>
           <button
+            type="button"
+            aria-label="Cerrar formulario de afiliado"
             onClick={onClose}
             className="p-1 rounded-lg hover:bg-emerald-800 text-emerald-200 hover:text-white"
           >
@@ -1201,20 +1223,22 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form noValidate onSubmit={handleSubmit} className="p-3 sm:p-6 space-y-4 overflow-y-auto min-h-0 scroll-pt-20">
           {errorMessage && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-800">
+            <div role="alert" className="sticky top-0 z-10 p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-800">
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+            <label htmlFor="union-member-number" className="block text-xs font-bold text-slate-700 uppercase mb-1">
               Nº de Afiliado *
             </label>
             <input
               type="text"
+              id="union-member-number"
+              name="memberNumber"
               placeholder="ej. SOC-001"
               value={memberNumber}
               onChange={(e) => setMemberNumber(e.target.value)}
@@ -1225,11 +1249,13 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
 
           {/* 1. Nombre completo */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+            <label htmlFor="union-member-name" className="block text-xs font-bold text-slate-700 uppercase mb-1">
               Nombre Completo *
             </label>
             <input
               type="text"
+              id="union-member-name"
+              name="fullName"
               placeholder="Apellidos y Nombres"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
@@ -1274,10 +1300,11 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
 
           {/* 4. Categoría de afiliado */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+            <label htmlFor="union-member-category" className="block text-xs font-bold text-slate-700 uppercase mb-1">
               Categoría de afiliado
             </label>
             <select
+              id="union-member-category"
               value={category}
               onChange={(e) => setCategory(e.target.value as typeof category)}
               className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
@@ -1327,6 +1354,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                 Especificar parentesco *
                 <input
                   type="text"
+                  name="alternatePhoneRelationshipOther"
                   maxLength={60}
                   value={alternatePhoneRelationshipOther}
                   onChange={e => setAlternatePhoneRelationshipOther(e.target.value)}
@@ -1384,14 +1412,16 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label htmlFor="union-member-fee" className="block text-xs font-bold text-slate-700 uppercase mb-1">
                   Cuota (Bs) *
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Bs</span>
                   <input
                     type="number"
-                    step="1"
+                    id="union-member-fee"
+                    name="monthlyFeeBob"
+                    step="0.01"
                     min="0"
                     value={monthlyFeeBob}
                     onChange={(e) => setMonthlyFeeBob(e.target.value)}
@@ -1408,7 +1438,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
             <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
               Estado, fechas y observaciones
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
                   Estado *
@@ -1425,9 +1455,9 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
                   <option value="retired">Retirado</option>
                 </select>
               </div>
-              <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
-              <label className="text-xs font-bold text-slate-700">Ingreso *<input type="date" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
-              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Nacimiento<input type="date" name="birthDate" value={birthDate} onChange={e => setBirthDate(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Ingreso *<input type="date" name="joinedAt" required value={joinedAt} onChange={e => setJoinedAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
+              <label className="text-xs font-bold text-slate-700">Retiro<input type="date" name="retiredAt" value={retiredAt} onChange={e => setRetiredAt(e.target.value)} className="mt-1 w-full px-2 py-2 border border-slate-200 rounded-xl bg-white font-normal" /></label>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
