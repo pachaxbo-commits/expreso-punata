@@ -227,6 +227,10 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
       if (editSenderName.trim().length < 2 || editRecipientName.trim().length < 2) {
         throw new Error('El nombre de remitente y destinatario debe tener al menos dos caracteres.')
       }
+      if (!editSenderPhone.trim() && !editRecipientPhone.trim() &&
+          (shipment.sender.phone?.trim() || shipment.recipient.phone?.trim())) {
+        throw new Error('Conserve al menos un teléfono de contacto del remitente o destinatario.')
+      }
       if (shipment.deliveryType === 'home' && editDeliveryAddress.trim().length < 4) {
         throw new Error('Ingrese la dirección de entrega a domicilio.')
       }
@@ -803,9 +807,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     type="tel"
                     value={editSenderPhone}
                     onChange={e => setEditSenderPhone(e.target.value)}
-                    placeholder="Teléfono"
+                    placeholder="Teléfono del remitente"
                     className="p-2 border rounded-lg bg-white"
-                    required
                   />
                   <input
                     type="text"
@@ -833,9 +836,8 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                     type="tel"
                     value={editRecipientPhone}
                     onChange={e => setEditRecipientPhone(e.target.value)}
-                    placeholder="Teléfono"
+                    placeholder="Teléfono del destinatario"
                     className="p-2 border rounded-lg bg-white"
-                    required
                   />
                   <input
                     type="text"
