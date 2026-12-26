@@ -456,6 +456,9 @@ async function createShipmentOperation(request) {
     if (!assignedDriver) {
       throw new HttpsError('failed-precondition', 'El conductor seleccionado no existe o está inactivo.')
     }
+    if (assignedDriver.branchId !== 'both' && assignedDriver.branchId !== originBranchId) {
+      throw new HttpsError('failed-precondition', 'El conductor no está habilitado para la agencia de origen.')
+    }
     const vehicleAssignedId = vehicleData.assignedDriverId || vehicleData.assignedDriverUid || null
     const matchesDriver = !vehicleAssignedId ||
       vehicleAssignedId === assignedDriver.driverId ||
@@ -2617,11 +2620,11 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
   if (profile && ['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
 
   if (allowDirectory && directoryData) {
-    if (directoryData.recordType === 'administrative' || (!directoryData.authUid && directoryData.recordType !== 'auth_user')) {
+    if (!profile && directoryData.recordType === 'administrative') {
       if (directoryData.isActive === true && directoryData.status !== 'inactive') {
         return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
       }
-      if (!profile) return null
+      return null
     }
   }
 
@@ -2631,11 +2634,13 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
       return normalizeOperationalDriver(cleanId, {
         ...profile,
         ...linkedDriverFields(profile, directoryData || {}),
+        branchId: directoryData?.branchId || 'both',
         vehicleId: directoryData?.vehicleId || null,
       }, 'users')
     }
   }
 
+  if (profile || directoryData?.authUid || directoryData?.recordType === 'auth_user') return null
   if (allowDirectory && directoryData && directoryData.isActive === true && directoryData.status !== 'inactive') {
     return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
   }
@@ -5991,29 +5996,30 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
         throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
       }
     }
-    let selectedDriver = null
-    if (driverUid) {
-      const [driverDoc, directoryDoc] = await Promise.all([
-        db.collection('users').doc(driverUid.trim()).get(),
-        db.collection('driver_directory').doc(driverUid.trim()).get(),
-      ])
-      if (!driverDoc.exists || driverDoc.data()?.role !== 'conductor' || driverDoc.data()?.isActive !== true ||
-          !directoryDoc.exists || directoryDoc.data()?.isActive !== true) {
-        throw new HttpsError('failed-precondition', 'Selecciona un conductor activo que exista en el directorio de conductores.')
-      }
-      selectedDriver = { uid: driverDoc.id, fullName: driverDoc.data().fullName || directoryDoc.data().fullName || 'Conductor' }
-    }
     const nowIso = new Date().toISOString()
-    const relationUpdate = childId
-      ? { driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null, driverLinkedAtIso: nowIso }
-      : { primaryDriverUid: selectedDriver?.uid || null, primaryDriverName: selectedDriver?.fullName || null, primaryDriverLinkedAtIso: nowIso }
-    const previousDriverUid = await db.runTransaction(async (transaction) => {
+    const { selectedDriver, relationUpdate, previousDriverUid } = await db.runTransaction(async (transaction) => {
       const currentMember = await transaction.get(memberRef)
       if (!currentMember.exists) throw new HttpsError('not-found', 'No se encontró el afiliado indicado.')
       const currentTarget = childId ? await transaction.get(targetRef) : currentMember
       if (!currentTarget.exists || (childId && currentTarget.data().memberId !== memberRef.id)) {
         throw new HttpsError('not-found', 'El hijo no pertenece al afiliado indicado.')
       }
+      let selectedDriver = null
+      if (driverUid) {
+        const id = driverUid.trim()
+        const directory = await transaction.get(db.collection('driver_directory').doc(id))
+        const driver = await getOperationalDriver(transaction, id)
+        if (!driver || !directory.data()?.isActive || directory.data().status === 'inactive') {
+          throw new HttpsError('failed-precondition', 'Selecciona un conductor activo que exista en el directorio de conductores.')
+        }
+        if (driver.branchId !== 'both' && driver.branchId !== currentMember.data().branchId) {
+          throw new HttpsError('failed-precondition', 'El conductor no está habilitado para la agencia del afiliado.')
+        }
+        selectedDriver = { uid: id, fullName: driver.fullName }
+      }
+      const relationUpdate = childId
+        ? { driverUid: selectedDriver?.uid || null, driverName: selectedDriver?.fullName || null, driverLinkedAtIso: nowIso }
+        : { primaryDriverUid: selectedDriver?.uid || null, primaryDriverName: selectedDriver?.fullName || null, primaryDriverLinkedAtIso: nowIso }
       if (selectedDriver) {
         const childrenSnapshot = await transaction.get(memberRef.collection('children'))
         const linkedElsewhere = childId
@@ -6022,7 +6028,8 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
         if (linkedElsewhere) throw new HttpsError('already-exists', 'Este conductor ya está vinculado a otro integrante del afiliado.')
       }
       transaction.update(targetRef, relationUpdate)
-      return childId ? (currentTarget.data().driverUid || null) : (currentTarget.data().primaryDriverUid || null)
+      const previousDriverUid = childId ? (currentTarget.data().driverUid || null) : (currentTarget.data().primaryDriverUid || null)
+      return { selectedDriver, relationUpdate, previousDriverUid }
     })
     await db.collection('audit_logs').add({
       action: childId ? 'union_member_child_driver_link_updated' : 'union_member_primary_driver_link_updated',
@@ -6106,6 +6113,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   const requestedCategory = category === undefined
     ? (existingData.category || 'propietario_transporte')
     : category
+  if (requestedCategory === 'conductor') feeCents = 0
   if (isAffiliateAdmin && !(caller.allowedBranchIds || [caller.primaryBranchId]).includes(existingBranchId)) {
     throw new HttpsError('permission-denied', 'El afiliado pertenece a una sucursal no autorizada.')
   }
@@ -6334,6 +6342,11 @@ export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
 
     for (const mDoc of membersSnap.docs) {
       const member = mDoc.data()
+      // La exención también prevalece sobre políticas generales y montos históricos.
+      if (member.category === 'conductor') {
+        skippedCount++
+        continue
+      }
       const dueId = `${mDoc.id}_${period}`
       const dueRef = db.collection('union_dues').doc(dueId)
       const existingDue = await dueRef.get()

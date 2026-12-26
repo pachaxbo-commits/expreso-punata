@@ -67,7 +67,7 @@ export function buildUnionMemberFichaRows(member: UnionMember): Array<{ section:
     },
     { section: 'Datos complementarios', label: 'Nº Móvil (referencial)', value: display(member.assignedMobileNumber) },
     { section: 'Datos complementarios', label: 'Placa vehículo (referencial)', value: display(member.vehiclePlate) },
-    { section: 'Datos complementarios', label: 'Cuota ordinaria asignada', value: `Bs ${feeBob}` },
+    { section: 'Datos complementarios', label: 'Cuota ordinaria asignada', value: member.category === 'conductor' ? 'Exento' : `Bs ${feeBob}` },
     {
       section: 'Datos complementarios',
       label: 'Conductor vinculado',

@@ -140,6 +140,11 @@ test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afilia
   assert.equal(drv1.driver.hasAuthAccount, false)
   assert.equal(drv1.driver.recordType, 'administrative')
 
+  const linked = await manageUnionMember.run(req('admin-1', {
+    action: 'setDriverLink', memberId: 'member-chofer-1', driverUid: drv1.driverId,
+  }))
+  assert.equal(linked.relation.primaryDriverUid, drv1.driverId)
+
   // Rechazar duplicados concurrentes de placa y móvil
   const dupResults = await Promise.allSettled([
     manageOperationalDriver.run(req('sec-pun-1', {
@@ -255,7 +260,7 @@ test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afilia
   )
 
   // Guía 1: Punata -> Cochabamba, origin_paid, solo teléfono de remitente
-  const g1 = await createShipment.run(req('sec-pun-1', {
+  const shipmentInput = {
     originBranchId: 'punata',
     destinationBranchId: 'cochabamba',
     deliveryType: 'agency',
@@ -269,7 +274,12 @@ test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afilia
     driverId: drv1.driverId,
     prohibitedGoodsNoticeAccepted: true,
     idempotencyKey: 'idem_g1_pun_cbb',
-  }))
+  }
+  const directory = db.collection('driver_directory').doc(drv1.driverId)
+  await directory.update({ branchId: 'cochabamba' })
+  await assert.rejects(createShipment.run(req('sec-pun-1', shipmentInput)), /agencia de origen/i)
+  await directory.update({ branchId: 'both' })
+  const g1 = await createShipment.run(req('sec-pun-1', shipmentInput))
   assert.equal(g1.shipment.status, 'received')
   assert.equal(g1.shipment.assignedVehicle.driverId, drv1.driverId)
   assert.equal(g1.shipment.assignedVehicle.driverUid, null)

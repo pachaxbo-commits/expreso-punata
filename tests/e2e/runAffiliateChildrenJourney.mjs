@@ -53,7 +53,23 @@ const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'previ
 const browser = await chromium.launch({ channel: 'msedge', env: { ...process.env, USERPROFILE: process.env.E2E_BROWSER_USERPROFILE || process.env.USERPROFILE } })
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
-  await context.addInitScript(() => { window.print = () => window.dispatchEvent(new Event('afterprint')) })
+  await context.addInitScript(() => {
+    // Capturar el contenido al imprimir, antes de que afterprint elimine el iframe.
+    window.syntheticReceipts = []
+    window.print = () => window.dispatchEvent(new Event('afterprint'))
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const frame of record.addedNodes) {
+          if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow) continue
+          frame.contentWindow.print = () => {
+            const doc = frame.contentDocument
+            window.syntheticReceipts.push({ html: doc.documentElement.innerHTML, text: doc.body.innerText })
+            frame.contentWindow.dispatchEvent(new Event('afterprint'))
+          }
+        }
+      }
+    }).observe(document, { childList: true, subtree: true })
+  })
   await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
   const page = await context.newPage()
   const errors = []
@@ -121,6 +137,7 @@ try {
   assert.equal(await memberForm.getByLabel('Retiro').inputValue(), '2030-12-31')
   await memberForm.getByLabel('Estado de afiliación').selectOption('active')
   assert.equal(await memberForm.getByLabel('Retiro').inputValue(), '')
+  assert(await memberForm.getByLabel('Retiro').isDisabled())
   assert.equal(await memberCategory.inputValue(), 'hijo_propietario')
   await page.getByRole('button', { name: 'Guardar Afiliado' }).click()
   await page.locator('span').filter({ hasText: /^Hijo de propietario$/ }).waitFor()
@@ -136,6 +153,9 @@ try {
   await page.reload()
   await navigation.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
   await page.getByText(memberName + ' corregido', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Imprimir ficha' }).first().click()
+  await page.getByRole('dialog').getByText(/^activo$/i).first().waitFor({ timeout: 5000 })
+  await page.getByLabel('Cerrar ficha de afiliado').click()
   await page.getByRole('button', { name: 'Editar', exact: true }).first().click()
   assert.equal(await memberForm.getByPlaceholder('ej. 3456789').inputValue(), '2222222')
   assert.equal(await memberForm.getByLabel('Estado de afiliación').inputValue(), 'active')
@@ -146,6 +166,7 @@ try {
   assert.equal(await memberForm.locator('textarea').inputValue(), '')
   await memberForm.getByLabel('Nombre Completo').fill(memberName)
   await memberCategory.selectOption('conductor')
+  assert.equal(await memberForm.locator('[name=monthlyFeeBob]').count(), 0)
   await page.getByRole('button', { name: 'Guardar Afiliado' }).click()
   await page.locator('span').filter({ hasText: /^Chofer$/ }).waitFor()
   assert.equal((await memberDoc.ref.get()).data().category, 'conductor')
@@ -189,8 +210,12 @@ try {
   await page.getByRole('button', { name: 'Cerrar extracto', exact: true }).click()
 
   const duesPeriod = new Date().toISOString().slice(0, 7)
+  assert.equal((await memberDoc.ref.get()).data().monthlyFeeCents, 0)
+  await memberDoc.ref.update({ monthlyFeeCents: 5000 })
+  const exempt = await callAs(admin, 'generateMonthlyDues', { period: duesPeriod, dueDate: `${duesPeriod}-15` })
+  assert.equal(exempt.body.result?.generatedCount, 0)
   const updateFee = await callAs(admin, 'manageUnionMember', {
-    id: memberDoc.id, memberNumber, fullName: memberName, status: 'active', monthlyFeeCents: 5000, branchId: 'punata',
+    id: memberDoc.id, memberNumber, fullName: memberName, status: 'active', category: 'propietario_transporte', monthlyFeeCents: 5000, branchId: 'punata',
   })
   assert.equal(updateFee.body.result?.success, true)
   const generatedDues = await callAs(admin, 'generateMonthlyDues', { period: duesPeriod, dueDate: `${duesPeriod}-15` })
@@ -213,8 +238,8 @@ try {
   const printButton = page.getByRole('button', { name: /Imprimir Recibo de Aporte/ })
   assert.equal(await printButton.isVisible(), true, 'El recibo imprimible debe permanecer visible después del cobro')
   await printButton.click()
-  await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(frame => frame.contentDocument?.body?.innerText.includes('RECIBO OFICIAL DE APORTE SOCIAL')))
-  const firstPrintHtml = await page.locator('iframe').evaluateAll(frames => frames.map(frame => frame.contentDocument?.documentElement?.innerHTML || '').find(html => html.includes('RECIBO OFICIAL DE APORTE SOCIAL')) || '')
+  await page.waitForFunction(() => window.syntheticReceipts.length > 0, null, { timeout: 90000 })
+  const firstPrintHtml = await page.evaluate(() => window.syntheticReceipts.at(-1).html)
   assert.match(firstPrintHtml, /RECIBO OFICIAL DE APORTE SOCIAL/)
   assert.match(firstPrintHtml, /expreso-punata-logo-thermal\.png/)
   const paymentMethodLabel = originalPayment.paymentMethod === 'cash' ? 'Efectivo' : originalPayment.paymentMethod === 'qr' ? 'Pago QR' : 'Transferencia'
@@ -232,9 +257,9 @@ try {
   await page.reload()
   await navigation.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()
   await page.getByText(memberName, { exact: true }).waitFor()
-  assert.equal((await memberDoc.ref.get()).data().category, 'conductor')
+  assert.equal((await memberDoc.ref.get()).data().category, 'propietario_transporte')
   await page.getByRole('button', { name: 'Editar', exact: true }).first().click()
-  assert.equal(await memberCategory.inputValue(), 'conductor')
+  assert.equal(await memberCategory.inputValue(), 'propietario_transporte')
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
   await page.getByRole('button', { name: 'Extracto' }).first().click()
   await page.getByText(childName, { exact: true }).waitFor()
@@ -248,12 +273,9 @@ try {
   })
   await page.getByRole('button', { name: 'Reimprimir', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Reimprimir', exact: true }).click()
-  await page.waitForFunction((number) => [...document.querySelectorAll('iframe')].some(frame => {
-    const text = frame.contentDocument?.body?.innerText || ''
-    return text.includes('RECIBO OFICIAL DE APORTE SOCIAL') && text.includes(number)
-  }), receiptNumber?.trim())
-  const historicalPrintHtml = await page.locator('iframe').evaluateAll(frames => frames.map(frame => frame.contentDocument?.documentElement?.innerHTML || '').find(html => html.includes('RECIBO OFICIAL DE APORTE SOCIAL')) || '')
-  const historicalPrintText = await page.locator('iframe').evaluateAll(frames => frames.find(frame => frame.contentDocument?.body?.innerText.includes('RECIBO OFICIAL DE APORTE SOCIAL'))?.contentDocument?.body?.innerText || '')
+  await page.waitForFunction(() => window.syntheticReceipts.length > 0, null, { timeout: 90000 })
+  const { html: historicalPrintHtml, text: historicalPrintText } = await page.evaluate(() => window.syntheticReceipts.at(-1))
+  assert.match(historicalPrintText, /RECIBO OFICIAL DE APORTE SOCIAL/)
   assert.match(historicalPrintHtml, new RegExp(receiptNumber?.trim() || 'REC-SOC-'))
   assert.match(historicalPrintHtml, /expreso-punata-logo-thermal\.png/)
   assert.match(historicalPrintHtml, /size:58mm auto/)

@@ -931,7 +931,7 @@ test('19. manageUnionMember acepta categorías solicitadas y conserva la categor
     })
     const edited = await db.collection('union_members').doc(memberId).get()
     assert.equal(edited.data().category, category, 'Una edición que omite categoría debe conservarla')
-    assert.equal(edited.data().monthlyFeeCents, 5500)
+    assert.equal(edited.data().monthlyFeeCents, category === 'conductor' ? 0 : 5500)
   }
 
   const legacyRef = db.collection('union_members').doc('member-soc-cat-legacy')
