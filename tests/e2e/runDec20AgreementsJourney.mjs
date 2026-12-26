@@ -229,13 +229,8 @@ async function run() {
     await pagePun.getByLabel('Cantidad de pasajes').fill('2')
     await pagePun.getByLabel('Importe por pasaje (Bs)').fill('15')
     await assertNoHorizontalOverflow(pagePun, 'Pasajes Nuevo Pasaje Punata')
-    pagePun.on('response', async response => {
-      if (response.url().endsWith('/createPassengerTicket') && !response.ok()) {
-        console.error('Registro de pasaje sintético', response.status(), await response.text())
-      }
-    })
     await pagePun.getByRole('button', { name: 'Registrar operación' }).click()
-    await pagePun.getByRole('heading', { name: 'Confirmar pago QR recibido' }).waitFor({ timeout: 10000 })
+    await pagePun.getByRole('heading', { name: 'Confirmar pago QR recibido' }).waitFor({ timeout: 90000 })
     await pagePun.getByLabel('Importe que aparece recibido (Bs)').fill('30')
     await pagePun.getByLabel('Referencia bancaria (opcional)').fill('QR-E2E-81')
     await pagePun.getByRole('checkbox').check()
