@@ -402,6 +402,7 @@ export class PrintEngineService {
     if (!branch || !destBranch || branch.id === destBranch.id) throw new Error('La guía no identifica una ruta válida.')
 
     const amountBob = (shipment.finalAmountCents || 0) / 100
+    const assignedTransport = shipment.assignedVehicle || shipment.transportAssignment
 
     return {
       documentType: isDeliveryProof ? 'delivery_proof' : 'shipment_guide',
@@ -441,8 +442,8 @@ export class PrintEngineService {
         destinationCity: shipment.destinationCity,
         packageCount: shipment.packageCount,
         totalWeightKg: shipment.totalWeightKg,
-        driverName: shipment.assignedVehicle?.driverName || '',
-        vehicle: shipment.assignedVehicle ? `Móvil ${shipment.assignedVehicle.mobileNumber} · ${shipment.assignedVehicle.vehiclePlate}` : '',
+        driverName: assignedTransport?.driverName || '',
+        vehicle: assignedTransport ? `Móvil ${assignedTransport.mobileNumber} · ${assignedTransport.vehiclePlate}` : '',
         swornDeclarationText: 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.',
         deliveryType: shipment.deliveryType === 'home' ? 'Entrega a domicilio' : shipment.deliveryType === 'direct_driver' ? 'Entrega por conductor' : 'Recojo en agencia',
         shipmentStatus: shipment.status,
@@ -456,13 +457,13 @@ export class PrintEngineService {
         paymentMethod: shipment.paymentMethod,
         collectedByDriverUid: shipment.deliveryRecord?.collectedByDriverUid || shipment.driverCustody?.driverUid || shipment.assignedVehicle?.driverUid || null,
       },
-      dispatch: shipment.assignedVehicle ? {
+      dispatch: assignedTransport ? {
         originBranchName: branch.name,
         destinationBranchName: destBranch.name,
-        vehiclePlate: shipment.assignedVehicle.vehiclePlate,
-        mobileNumber: shipment.assignedVehicle.mobileNumber,
-        driverName: shipment.assignedVehicle.driverName,
-        driverPhone: shipment.assignedVehicle.driverPhone,
+        vehiclePlate: assignedTransport.vehiclePlate,
+        mobileNumber: assignedTransport.mobileNumber,
+        driverName: assignedTransport.driverName,
+        driverPhone: assignedTransport.driverPhone,
         totalPackages: shipment.packageCount,
         totalWeightKg: shipment.totalWeightKg,
         totalCodToCollectBob: shipment.paymentStatus === 'paid' ? 0 : amountBob,
