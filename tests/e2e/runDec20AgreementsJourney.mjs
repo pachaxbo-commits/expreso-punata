@@ -86,7 +86,7 @@ async function signIn(page, account) {
   await page.fill('input[type="email"]', account.email)
   await page.fill('input[type="password"]', account.password)
   await page.click('button[type="submit"]')
-  await page.getByRole('complementary', { name: 'Navegación principal' }).waitFor({ timeout: 15000 })
+  await page.getByRole('complementary', { name: 'Navegación principal' }).waitFor()
 }
 
 async function run() {
@@ -130,6 +130,8 @@ async function run() {
     // =========================================================================
     const ctxPun = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pagePun = await ctxPun.newPage()
+    // Cada callable puede iniciar un proceso nuevo en el emulador local.
+    pagePun.setDefaultTimeout(90000)
     pagePun.on('pageerror', (err) => console.error('[dec20-e2e pageerror pun]', err.message))
     pagePun.on('console', (msg) => {
       if (msg.type() === 'error') console.error('[dec20-e2e console pun]', msg.text())
@@ -184,19 +186,19 @@ async function run() {
     await pagePun.getByRole('button', { name: /Registrar y usar/i }).click()
 
     // Verificar auto-selección en Paso 2
-    await pagePun.getByText(/Móvil 12 · Placa 4055-EPN/i).waitFor({ timeout: 90000 })
+    await pagePun.getByText(/Móvil 12 · Placa 4055-EPN/i).waitFor()
 
     // Precio acordado
     await pagePun.locator('input[placeholder="Ej. 25"]').fill('30')
 
     // Confirmar y emitir guía
     await pagePun.locator('[data-tutorial-target="shipment-btn-submit"]').click()
-    await pagePun.getByRole('heading', { name: 'Guía Emitida Correctamente', exact: true }).waitFor({ timeout: 90000 })
+    await pagePun.getByRole('heading', { name: 'Guía Emitida Correctamente', exact: true }).waitFor()
     const trackingCode = (await pagePun.locator('span.tracking-wider.font-mono').first().textContent())?.trim()
     assert.ok(trackingCode && trackingCode.startsWith('PUN'), `Código inválido: ${trackingCode}`)
 
     await pagePun.getByRole('button', { name: 'Cerrar', exact: true }).click()
-    await pagePun.getByText(trackingCode).first().waitFor({ timeout: 10000 })
+    await pagePun.getByText(trackingCode).first().waitFor()
 
     const openShipment = async () => {
       await pagePun.locator('tr', { hasText: trackingCode }).getByText(trackingCode, { exact: true }).click()
@@ -230,13 +232,13 @@ async function run() {
     await pagePun.getByLabel('Importe por pasaje (Bs)').fill('15')
     await assertNoHorizontalOverflow(pagePun, 'Pasajes Nuevo Pasaje Punata')
     await pagePun.getByRole('button', { name: 'Registrar operación' }).click()
-    await pagePun.getByRole('heading', { name: 'Confirmar pago QR recibido' }).waitFor({ timeout: 90000 })
+    await pagePun.getByRole('heading', { name: 'Confirmar pago QR recibido' }).waitFor()
     await pagePun.getByLabel('Importe que aparece recibido (Bs)').fill('30')
     await pagePun.getByLabel('Referencia bancaria (opcional)').fill('QR-E2E-81')
     await pagePun.getByRole('checkbox').check()
     await pagePun.getByRole('button', { name: 'Confirmar pago recibido' }).click()
     try {
-      await pagePun.getByTitle('Vista previa de los dos comprobantes').waitFor({ timeout: 25000 })
+      await pagePun.getByTitle('Vista previa de los dos comprobantes').waitFor()
     } catch (waitErr) {
       const diag = await pagePun.evaluate(() => ({
         iframeCount: document.querySelectorAll('iframe').length,
@@ -265,6 +267,7 @@ async function run() {
     // =========================================================================
     const ctxCbb = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pageCbb = await ctxCbb.newPage()
+    pageCbb.setDefaultTimeout(90000)
     await signIn(pageCbb, cbbSec)
 
     const sidebarCbb = pageCbb.getByRole('complementary', { name: 'Navegación principal' })
@@ -272,19 +275,19 @@ async function run() {
     assert.equal(await sidebarCbb.getByText(/Comisiones de conductores/i).count(), 0)
 
     await pageCbb.getByRole('tab', { name: /Por recibir/i }).click()
-    await pageCbb.getByText(trackingCode).first().waitFor({ timeout: 10000 })
+    await pageCbb.getByText(trackingCode).first().waitFor()
 
     // Pulsar RECIBIDO en la fila de la guía
     await pageCbb.locator('tr', { hasText: trackingCode }).getByRole('button', { name: 'RECIBIDO', exact: true }).click()
     await pageCbb.getByText('Confirmar llegada física').waitFor()
     await pageCbb.getByRole('button', { name: /Confirmar RECIBIDO/i }).click()
-    await pageCbb.getByText('Confirmar llegada física').waitFor({ state: 'hidden', timeout: 10000 })
+    await pageCbb.getByText('Confirmar llegada física').waitFor({ state: 'hidden' })
 
     // Ir a Recibidas / Por entregar y pulsar ENTREGAR en la fila de la guía
     await pageCbb.getByRole('tab', { name: /Recibidas \/ Por entregar/i }).click()
-    await pageCbb.locator('tr', { hasText: trackingCode }).waitFor({ timeout: 10000 })
+    await pageCbb.locator('tr', { hasText: trackingCode }).waitFor()
     await pageCbb.locator('tr', { hasText: trackingCode }).getByRole('button', { name: 'ENTREGAR', exact: true }).click()
-    await pageCbb.locator('canvas').waitFor({ timeout: 10000 })
+    await pageCbb.locator('canvas').waitFor()
 
     // Dibujar firma manuscrita
     const canvasBox = await pageCbb.locator('canvas').boundingBox()
@@ -295,14 +298,14 @@ async function run() {
     await pageCbb.mouse.up()
 
     await pageCbb.getByRole('button', { name: /Confirmar Entrega Conforme/i }).click()
-    await pageCbb.getByRole('heading', { name: /ENCOMIENDA ENTREGADA CONFORME/i }).waitFor({ timeout: 15000 })
+    await pageCbb.getByRole('heading', { name: /ENCOMIENDA ENTREGADA CONFORME/i }).waitFor()
     await pageCbb.getByRole('button', { name: 'Finalizar y Cerrar' }).click().catch(() => pageCbb.keyboard.press('Escape').catch(() => {}))
     await pageCbb.goto('http://127.0.0.1:4178', { waitUntil: 'domcontentloaded' })
-    await pageCbb.getByRole('complementary', { name: 'Navegación principal' }).waitFor({ timeout: 10000 })
+    await pageCbb.getByRole('complementary', { name: 'Navegación principal' }).waitFor()
 
     // Verificar Afiliados como Secretaría (vista protegida sin exponer datos personales)
     await sidebarCbb.getByRole('button', { name: /Afiliados/i }).click()
-    await pageCbb.getByText('Juan Carlos Rojas E2E').waitFor({ timeout: 10000 })
+    await pageCbb.getByText('Juan Carlos Rojas E2E').waitFor()
     await pageCbb.getByRole('button', { name: /Imprimir ficha/i }).first().click()
     await pageCbb.getByRole('heading', { name: /Ficha Individual de Afiliado/i }).waitFor()
     await pageCbb.getByText(/No constituye extracto financiero/i).first().waitFor()
@@ -311,7 +314,7 @@ async function run() {
 
     // Verificar Historial y Reporte (Hoy / Esta Semana / Personalizado)
     await sidebarCbb.getByRole('button', { name: /Historial y Reporte/i }).click()
-    await pageCbb.getByText('Historial e Impresión de Encomiendas').first().waitFor({ timeout: 10000 })
+    await pageCbb.getByText('Historial e Impresión de Encomiendas').first().waitFor()
     await pageCbb.getByRole('button', { name: 'Hoy', exact: true }).waitFor()
     await pageCbb.getByRole('button', { name: 'Esta Semana', exact: true }).waitFor()
     await pageCbb.getByRole('button', { name: 'Personalizado', exact: true }).waitFor()
@@ -324,10 +327,11 @@ async function run() {
     // =========================================================================
     const ctxAdmin = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pageAdmin = await ctxAdmin.newPage()
+    pageAdmin.setDefaultTimeout(90000)
     await signIn(pageAdmin, dirAdmin)
     const sidebarAdmin = pageAdmin.getByRole('complementary', { name: 'Navegación principal' })
     await sidebarAdmin.getByRole('button', { name: /Afiliados/i }).click()
-    await pageAdmin.getByText('Juan Carlos Rojas E2E').waitFor({ timeout: 10000 })
+    await pageAdmin.getByText('Juan Carlos Rojas E2E').waitFor()
     await pageAdmin.getByText('71799900 — Madre').waitFor()
     await pageAdmin.getByText(/Categoría B/i).first().waitFor()
     await pageAdmin.getByRole('button', { name: /Imprimir ficha/i }).first().click()
@@ -344,6 +348,7 @@ async function run() {
     // =========================================================================
     const ctxNelson = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pageNelson = await ctxNelson.newPage()
+    pageNelson.setDefaultTimeout(90000)
     pageNelson.on('dialog', async (dialog) => { await dialog.accept() })
     await signIn(pageNelson, nelsonAdmin)
     const sidebarNelson = pageNelson.getByRole('complementary', { name: 'Navegación principal' })
@@ -359,7 +364,7 @@ async function run() {
       'Reportes & Estadísticas',
       'Configuración',
     ]) {
-      await sidebarNelson.getByRole('button', { name: label, exact: true }).waitFor({ timeout: 10000 })
+      await sidebarNelson.getByRole('button', { name: label, exact: true }).waitFor()
     }
     assert.equal(await sidebarNelson.getByText(/Despachos y Ruta/i).count(), 0, 'Nelson no debe ver Despachos y Ruta')
     assert.equal(await sidebarNelson.getByText(/Comisiones de conductores/i).count(), 0, 'Nelson no debe ver Comisiones de conductores')
@@ -367,7 +372,7 @@ async function run() {
     // Configuración -> Usuarios y Permisos: crear secretaria Punata y secretaria Cochabamba
     await sidebarNelson.getByRole('button', { name: 'Configuración', exact: true }).click()
     await pageNelson.getByRole('button', { name: /Usuarios y Permisos/i }).click()
-    await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').waitFor({ timeout: 10000 })
+    await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').waitFor()
 
     // Crear secretaria Punata
     await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').click()
@@ -375,7 +380,7 @@ async function run() {
     await pageNelson.locator('input[placeholder="usuario@expresopunata.com"]').fill(`sec.pun.ui.${runId}@example.test`)
     await pageNelson.locator('input[placeholder="Ej. 75999279"]').fill('71720001')
     await pageNelson.getByRole('button', { name: 'Crear Operador', exact: true }).click()
-    await pageNelson.getByText('Secretaria Punata Creada').waitFor({ timeout: 15000 })
+    await pageNelson.getByText('Secretaria Punata Creada').waitFor()
 
     // Crear secretaria Cochabamba
     await pageNelson.locator('[data-tutorial-target="btn-new-user-modal"]').click()
@@ -385,7 +390,7 @@ async function run() {
     await newUserForm.locator('input[placeholder="Ej. 75999279"]').fill('71720002')
     await newUserForm.locator('select').nth(1).selectOption('cochabamba')
     await newUserForm.getByRole('button', { name: 'Crear Operador', exact: true }).click()
-    await pageNelson.getByText('Secretaria Cbb Creada').waitFor({ timeout: 15000 })
+    await pageNelson.getByText('Secretaria Cbb Creada').waitFor()
 
     // Configuración -> Conductores y Móviles: registrar conductor/móvil sin Auth
     await pageNelson.getByRole('button', { name: /Conductores y Móviles/i }).click()
@@ -394,13 +399,13 @@ async function run() {
     await pageNelson.locator('input[placeholder="Ej. 14"]').fill('33')
     await pageNelson.locator('input[placeholder="Ej. 4055-XYZ"]').fill('3333-EPN')
     await pageNelson.getByRole('button', { name: /Registrar y usar|Guardar conductor/i }).click()
-    await pageNelson.getByText('Chofer Nelson E2E', { exact: true }).waitFor({ timeout: 15000 })
+    await pageNelson.getByText('Chofer Nelson E2E', { exact: true }).waitFor()
 
     // Configuración -> Impresoras y Tickets -> Centro de plantillas (edición habilitada)
     await pageNelson.getByRole('button', { name: /Impresoras y Tickets/i }).click()
     await pageNelson.getByRole('button', { name: /Centro de plantillas/i }).click()
     await pageNelson.getByRole('button', { name: /Guía de encomienda/i }).click()
-    await pageNelson.getByText(/Mostrando el diseño predeterminado|Plantilla sincronizada/i).waitFor({ timeout: 15000 })
+    await pageNelson.getByText(/Mostrando el diseño predeterminado|Plantilla sincronizada/i).waitFor()
     assert.equal(await pageNelson.getByText(/Vista de solo lectura/i).count(), 0, 'Nelson debe poder editar plantillas de impresión')
 
     // Reportes & Estadísticas: consultar ambas agencias sin error de permisos
@@ -415,9 +420,10 @@ async function run() {
     // =========================================================================
     const ctxSingle = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const pageSingle = await ctxSingle.newPage()
+    pageSingle.setDefaultTimeout(90000)
     await signIn(pageSingle, singleAffAdmin)
     const sidebarSingle = pageSingle.getByRole('complementary', { name: 'Navegación principal' })
-    await sidebarSingle.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).waitFor({ timeout: 10000 })
+    await sidebarSingle.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).waitFor()
     for (const forbidden of ['Configuración', 'Encomiendas', 'Pasajes', 'Caja del Turno', 'Reportes & Estadísticas']) {
       assert.equal(await sidebarSingle.getByRole('button', { name: forbidden, exact: true }).count(), 0, `afiliado_admin de una agencia no debe ver ${forbidden}`)
     }
