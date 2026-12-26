@@ -188,7 +188,8 @@ export function buildEscPosDocument(
     builder.separator('-', colWidth)
     builder.line(`Ruta: ${doc.dispatch.originBranchName} -> ${doc.dispatch.destinationBranchName}`)
     if (doc.dispatch.vehiclePlate) builder.line(`Movil: ${doc.dispatch.mobileNumber || ''} (${doc.dispatch.vehiclePlate})`)
-    if (doc.dispatch.driverName) builder.line(`Chofer: ${doc.dispatch.driverName}`)
+    if (doc.dispatch.driverName) builder.line(`Conductor: ${doc.dispatch.driverName}`)
+    builder.line(`N.º de móvil: ${doc.dispatch.driverPhone || 'No registrado'}`)
     builder.line(`Bultos: ${doc.dispatch.totalPackages} (${doc.dispatch.totalWeightKg.toFixed(1)} kg)`)
   }
 
@@ -366,7 +367,9 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
       if (id === 'swornDeclaration') {
         builder.bold(false).line(resolveSwornDeclarationText(template, doc))
       } else {
-        builder.line(`${id === 'title' ? '' : `${id.toUpperCase()}: `}${templateFieldValue(id, doc)}`)
+        const label = id === 'title' ? '' : id === 'driver' && doc.documentType === 'shipment_guide' ? 'Conductor: ' : `${id.toUpperCase()}: `
+        builder.line(`${label}${templateFieldValue(id, doc)}`)
+        if (id === 'driver' && doc.documentType === 'shipment_guide') builder.line(`N.º de móvil: ${doc.dispatch?.driverPhone || 'No registrado'}`)
       }
     }
     if (index < copies.length - 1) {

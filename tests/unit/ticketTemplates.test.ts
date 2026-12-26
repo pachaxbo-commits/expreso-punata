@@ -1,8 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildShipmentTicketTemplateHtml } from '../../src/adapters/printing/shipmentTicketTemplateRenderer.ts'
+import { buildDocumentTemplateHtml } from '../../src/adapters/printing/documentTemplateRenderer.ts'
+import { buildDocumentHtml } from '../../src/adapters/printing/browserDialogPrinterAdapter.ts'
+import { buildEscPosTemplateDocument } from '../../src/adapters/printing/rawbtPrinterAdapter.ts'
 import { createSyntheticShipmentTicket } from '../../src/services/printing/syntheticShipmentTicket.ts'
 import { DEFAULT_SHIPMENT_TICKET_TEMPLATE, normalizeShipmentTicketTemplate } from '../../src/services/printing/ticketTemplates.ts'
+import { createDefaultDocumentTemplate } from '../../src/services/printing/documentTemplates.ts'
 import { printEngine } from '../../src/services/printing/printEngineService.ts'
 import type { Shipment } from '../../src/types/index.ts'
 
@@ -116,4 +120,30 @@ test('shipment guide fields come from the operation and tolerate absent optional
   assert.match(sparse, /@page\{size:58mm auto/)
   assert.match(sparse, /No registrado/)
   assert.doesNotMatch(sparse, /NaN|undefined|null/)
+})
+
+test('shipment guide prints the assigned driver name and registered mobile in browser and thermal reprints', async () => {
+  const operation = {
+    registeredByName: 'Operadora de prueba', trackingCode: 'PUN-DRIVER-1', createdAtIso: '2026-12-23T12:00:00.000Z',
+    sender: { name: 'Remitente' }, recipient: { name: 'Destinatario' }, items: [{ description: 'Caja', quantity: 1 }],
+    packageCount: 1, totalWeightKg: 1, finalAmountCents: 1000, paymentTiming: 'origin_paid', paymentStatus: 'paid',
+    originBranchId: 'punata', destinationBranchId: 'cochabamba', originCity: 'Punata', destinationCity: 'Cochabamba', deliveryType: 'agency', status: 'registered',
+    assignedVehicle: { driverUid: 'driver-punata-1', driverName: 'Nombre Apellido Registrado', driverPhone: '70707070', mobileNumber: '12', vehiclePlate: 'TEST-12' },
+  } as unknown as Shipment
+  const payload = printEngine.buildFromShipment(operation, 'Operadora')
+  assert.equal(payload.dispatch?.driverName, 'Nombre Apellido Registrado')
+  assert.equal(payload.dispatch?.driverPhone, '70707070')
+
+  const thermalTemplate = await buildShipmentTicketTemplateHtml(payload, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
+  assert.match(thermalTemplate, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 70707070/)
+  const configuredTemplate = await buildDocumentTemplateHtml(payload, '58mm', createDefaultDocumentTemplate('shipment_guide'), { includeLogo: true })
+  assert.match(configuredTemplate, /Conductor<\/span><strong class="field-value">Nombre Apellido Registrado<br><span class="driver-phone"><span class="field-label">N\.º de móvil:<\/span> 70707070/)
+  const fallbackHtml = await buildDocumentHtml(payload, '80mm')
+  assert.match(fallbackHtml, /N\.º de móvil:<\/span><span>70707070/)
+  const rawBt = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(payload, '80mm', createDefaultDocumentTemplate('shipment_guide')).toBytes())
+  assert.match(rawBt, /Conductor: Nombre Apellido Registrado[\s\S]*N\.º de móvil: 70707070/)
+
+  const missingPhone = printEngine.buildFromShipment({ ...operation, assignedVehicle: { ...operation.assignedVehicle, driverPhone: '' } } as unknown as Shipment, 'Operadora')
+  const reprintHtml = await buildShipmentTicketTemplateHtml(missingPhone, '58mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
+  assert.match(reprintHtml, /N\.º de móvil:<\/span> No registrado/)
 })

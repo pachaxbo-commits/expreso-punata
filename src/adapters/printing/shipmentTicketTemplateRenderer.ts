@@ -54,7 +54,8 @@ function renderField(id: ShipmentTicketFieldId, copy: ShipmentTicketCopy, doc: U
   const bold = style?.bold ? 'font-weight:700;' : ''
   const spacing = lineGapPx(template.spacing)
   if (id === 'qr') return qrDataUrl ? `<div class="qr-field"><img src="${qrDataUrl}" alt="QR de seguimiento"><div>Escanee para seguimiento</div></div>` : ''
-  return `<div class="field" style="text-align:${align};margin-top:${spacing}px;${bold}"><span class="label">${escapeHtml(descriptor?.label)}:</span> ${escapeHtml(fieldValue(id, doc))}</div>`
+  const driverPhone = id === 'driver' ? `<br><span class="label">N.º de móvil:</span> ${escapeHtml(doc.dispatch?.driverPhone || 'No registrado')}` : ''
+  return `<div class="field" style="text-align:${align};margin-top:${spacing}px;${bold}"><span class="label">${escapeHtml(descriptor?.label)}:</span> ${escapeHtml(fieldValue(id, doc))}${driverPhone}</div>`
 }
 
 function renderCopy(copyKey: 'customer' | 'agency', copy: ShipmentTicketCopy, doc: UnifiedDocumentPayload, qrDataUrl: string, template: ShipmentTicketTemplate, includeLogo: boolean): string {

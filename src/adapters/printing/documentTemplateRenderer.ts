@@ -52,11 +52,12 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
       const content = id === 'items' && doc.items?.length
         ? doc.items.map(item => `<span class="guide-item">${e(item.description?.trim() || item.packaging || 'Envío')} <b>(${e(item.quantity)})</b></span>`).join('')
         : e(value)
+      const driverPhone = isGuide && id === 'driver' ? `<br><span class="driver-phone"><span class="field-label">N.º de móvil:</span> ${e(doc.dispatch?.driverPhone || 'No registrado')}</span>` : ''
       group.rows.push(id === 'qr'
         ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>`
         : id === 'swornDeclaration'
           ? `<div class="field field-swornDeclaration" style="text-align:center;">${e(value)}</div>`
-          : `<div class="field field-${id}" style="text-align:${alignment};${style?.bold ? 'font-weight:700;' : ''}">${name === 'heading' || id === 'payment' ? '' : `<span class="field-label">${e(label)}</span>`}<strong class="field-value">${content}</strong></div>`)
+          : `<div class="field field-${id}" style="text-align:${alignment};${style?.bold ? 'font-weight:700;' : ''}">${name === 'heading' || id === 'payment' ? '' : `<span class="field-label">${e(label)}</span>`}<strong class="field-value">${content}${driverPhone}</strong></div>`)
     }
     return groups.map(group => `<div class="ticket-block block-${group.name}">${group.rows.join('')}</div>`).join('')
   }

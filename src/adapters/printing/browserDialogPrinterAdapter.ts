@@ -184,6 +184,7 @@ export async function buildDocumentHtml(
     <div class="info-row"><span class="info-label">Ruta:</span><span>${escapeHtml(doc.dispatch.originBranchName)} ➔ ${escapeHtml(doc.dispatch.destinationBranchName)}</span></div>
     ${doc.dispatch.vehiclePlate ? `<div class="info-row"><span class="info-label">Móvil / Placa:</span><span>Nº ${escapeHtml(doc.dispatch.mobileNumber || '')} (${escapeHtml(doc.dispatch.vehiclePlate)})</span></div>` : ''}
     ${doc.dispatch.driverName ? `<div class="info-row"><span class="info-label">Conductor:</span><span>${escapeHtml(doc.dispatch.driverName)}</span></div>` : ''}
+    <div class="info-row"><span class="info-label">N.º de móvil:</span><span>${escapeHtml(doc.dispatch.driverPhone || 'No registrado')}</span></div>
     <div class="info-row"><span class="info-label">Total Bultos:</span><span>${escapeHtml(doc.dispatch.totalPackages)} paquetes (${escapeHtml(doc.dispatch.totalWeightKg.toFixed(1))} kg)</span></div>
   ` : ''}
 
