@@ -146,4 +146,11 @@ test('shipment guide prints the assigned driver name and registered mobile in br
   const missingPhone = printEngine.buildFromShipment({ ...operation, assignedVehicle: { ...operation.assignedVehicle, driverPhone: '' } } as unknown as Shipment, 'Operadora')
   const reprintHtml = await buildShipmentTicketTemplateHtml(missingPhone, '58mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
   assert.match(reprintHtml, /N\.º de móvil:<\/span> No registrado/)
+
+  const legacyAssignment = { ...operation, assignedVehicle: undefined, transportAssignment: { ...operation.assignedVehicle } } as unknown as Shipment
+  const legacyReprint = printEngine.buildFromShipment(legacyAssignment, 'Operadora')
+  assert.equal(legacyReprint.dispatch?.driverName, 'Nombre Apellido Registrado')
+  assert.equal(legacyReprint.dispatch?.driverPhone, '70707070')
+  const legacyHtml = await buildShipmentTicketTemplateHtml(legacyReprint, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
+  assert.match(legacyHtml, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 70707070/)
 })
