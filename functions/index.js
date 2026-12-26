@@ -1171,7 +1171,7 @@ export const adminProvisionUser = onCall({ cors: true }, async (request) => {
   const requiresMemberLink = role === 'afiliado'
   const canLinkMember = requiresMemberLink || role === 'afiliado_admin'
 
-  if (canLinkMember && !safeUnionMemberId && safeTargetUid) {
+  if (canLinkMember && !safeUnionMemberId && safeTargetUid && unionMemberId !== '') {
     const existingProfile = await db.collection('users').doc(safeTargetUid).get()
     safeUnionMemberId = existingProfile.data()?.unionMemberId || null
   }
@@ -1337,7 +1337,7 @@ export const adminProvisionUser = onCall({ cors: true }, async (request) => {
         }
       }
 
-      if (!safePhone && existingData.phone) {
+      if (typeof phone !== 'string' && existingData.phone) {
         profileData.phone = existingData.phone
       }
     } else {
@@ -2586,6 +2586,16 @@ function normalizeOperationalDriver(driverId, data, source) {
   }
 }
 
+function linkedDriverFields(profile, directory = {}) {
+  const edited = directory.operationalEditedAtIso > (profile.updatedAtIso || '')
+  return {
+    fullName: (edited && directory.fullName) || profile.fullName || 'Conductor',
+    phone: (edited ? directory.phone : profile.phone) ?? '',
+    mobileNumber: (edited ? directory.mobileNumber : profile.assignedMobileNumber) ?? directory.mobileNumber ?? directory.assignedMobileNumber ?? '',
+    plate: (edited ? directory.plate : profile.assignedVehiclePlate) ?? directory.plate ?? directory.assignedVehiclePlate ?? '',
+  }
+}
+
 async function getOperationalDriver(transaction, driverId, allowDirectory = true) {
   if (!driverId || typeof driverId !== 'string') return null
   const cleanId = driverId.trim()
@@ -2594,18 +2604,19 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
   const directoryRef = db.collection('driver_directory').doc(cleanId)
   const userRef = db.collection('users').doc(cleanId)
   const [directorySnap, userSnap] = await Promise.all([
-    allowDirectory ? transaction.get(directoryRef) : Promise.resolve(null),
+    transaction.get(directoryRef),
     transaction.get(userRef),
   ])
 
   const directoryData = directorySnap?.exists ? directorySnap.data() : null
   const profile = userSnap?.exists ? userSnap.data() : null
+  if (directoryData?.operationalDisabled) return null
 
   // Bloquear siempre cualquier cuenta de usuario en proceso de baja o eliminada,
   // aunque todavía exista una entrada compartida en driver_directory.
   if (profile && ['retiring', 'retired', 'auth_deleted'].includes(profile.syncStatus)) return null
 
-  if (directoryData) {
+  if (allowDirectory && directoryData) {
     if (directoryData.recordType === 'administrative' || (!directoryData.authUid && directoryData.recordType !== 'auth_user')) {
       if (directoryData.isActive === true && directoryData.status !== 'inactive') {
         return normalizeOperationalDriver(cleanId, directoryData, 'driver_directory')
@@ -2619,8 +2630,7 @@ async function getOperationalDriver(transaction, driverId, allowDirectory = true
       if (profile.isActive !== true) return null
       return normalizeOperationalDriver(cleanId, {
         ...profile,
-        mobileNumber: profile.assignedMobileNumber || directoryData?.mobileNumber || directoryData?.assignedMobileNumber || '',
-        plate: profile.assignedVehiclePlate || directoryData?.plate || directoryData?.assignedVehiclePlate || '',
+        ...linkedDriverFields(profile, directoryData || {}),
         vehicleId: directoryData?.vehicleId || null,
       }, 'users')
     }
@@ -4410,7 +4420,7 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
         transaction.set(newMobileLockRef, { type: 'vehicle_mobile', mobileNumber: newMobile, vehicleId: currentVehicleId, driverId: cleanDriverId, updatedAt: now })
       }
 
-      transaction.update(driverRef, updates)
+      transaction.update(driverRef, { ...updates, operationalEditedAtIso: nowIso })
       if (vehicleSnap?.exists) {
         transaction.update(vehicleSnap.ref, vehicleUpdates)
       }
@@ -4457,6 +4467,7 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
 
       const nextStatus = isActive ? 'active' : 'inactive'
       transaction.update(driverRef, {
+        operationalDisabled: !isActive,
         isActive,
         status: nextStatus,
         updatedByUid: callerUid,
@@ -4502,70 +4513,69 @@ export const listActiveDrivers = onCall({ cors: true }, async (request) => {
     throw new HttpsError('permission-denied', 'No tiene acceso al directorio de conductores.')
   }
 
-  const [snapshot, directory] = await Promise.all([
-    db.collection('users').where('role', '==', 'conductor').get(),
-    db.collection('driver_directory').get(),
-  ])
+  return db.runTransaction(async transaction => {
+    const [snapshot, directory] = await Promise.all([
+      transaction.get(db.collection('users').where('role', '==', 'conductor')),
+      transaction.get(db.collection('driver_directory')),
+    ])
 
-  const drivers = new Map()
-  const existingDirectoryMap = new Map()
-  for (const doc of directory.docs) {
-    const data = doc.data() || {}
-    existingDirectoryMap.set(doc.id, data)
-    if (data.isActive === true && data.status !== 'inactive') {
-      drivers.set(doc.id, normalizeOperationalDriver(doc.id, data, 'driver_directory'))
-    }
-  }
-
-  const batch = db.batch()
-  let hasBatchWrites = false
-
-  snapshot.forEach((doc) => {
-    const data = doc.data() || {}
-    const existingDir = existingDirectoryMap.get(doc.id)
-    // Nunca sobrescribir un registro administrativo independiente
-    if (existingDir?.recordType === 'administrative') return
-
-    if (data.isActive !== true || ['retiring', 'retired', 'auth_deleted'].includes(data.syncStatus)) {
-      drivers.delete(doc.id)
-      if (existingDir?.isActive === true) {
-        batch.set(db.collection('driver_directory').doc(doc.id), {
-          isActive: false,
-          status: 'inactive',
-          updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true })
-        hasBatchWrites = true
+    const drivers = new Map()
+    const existingDirectoryMap = new Map()
+    for (const doc of directory.docs) {
+      const data = doc.data() || {}
+      existingDirectoryMap.set(doc.id, data)
+      if (data.isActive === true && data.status !== 'inactive' && !data.operationalDisabled &&
+          data.recordType !== 'auth_user' && !data.authUid) {
+        drivers.set(doc.id, normalizeOperationalDriver(doc.id, data, 'driver_directory'))
       }
-      return
     }
-    const mobileNumber = data.assignedMobileNumber || existingDir?.mobileNumber || existingDir?.assignedMobileNumber || ''
-    const plate = data.assignedVehiclePlate || existingDir?.plate || existingDir?.assignedVehiclePlate || ''
-    const entry = {
-      id: doc.id,
-      driverId: doc.id,
-      uid: doc.id,
-      authUid: doc.id,
-      hasAuthAccount: true,
-      recordType: 'auth_user',
-      fullName: data.fullName || 'Conductor',
-      phone: data.phone || '',
-      mobileNumber,
-      assignedMobileNumber: mobileNumber || null,
-      plate,
-      assignedVehiclePlate: plate || null,
-      vehicleId: existingDir?.vehicleId || null,
-      branchId: existingDir?.branchId || 'both',
-      isActive: true,
-      status: 'active',
-    }
-    drivers.set(doc.id, entry)
-    batch.set(db.collection('driver_directory').doc(doc.id), { ...entry, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
-    hasBatchWrites = true
+
+    snapshot.forEach((doc) => {
+      const data = doc.data() || {}
+      const existingDir = existingDirectoryMap.get(doc.id)
+      // Nunca sobrescribir un registro administrativo independiente
+      if (existingDir?.recordType === 'administrative') return
+      if (existingDir?.operationalDisabled) return
+
+      if (data.isActive !== true || ['retiring', 'retired', 'auth_deleted'].includes(data.syncStatus)) {
+        drivers.delete(doc.id)
+        if (existingDir?.isActive === true) {
+          transaction.set(db.collection('driver_directory').doc(doc.id), {
+            isActive: false,
+            status: 'inactive',
+            updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true })
+        }
+        return
+      }
+      const { fullName, phone, mobileNumber, plate } = linkedDriverFields(data, existingDir)
+      const entry = {
+        id: doc.id,
+        driverId: doc.id,
+        uid: doc.id,
+        authUid: doc.id,
+        hasAuthAccount: true,
+        recordType: 'auth_user',
+        fullName,
+        phone,
+        mobileNumber,
+        assignedMobileNumber: mobileNumber || null,
+        plate,
+        assignedVehiclePlate: plate || null,
+        vehicleId: existingDir?.vehicleId || null,
+        branchId: existingDir?.branchId || 'both',
+        isActive: true,
+        status: 'active',
+      }
+      drivers.set(doc.id, { ...entry, notes: existingDir?.notes || '', unionMemberId: existingDir?.unionMemberId || null })
+      if (existingDir && Object.entries(entry).every(([key, value]) => existingDir[key] === value)) return
+      const ref = db.collection('driver_directory').doc(doc.id)
+      const sync = { ...entry, updatedAt: FieldValue.serverTimestamp() }
+      transaction.set(ref, sync, { merge: true })
+    })
+
+    return { success: true, drivers: [...drivers.values()] }
   })
-
-  if (hasBatchWrites) await batch.commit()
-
-  return { success: true, drivers: [...drivers.values()] }
 })
 
 /**
@@ -6043,7 +6053,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     birthDate,
     joinedAt,
     retiredAt,
-    status = 'active',
+    status,
     category,
     vehiclePlate,
     assignedMobileNumber,
@@ -6072,7 +6082,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   const cleanFullName = fullName.trim()
   const nowIso = new Date().toISOString()
 
-  const feeCents = monthlyFeeCents !== undefined && Number.isInteger(monthlyFeeCents)
+  let feeCents = monthlyFeeCents !== undefined && Number.isInteger(monthlyFeeCents)
     ? monthlyFeeCents
     : Math.round((Number(monthlyFeeBob) || 0) * 100)
 
@@ -6081,21 +6091,18 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
   }
 
   const memberId = id || `member-${cleanMemberNumber.toLowerCase().replace(/[^a-z0-9]/g, '-')}`
-  const existingSnap = await db.collection('union_members')
-    .where('memberNumber', '==', cleanMemberNumber)
-    .get()
-
-  for (const doc of existingSnap.docs) {
-    if (doc.id !== memberId) {
-      throw new HttpsError('already-exists', `El número de socio ${cleanMemberNumber} ya está registrado para otro socio (${doc.data().fullName}).`)
-    }
-  }
-
   const memberRef = db.collection('union_members').doc(memberId)
   const existingDoc = await memberRef.get()
+  const duplicateNumber = () => new HttpsError('already-exists', 'Número de afiliado en uso. Busque la ficha en el padrón o elija otro número.')
+  if (!id && existingDoc.exists) throw duplicateNumber()
   const isNew = !existingDoc.exists
   const existingData = existingDoc.data() || {}
   const existingBranchId = existingData.branchId || caller.primaryBranchId || 'punata'
+  if (monthlyFeeCents === undefined && monthlyFeeBob === undefined) {
+    feeCents = existingData.monthlyFeeCents ?? Math.round((existingData.monthlyFeeBob ?? 0) * 100)
+  }
+  const nextStatus = status ?? existingData.status ?? 'active'
+  const nextRetirement = retiredAt === undefined ? existingData.retiredAt : retiredAt
   const requestedCategory = category === undefined
     ? (existingData.category || 'propietario_transporte')
     : category
@@ -6163,7 +6170,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     id: memberId,
     memberNumber: cleanMemberNumber,
     fullName: cleanFullName,
-    ci: ci ? String(ci).trim().toUpperCase().replace(/\s+/g, '') : '',
+    ci: ci === undefined ? (existingData.ci || '') : String(ci || '').trim().toUpperCase().replace(/\s+/g, ''),
     ciComplement: ciComplement === undefined ? (existingData.ciComplement || '') : String(ciComplement).trim().toUpperCase(),
     phone: phone === undefined ? (existingData.phone || '') : String(phone).trim(),
     alternatePhone: resolvedAlternatePhone,
@@ -6174,8 +6181,8 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     locality: locality === undefined ? (existingData.locality || '') : String(locality).trim(),
     birthDate: birthDate === undefined ? (existingData.birthDate || null) : birthDate || null,
     joinedAt: joinedAt || existingData.joinedAt || nowIso.slice(0, 10),
-    retiredAt: retiredAt === undefined ? (existingData.retiredAt || null) : retiredAt || null,
-    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(status) ? status : (existingData.status || 'active'),
+    retiredAt: status === 'active' ? null : nextRetirement || null,
+    status: ['active', 'inactive', 'suspended', 'honorary', 'retired'].includes(nextStatus) ? nextStatus : (existingData.status || 'active'),
     category: ['propietario_transporte', 'hijo_propietario', 'conductor', 'socio_general'].includes(requestedCategory) ? requestedCategory : 'propietario_transporte',
     vehiclePlate: vehiclePlate === undefined ? (existingData.vehiclePlate || null) : (vehiclePlate ? String(vehiclePlate).trim().toUpperCase() : null),
     assignedMobileNumber: assignedMobileNumber === undefined ? (existingData.assignedMobileNumber || null) : (assignedMobileNumber ? String(assignedMobileNumber).trim() : null),
@@ -6194,9 +6201,7 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     memberData.createdByName = caller.fullName || 'Operador'
   }
 
-  await memberRef.set(memberData, { merge: true })
-
-  await db.collection('audit_logs').add({
+  const auditEntry = {
     action: isNew ? 'union_member_created' : 'union_member_updated',
     targetCollection: 'union_members',
     targetId: memberId,
@@ -6207,6 +6212,19 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
     performedByRole: caller.role,
     timestamp: FieldValue.serverTimestamp(),
     timestampIso: nowIso,
+  }
+  const auditRef = db.collection('audit_logs').doc()
+  await db.runTransaction(async transaction => {
+    const current = await transaction.get(memberRef)
+    if (!id && current.exists) throw duplicateNumber()
+    if (current.exists !== existingDoc.exists ||
+        (current.exists && !current.updateTime.isEqual(existingDoc.updateTime))) {
+      throw new HttpsError('aborted', 'La ficha cambió durante el registro. Vuelva a abrirla para verificar los datos.')
+    }
+    const matches = await transaction.get(db.collection('union_members').where('memberNumber', '==', cleanMemberNumber))
+    if (matches.docs.some(doc => doc.id !== memberId)) throw duplicateNumber()
+    transaction.set(memberRef, memberData, { merge: true })
+    transaction.create(auditRef, auditEntry)
   })
 
   return {

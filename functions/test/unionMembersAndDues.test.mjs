@@ -149,6 +149,20 @@ test('2. SEGURIDAD DE PADRÓN: Rol no autorizado (secretaria o conductor) NO pue
   }, (err) => err.code === 'permission-denied')
 })
 
+test('Alta sin ID: dos registros simultáneos no sustituyen al titular de la ficha', async () => {
+  const auth = { uid: 'admin-alta-simultanea' }
+  await createTestUser(auth.uid, 'afiliado_admin', 'punata')
+  const create = fullName => manageUnionMember.run({
+    auth, data: { memberNumber: 'SIM-01', fullName, monthlyFeeBob: 0 },
+  })
+  const results = await Promise.allSettled([create('Persona Uno'), create('Persona Dos')])
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'already-exists')
+  const saved = results.find(result => result.status === 'fulfilled').value.member
+  await assert.rejects(create('Persona Tres'), error => error.code === 'already-exists')
+  assert.equal((await db.collection('union_members').doc(saved.id).get()).data().fullName, saved.fullName)
+})
+
 test('3. PADRÓN DE SOCIOS: Previene duplicados de memberNumber entre distintos socios', async () => {
   await createTestUser('admin-1', 'afiliado_admin', 'punata')
 
@@ -615,6 +629,17 @@ test('14. Afiliado: quitar fecha de retiro limpia el campo y permite verificar e
   let saved = await db.collection('union_members').doc(memberId).get()
   assert.equal(saved.data().retiredAt, '2024-06-01')
   assert.equal(saved.data().status, 'retired')
+  const identity = { id: memberId, memberNumber: 'SOC-RET-014', fullName: 'Afiliado Retiro Prueba' }
+  await manageUnionMember.run({ auth, data: { ...identity, ci: '1234567' } })
+  await manageUnionMember.run({ auth, data: { ...identity, address: 'Dirección corregida' } })
+  const partial = (await saved.ref.get()).data()
+  assert.equal(partial.ci, '1234567')
+  assert.equal(partial.status, 'retired')
+  assert.equal(partial.retiredAt, '2024-06-01')
+  assert.equal(partial.monthlyFeeCents, 5000)
+  await manageUnionMember.run({ auth, data: { ...identity, status: 'active' } })
+  assert.equal((await saved.ref.get()).data().retiredAt, null)
+  await manageUnionMember.run({ auth, data: { ...identity, status: 'retired', retiredAt: '2024-06-01' } })
 
   await manageUnionMember.run({
     auth,

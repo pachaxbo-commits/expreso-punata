@@ -289,6 +289,7 @@ export interface Shipment {
   destinationCity: string
   deliveryType: 'agency' | 'home' | 'direct_driver'
   deliveryAddress?: string
+  handlingNotes?: string | null
 
   sender: ParcelCustomer
   recipient: ParcelCustomer

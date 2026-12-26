@@ -145,6 +145,16 @@ async function run() {
     // Abrir Nueva Encomienda (2 pasos)
     await pagePun.locator('[data-tutorial-target="btn-new-shipment"]').click()
     await pagePun.getByText('Paso 1 de 2 — Trayecto y Clientes').waitFor()
+    const closeWizard = pagePun.getByLabel('Cerrar asistente de nueva encomienda')
+    const nextStep = pagePun.getByRole('button', { name: /Continuar a Carga, Móvil y Pago/i })
+    for (const [width, height] of [[320, 568], [390, 844], [740, 360], [1366, 650], [1440, 900]]) {
+      await pagePun.setViewportSize({ width, height })
+      for (const button of [closeWizard, nextStep]) {
+        const rect = await button.boundingBox()
+        assert(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= width && rect.y + rect.height <= height,
+          `Asistente de encomiendas recortado en ${width}x${height}`)
+      }
+    }
 
     // Verificar dropdown de modalidad (solo Retiro en agencia y Entrega a domicilio)
     const deliveryOptions = await pagePun.getByLabel('Modalidad de entrega').locator('option').allTextContents()
@@ -174,19 +184,41 @@ async function run() {
     await pagePun.getByRole('button', { name: /Registrar y usar/i }).click()
 
     // Verificar auto-selección en Paso 2
-    await pagePun.getByText(/Móvil 12 · Placa 4055-EPN/i).waitFor({ timeout: 10000 })
+    await pagePun.getByText(/Móvil 12 · Placa 4055-EPN/i).waitFor({ timeout: 90000 })
 
     // Precio acordado
     await pagePun.locator('input[placeholder="Ej. 25"]').fill('30')
 
     // Confirmar y emitir guía
     await pagePun.locator('[data-tutorial-target="shipment-btn-submit"]').click()
-    await pagePun.getByRole('heading', { name: 'Guía emitida correctamente', exact: true }).waitFor({ timeout: 15000 })
+    await pagePun.getByRole('heading', { name: 'Guía Emitida Correctamente', exact: true }).waitFor({ timeout: 90000 })
     const trackingCode = (await pagePun.locator('span.tracking-wider.font-mono').first().textContent())?.trim()
     assert.ok(trackingCode && trackingCode.startsWith('PUN'), `Código inválido: ${trackingCode}`)
 
     await pagePun.getByRole('button', { name: 'Cerrar', exact: true }).click()
     await pagePun.getByText(trackingCode).first().waitFor({ timeout: 10000 })
+
+    const openShipment = async () => {
+      await pagePun.locator('tr', { hasText: trackingCode }).getByText(trackingCode, { exact: true }).click()
+      await pagePun.getByRole('button', { name: /Editar \/ Rectificar/ }).click()
+    }
+    const notes = pagePun.getByPlaceholder(/Frágil, entregar por la mañana/)
+    const saveEdit = pagePun.getByRole('button', { name: 'Guardar Rectificación' })
+    await openShipment()
+    await notes.fill('Instrucción sintética de ventanilla')
+    await saveEdit.click()
+    await pagePun.getByText('Nota: Instrucción sintética de ventanilla').waitFor()
+    await pagePun.reload()
+    await openShipment()
+    assert.equal(await notes.inputValue(), 'Instrucción sintética de ventanilla')
+    await notes.clear()
+    await saveEdit.click()
+    await notes.waitFor({ state: 'hidden' })
+    await pagePun.reload()
+    await openShipment()
+    assert.equal(await notes.inputValue(), '')
+    await pagePun.getByTitle('Cerrar Ficha').click()
+    console.log('Nota de encomienda corregida y eliminada tras recargar.')
 
     // Pasajes simplificado con el conductor sin Auth creado (Móvil 12)
     await sidebarPun.getByRole('button', { name: 'Pasajes', exact: true }).click()

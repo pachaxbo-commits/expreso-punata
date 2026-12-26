@@ -69,6 +69,14 @@ test('Avisos entre agencias: creación atómica, acceso por destino, lectura, id
   assert.equal((await db.collection('shipment_notifications').where('trackingCode', '==', trackingCode).get()).size, 1)
 
   await updateShipment.run({ auth: { uid: originUid }, data: { trackingCode, handlingNotes: 'Actualización ficticia de prueba' } })
+  const shipmentRef = db.collection('shipments').doc(trackingCode)
+  assert.equal((await shipmentRef.get()).data().handlingNotes, 'Actualización ficticia de prueba')
+  await updateShipment.run({ auth: { uid: originUid }, data: { trackingCode, handlingNotes: '', deliveryAddress: 'Referencia temporal' } })
+  await updateShipment.run({ auth: { uid: originUid }, data: { trackingCode, deliveryAddress: '' } })
+  const corrected = (await shipmentRef.get()).data()
+  assert.equal(corrected.handlingNotes, null)
+  assert.equal(corrected.deliveryAddress, null)
+  assert.equal(corrected.sender.docNumber, payload.sender.docNumber)
   assert.equal((await db.collection('shipment_notifications').where('trackingCode', '==', trackingCode).get()).size, 1, 'editar la guía no duplica el aviso')
 
   const failedKey = `notice-failed-${suffix}`

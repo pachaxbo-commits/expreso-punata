@@ -1528,7 +1528,7 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const pendingAmountBob = due.balanceCents !== undefined ? due.balanceCents / 100 : due.balanceBob || 50
+  const pendingAmountBob = due.balanceCents != null ? due.balanceCents / 100 : due.balanceBob ?? 0
   const [amountBob, setAmountBob] = useState<string>(pendingAmountBob.toFixed(2))
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qr' | 'transfer'>('cash')
   const [notes, setNotes] = useState<string>('')

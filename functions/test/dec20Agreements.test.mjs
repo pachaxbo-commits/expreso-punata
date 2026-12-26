@@ -88,6 +88,25 @@ beforeEach(async () => {
   await clearCollections()
 })
 
+test('consultar conductores conserva las correcciones y la baja operativa de una cuenta activa', async () => {
+  await seedUser('admin-dir', 'directiva_admin', 'punata', ['punata', 'cochabamba'])
+  await seedUser('driver-dir', 'conductor', 'punata')
+  const list = async () => (await listActiveDrivers.run(req('admin-dir', {}))).drivers
+  const change = data => manageOperationalDriver.run(req('admin-dir', { driverId: 'driver-dir', ...data }))
+  await list()
+  await change({ action: 'update', driverData: { fullName: 'Chofer Corregido', phone: '', notes: 'Turno tarde' } })
+  const [driver] = await list()
+  assert.equal(driver.phone, '')
+  assert.equal(driver.fullName, 'Chofer Corregido')
+  assert.equal(driver.notes, 'Turno tarde')
+  await change({ action: 'set_status', isActive: false })
+  assert.deepEqual(await list(), [])
+  assert.deepEqual(await list(), [])
+  assert.equal((await db.collection('users').doc('driver-dir').get()).data().isActive, true)
+  await change({ action: 'set_status', isActive: true })
+  assert.equal((await list())[0].fullName, 'Chofer Corregido')
+})
+
 test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afiliado chofer separado y ciclo completo Punata <-> Cochabamba', async () => {
   await seedUser('sec-pun-1', 'secretaria', 'punata')
   await seedUser('sec-pun-2', 'secretaria', 'punata')
