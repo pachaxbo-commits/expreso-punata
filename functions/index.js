@@ -1590,23 +1590,56 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
   return await db.runTransaction(async (transaction) => {
     const profileRef = db.collection('users').doc(callerUid)
     const lockRef = db.collection('cash_shift_active_locks').doc(`${callerUid}_${branchId}`)
+    const cashboxLockRef = db.collection('cashbox_active_locks').doc(branchId)
     const operatorShifts = db.collection('cash_shifts')
       .where('operatorUid', '==', callerUid)
       .where('branchId', '==', branchId)
       .where('status', '==', 'open')
       .limit(2)
-    const [[profile, lockDoc], activeShifts] = await Promise.all([
-      transaction.getAll(profileRef, lockRef),
+    const branchOpenShifts = db.collection('cash_shifts')
+      .where('branchId', '==', branchId)
+      .where('status', '==', 'open')
+      .limit(2)
+    const [profile, lockDoc, cashboxLockDoc, activeShifts, branchShifts] = await Promise.all([
+      transaction.get(profileRef),
+      transaction.get(lockRef),
+      transaction.get(cashboxLockRef),
       transaction.get(operatorShifts),
+      transaction.get(branchOpenShifts),
     ])
     const currentOperator = profile.data()
     if (currentOperator?.isActive !== true) throw new HttpsError('permission-denied', 'La cuenta está inactiva.')
     const lock = lockDoc.data()
-    if (activeShifts.size > 1) {
+    const cashboxLock = cashboxLockDoc.data()
+    if (activeShifts.size > 1 || branchShifts.size > 1) {
       throw new HttpsError('failed-precondition', 'Hay más de un turno abierto en esta agencia. Solicite a administración revisar los turnos antes de operar.')
+    }
+    if (cashboxLock?.status === 'open' && !branchShifts.docs.some((doc) => doc.id === cashboxLock.shiftId)) {
+      throw new HttpsError('failed-precondition', 'El candado de Caja no coincide con el turno abierto. Solicite una revisión antes de continuar.')
+    }
+    const branchActiveShift = branchShifts.docs[0]
+    if (branchActiveShift && branchActiveShift.data().operatorUid !== callerUid) {
+      throw new HttpsError('failed-precondition', 'La Caja ya está abierta por otro responsable. Utilice Cambio de turno para transferirla.')
     }
     const existingShift = activeShifts.docs[0]
     if (existingShift) {
+      if (branchActiveShift && branchActiveShift.id !== existingShift.id) {
+        throw new HttpsError('failed-precondition', 'Ya existe otro turno activo para esta Caja.')
+      }
+      if (cashboxLock?.status === 'open' && cashboxLock.shiftId !== existingShift.id) {
+        throw new HttpsError('failed-precondition', 'La Caja está vinculada a otro turno activo.')
+      }
+      const existingData = existingShift.data()
+      const sessionId = existingData.cashboxSessionId || existingShift.id
+      const sessionRef = db.collection('cashbox_sessions').doc(sessionId)
+      const sessionDoc = await transaction.get(sessionRef)
+      if (existingData.cashboxSessionId && (!sessionDoc.exists || sessionDoc.data()?.status !== 'open' || sessionDoc.data()?.branchId !== branchId)) {
+        throw new HttpsError('failed-precondition', 'La jornada de Caja no está disponible para continuar.')
+      }
+      if (!existingData.cashboxSessionId && sessionDoc.exists &&
+          (sessionDoc.data()?.status !== 'open' || sessionDoc.data()?.branchId !== branchId || sessionDoc.data()?.openingShiftId !== existingShift.id)) {
+        throw new HttpsError('failed-precondition', 'La jornada histórica de Caja no coincide con el turno abierto.')
+      }
       if (lock?.status !== 'open' || lock.shiftId !== existingShift.id ||
           lock.operatorUid !== callerUid || lock.branchId !== branchId) {
         transaction.set(lockRef, {
@@ -1626,7 +1659,39 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
           timestampIso: nowIso,
         })
       }
-      const shift = { ...existingShift.data() }
+      if (!existingData.cashboxSessionId) {
+        transaction.update(existingShift.ref, { cashboxSessionId: sessionId, updatedAt: FieldValue.serverTimestamp() })
+        const legacySession = {
+          id: sessionId,
+          branchId,
+          status: 'open',
+          openingShiftId: existingShift.id,
+          currentShiftId: existingShift.id,
+          openedByUid: existingData.operatorUid,
+          openedByName: existingData.operatorName || currentOperator.fullName || 'Operador',
+          openedAtIso: existingData.openedAt || nowIso,
+          openingCashCents: Number(existingData.initialCashCents) || 0,
+          turnCount: 1,
+          handoverCount: 0,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }
+        if (sessionDoc.exists) {
+          transaction.update(sessionRef, { currentShiftId: existingShift.id, updatedAt: FieldValue.serverTimestamp() })
+        } else {
+          transaction.create(sessionRef, legacySession)
+        }
+      }
+      transaction.set(cashboxLockRef, {
+        branchId,
+        status: 'open',
+        shiftId: existingShift.id,
+        cashboxSessionId: sessionId,
+        operatorUid: callerUid,
+        operatorName: currentOperator.fullName || existingData.operatorName || 'Operador',
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true })
+      const shift = { ...existingData, cashboxSessionId: sessionId }
       delete shift.openedAtServer
       delete shift.createdAt
       delete shift.updatedAt
@@ -1659,6 +1724,7 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
       id: shiftId,
       shiftNumber: shiftId,
       branchId,
+      cashboxSessionId: shiftId,
       operatorUid: callerUid,
       operatorName: callerData.fullName || 'Operador',
       openedAt: nowIso,
@@ -1737,6 +1803,22 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
 
     transaction.create(db.collection('cash_shifts').doc(shiftId), shiftData)
 
+    transaction.create(db.collection('cashbox_sessions').doc(shiftId), {
+      id: shiftId,
+      branchId,
+      status: 'open',
+      openingShiftId: shiftId,
+      currentShiftId: shiftId,
+      openedByUid: callerUid,
+      openedByName: callerData.fullName || 'Operador',
+      openedAtIso: nowIso,
+      openingCashCents: initialCashCents,
+      turnCount: 1,
+      handoverCount: 0,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+
     transaction.set(lockRef, {
       shiftId,
       operatorUid: callerUid,
@@ -1744,6 +1826,17 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
       branchId,
       status: 'open',
       openedAt: FieldValue.serverTimestamp(),
+    })
+
+    transaction.set(cashboxLockRef, {
+      branchId,
+      status: 'open',
+      shiftId,
+      cashboxSessionId: shiftId,
+      operatorUid: callerUid,
+      operatorName: callerData.fullName || 'Operador',
+      openedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     })
 
     // Log de auditoría
@@ -1768,6 +1861,253 @@ export const openCashShift = onCall({ cors: true }, async (request) => {
         updatedAt: nowIso,
       },
     }
+  })
+})
+
+const CASHBOX_OPERATOR_ROLES = ['secretaria', 'encargado_agencia', 'directiva_admin']
+
+function cashOperatorCanUseBranch(profile, branchId) {
+  if (isOperationalAdmin(profile)) return true
+  const allowed = Array.isArray(profile?.allowedBranchIds) && profile.allowedBranchIds.length > 0
+    ? profile.allowedBranchIds
+    : [profile?.primaryBranchId]
+  return allowed.includes(branchId)
+}
+
+export const listCashHandoverOperators = onCall({ cors: true }, async (request) => {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Debe iniciar sesión para consultar responsables de Caja.')
+  const callerDoc = await db.collection('users').doc(request.auth.uid).get()
+  const caller = callerDoc.data()
+  if (!callerDoc.exists || caller?.isActive !== true || !hasOperationalRole(caller, CASHBOX_OPERATOR_ROLES)) {
+    throw new HttpsError('permission-denied', 'No tiene permiso para consultar responsables de Caja.')
+  }
+  const branchId = typeof request.data?.branchId === 'string' ? request.data.branchId.trim().toLowerCase() : ''
+  if (!['punata', 'cochabamba'].includes(branchId)) throw new HttpsError('invalid-argument', 'Sucursal inválida.')
+  if (!cashOperatorCanUseBranch(caller, branchId)) throw new HttpsError('permission-denied', 'No tiene permiso para esta sucursal.')
+
+  const [primaryBranchUsers, allowedBranchUsers] = await Promise.all([
+    db.collection('users').where('primaryBranchId', '==', branchId).limit(500).get(),
+    db.collection('users').where('allowedBranchIds', 'array-contains', branchId).limit(500).get(),
+  ])
+  const users = new Map()
+  for (const snapshot of [primaryBranchUsers, allowedBranchUsers]) {
+    for (const userDoc of snapshot.docs) {
+      const profile = userDoc.data()
+      if (profile.isActive !== true || !CASHBOX_OPERATOR_ROLES.includes(profile.role)) continue
+      if (!cashOperatorCanUseBranch(profile, branchId) || userDoc.id === request.auth.uid) continue
+      users.set(userDoc.id, { uid: userDoc.id, fullName: typeof profile.fullName === 'string' ? profile.fullName : 'Operador', email: typeof profile.email === 'string' ? profile.email : '', role: profile.role })
+    }
+  }
+  return { operators: [...users.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, 'es')) }
+})
+
+export const handoverCashShift = onCall({ cors: true }, async (request) => {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Debe iniciar sesión para cambiar el turno de Caja.')
+  const callerUid = request.auth.uid
+  const payload = request.data || {}
+  const branchId = typeof payload.branchId === 'string' ? payload.branchId.trim().toLowerCase() : ''
+  const shiftId = typeof payload.shiftId === 'string' ? payload.shiftId.trim() : ''
+  const incomingOperatorUid = typeof payload.incomingOperatorUid === 'string' ? payload.incomingOperatorUid.trim() : ''
+  const incomingIdToken = typeof payload.incomingIdToken === 'string' ? payload.incomingIdToken : ''
+  const idempotencyKey = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : ''
+  const receivedCashCents = Number(payload.receivedCashCents)
+  const notes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : ''
+  const receivedCashBreakdown = payload.receivedCashBreakdown && typeof payload.receivedCashBreakdown === 'object' ? payload.receivedCashBreakdown : null
+  if (!['punata', 'cochabamba'].includes(branchId) || !shiftId || !incomingOperatorUid) throw new HttpsError('invalid-argument', 'Sucursal, turno y operador entrante son obligatorios.')
+  if (!Number.isSafeInteger(receivedCashCents) || receivedCashCents < 0) throw new HttpsError('invalid-argument', 'El efectivo recibido debe ser un monto válido en centavos.')
+  if (!/^[A-Za-z0-9_-]{8,160}$/.test(idempotencyKey)) throw new HttpsError('invalid-argument', 'Se requiere una clave de idempotencia válida para el cambio de turno.')
+  if (!incomingIdToken) throw new HttpsError('unauthenticated', 'El operador entrante debe confirmar con su propia cuenta.')
+
+  let incomingToken
+  try { incomingToken = await authAdmin.verifyIdToken(incomingIdToken, true) } catch {
+    throw new HttpsError('unauthenticated', 'No se pudo verificar la confirmación del operador entrante.')
+  }
+  if (incomingToken.uid !== incomingOperatorUid) throw new HttpsError('permission-denied', 'La cuenta que confirmó no coincide con el operador seleccionado.')
+  const authTimeSeconds = Number(incomingToken.auth_time)
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  if (!Number.isFinite(authTimeSeconds) || authTimeSeconds > nowSeconds + 30 || nowSeconds - authTimeSeconds > 300) {
+    throw new HttpsError('unauthenticated', 'La confirmación del operador entrante debe realizarse nuevamente.')
+  }
+  const incomingAuthUser = await authAdmin.getUser(incomingOperatorUid)
+  if (incomingAuthUser.disabled) throw new HttpsError('permission-denied', 'La cuenta del operador entrante está deshabilitada.')
+
+  if (receivedCashBreakdown !== null) {
+    const denominations = { '200': 20000, '100': 10000, '50': 5000, '20': 2000, '10': 1000, '5': 500, '2': 200, '1': 100, '0.5': 50, '0.2': 20, '0.1': 10 }
+    if (Array.isArray(receivedCashBreakdown)) throw new HttpsError('invalid-argument', 'El detalle de efectivo no es válido.')
+    let sum = 0
+    for (const [denomination, count] of Object.entries(receivedCashBreakdown)) {
+      if (!(denomination in denominations) || !Number.isSafeInteger(count) || count < 0) throw new HttpsError('invalid-argument', 'El detalle contiene una denominación o cantidad no válida.')
+      sum += denominations[denomination] * count
+    }
+    if (sum !== receivedCashCents) throw new HttpsError('invalid-argument', 'El detalle de billetes y monedas no coincide con el efectivo recibido.')
+  }
+
+  const callerSnapshot = await db.collection('users').doc(callerUid).get()
+  const callerProfile = callerSnapshot.data()
+  if (!callerSnapshot.exists || callerProfile?.isActive !== true || !hasOperationalRole(callerProfile, CASHBOX_OPERATOR_ROLES)) throw new HttpsError('permission-denied', 'No tiene permiso para cambiar el turno de Caja.')
+  if (!cashOperatorCanUseBranch(callerProfile, branchId)) throw new HttpsError('permission-denied', 'No tiene permiso para operar en esta sucursal.')
+
+  const nowIso = new Date().toISOString()
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ branchId, shiftId, incomingOperatorUid, receivedCashCents, receivedCashBreakdown, notes })).digest('hex')
+  const handoverId = `CAMBIO-${crypto.createHash('sha256').update(`${callerUid}:${branchId}:${idempotencyKey}`).digest('hex').slice(0, 32).toUpperCase()}`
+  const handoverRef = db.collection('cash_shift_handovers').doc(handoverId)
+  const shiftRef = db.collection('cash_shifts').doc(shiftId)
+  const incomingProfileRef = db.collection('users').doc(incomingOperatorUid)
+  const incomingLockRef = db.collection('cash_shift_active_locks').doc(`${incomingOperatorUid}_${branchId}`)
+  const incomingActiveQuery = db.collection('cash_shifts').where('operatorUid', '==', incomingOperatorUid).where('branchId', '==', branchId).where('status', '==', 'open').limit(1)
+    const branchActiveQuery = db.collection('cash_shifts').where('branchId', '==', branchId).where('status', '==', 'open').limit(2)
+  const cashboxLockRef = db.collection('cashbox_active_locks').doc(branchId)
+
+  return db.runTransaction(async (transaction) => {
+    const [priorHandover, callerDoc, shiftDoc] = await Promise.all([
+      transaction.get(handoverRef),
+      transaction.get(db.collection('users').doc(callerUid)),
+      transaction.get(shiftRef),
+    ])
+    const currentCaller = callerDoc.data()
+    if (!callerDoc.exists || currentCaller?.isActive !== true || !hasOperationalRole(currentCaller, CASHBOX_OPERATOR_ROLES)) throw new HttpsError('permission-denied', 'La cuenta del operador saliente no está autorizada.')
+    if (priorHandover.exists) {
+      const saved = priorHandover.data()
+      if (saved.idempotencyFingerprint !== fingerprint) throw new HttpsError('failed-precondition', 'La clave ya fue utilizada con datos diferentes.')
+      const replayedShiftDoc = await transaction.get(db.collection('cash_shifts').doc(saved.incomingShiftId))
+      if (!replayedShiftDoc.exists) throw new HttpsError('failed-precondition', 'El turno creado por el cambio idempotente no está disponible; solicite revisión antes de operar.')
+      const replayedShift = replayedShiftDoc.data()
+      return {
+        success: true,
+        replayed: true,
+        handover: saved,
+        incomingShiftId: saved.incomingShiftId,
+        incomingShift: { ...replayedShift, id: replayedShiftDoc.id, openedAtServer: nowIso, createdAt: nowIso, updatedAt: nowIso },
+      }
+    }
+    if (!shiftDoc.exists) throw new HttpsError('not-found', 'El turno activo no existe.')
+    const shift = shiftDoc.data()
+    if (shift.status !== 'open' || shift.branchId !== branchId) throw new HttpsError('failed-precondition', 'El turno ya no está abierto en esta sucursal.')
+    const callerIsOwner = shift.operatorUid === callerUid
+    const callerIsManager = currentCaller.role === 'encargado_agencia' && cashOperatorCanUseBranch(currentCaller, branchId)
+    if (!callerIsOwner && !callerIsManager && !isOperationalAdmin(currentCaller)) throw new HttpsError('permission-denied', 'No tiene autorización para transferir este turno.')
+
+    const actualOutgoingLockRef = db.collection('cash_shift_active_locks').doc(`${shift.operatorUid}_${branchId}`)
+    const sessionId = shift.cashboxSessionId || shiftId
+    const sessionRef = db.collection('cashbox_sessions').doc(sessionId)
+    const [incomingProfileDoc, incomingLockDoc, outgoingLockDoc, cashboxLockDoc, incomingShifts, branchShifts, sessionDoc] = await Promise.all([
+      transaction.get(incomingProfileRef),
+      transaction.get(incomingLockRef),
+      transaction.get(actualOutgoingLockRef),
+      transaction.get(cashboxLockRef),
+      transaction.get(incomingActiveQuery),
+      transaction.get(branchActiveQuery),
+      transaction.get(sessionRef),
+    ])
+    const incomingProfile = incomingProfileDoc.data()
+    if (!incomingProfileDoc.exists || incomingProfile?.isActive !== true || !CASHBOX_OPERATOR_ROLES.includes(incomingProfile.role)) throw new HttpsError('permission-denied', 'El operador entrante no tiene un perfil activo autorizado para Caja.')
+    if (!cashOperatorCanUseBranch(incomingProfile, branchId)) throw new HttpsError('permission-denied', 'El operador entrante no está autorizado para esta sucursal.')
+    if (incomingOperatorUid === shift.operatorUid || incomingShifts.size > 0 || incomingLockDoc.data()?.status === 'open') throw new HttpsError('failed-precondition', 'El operador entrante ya tiene un turno activo o es el responsable actual.')
+    const cashboxLock = cashboxLockDoc.data()
+    const hasCurrentCashboxLock = cashboxLock?.status === 'open' && cashboxLock.shiftId === shiftId
+    // Los turnos hist�ricos previos al candado por sucursal solo se adoptan
+    // cuando este es el �nico turno abierto de la agencia y no hay conflicto.
+    const canAdoptLegacyShift = !shift.cashboxSessionId && !hasCurrentCashboxLock &&
+      branchShifts.size === 1 && branchShifts.docs[0].id === shiftId &&
+      cashboxLock?.status !== 'open'
+    if (!hasCurrentCashboxLock && !canAdoptLegacyShift) throw new HttpsError('failed-precondition', 'La Caja no est� vinculada al turno que se intenta transferir.')
+    if (outgoingLockDoc.data()?.status !== 'open' || outgoingLockDoc.data()?.shiftId !== shiftId) throw new HttpsError('failed-precondition', 'El candado del responsable saliente no coincide con el turno activo.')
+    if (shift.cashboxSessionId && (!sessionDoc.exists || sessionDoc.data()?.status !== 'open')) throw new HttpsError('failed-precondition', 'La sesión de Caja no está disponible para el cambio de turno.')
+
+    const session = sessionDoc.exists ? sessionDoc.data() : {
+      id: sessionId, branchId, status: 'open', openingShiftId: shiftId,
+      openedByUid: shift.operatorUid, openedByName: shift.operatorName || 'Operador',
+      openedAtIso: shift.openedAt || nowIso, openingCashCents: Number(shift.initialCashCents) || 0,
+      turnCount: 1, handoverCount: 0, createdAt: FieldValue.serverTimestamp(),
+    }
+    const currentYear = new Date().getFullYear()
+    const branchCode = branchId === 'punata' ? 'PUN' : 'CBB'
+    const counterRef = db.collection('counters').doc(`shifts_${branchId}_${currentYear}`)
+    const counterDoc = await transaction.get(counterRef)
+    let nextSeq = (Number(counterDoc.data()?.current) || 0) + 1
+    let nextShiftId = ''
+    for (let attempt = 0; attempt < 20; attempt += 1, nextSeq += 1) {
+      const candidate = `TUR-${branchCode}-${currentYear}-${String(nextSeq).padStart(4, '0')}`
+      const [candidateShift, candidateMovement] = await Promise.all([
+        transaction.get(db.collection('cash_shifts').doc(candidate)),
+        transaction.get(db.collection('financial_movements').where('shiftId', '==', candidate).limit(1)),
+      ])
+      if (!candidateShift.exists && candidateMovement.empty) { nextShiftId = candidate; break }
+    }
+    if (!nextShiftId) throw new HttpsError('failed-precondition', 'No se pudo asignar un número de turno libre.')
+
+    const expectedCashCents = Number(shift.expectedCashCents) || 0
+    const differenceCents = receivedCashCents - expectedCashCents
+    const handoverNumber = `CAMBIO-${branchCode}-${currentYear}-${crypto.createHash('sha256').update(handoverId).digest('hex').slice(0, 8).toUpperCase()}`
+    const handover = {
+      id: handoverId, handoverNumber, idempotencyFingerprint: fingerprint,
+      cashboxSessionId: sessionId, branchId, outgoingShiftId: shiftId, incomingShiftId: nextShiftId,
+      outgoingOperatorUid: shift.operatorUid, outgoingOperatorName: shift.operatorName || 'Operador',
+      incomingOperatorUid, incomingOperatorName: incomingProfile.fullName || 'Operador',
+      initiatedByUid: callerUid, initiatedByName: currentCaller.fullName || 'Operador',
+      expectedCashCents, receivedCashCents, differenceCents, notes,
+      timestampIso: nowIso, incomingConfirmedAtIso: nowIso, status: 'completed',
+      createdAt: FieldValue.serverTimestamp(),
+    }
+    const incomingShift = {
+      id: nextShiftId, shiftNumber: nextShiftId, branchId, cashboxSessionId: sessionId,
+      operatorUid: incomingOperatorUid, operatorName: incomingProfile.fullName || 'Operador',
+      openedAt: nowIso, openedAtServer: FieldValue.serverTimestamp(),
+      initialCashCents: receivedCashCents, initialCashBreakdown: receivedCashBreakdown,
+      status: 'open', closedByUid: null, closedByName: null, closedAt: null,
+      notes: `Recibido mediante ${handoverNumber}`, closingNotes: null,
+      expectedCashCents: receivedCashCents, actualCashCents: null, differenceCents: null, differenceStatus: null,
+      receivedFromShiftId: shiftId, receivedFromOperatorUid: shift.operatorUid,
+      receivedFromOperatorName: shift.operatorName || 'Operador', handoverId,
+      breakdown: {
+        initialCashCents: receivedCashCents, cashIncomeCents: 0, qrIncomeCents: 0,
+        transferIncomeCents: 0, totalIncomeCents: 0, shipmentsIncomeCents: 0,
+        codIncomeCents: 0, contributionsIncomeCents: 0, monthlyFeesIncomeCents: 0,
+        otherIncomeCents: 0, expensesCents: 0, refundsCents: 0, pendingIncomeCents: 0,
+        netCashCents: receivedCashCents,
+      },
+      movementsCount: 0, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }
+    const outgoingUpdate = {
+      cashboxSessionId: sessionId, status: 'handed_over', closedAt: nowIso,
+      actualCashCents: receivedCashCents, actualCashBreakdown: receivedCashBreakdown,
+      differenceCents, differenceStatus: differenceCents === 0 ? 'conforme' : differenceCents > 0 ? 'sobrante' : 'faltante',
+      closingNotes: notes, handoverId, handedOverToUid: incomingOperatorUid,
+      handedOverToName: incomingProfile.fullName || 'Operador', closedByUid: callerUid,
+      closedByName: currentCaller.fullName || 'Operador', updatedAt: FieldValue.serverTimestamp(),
+    }
+
+    transaction.create(handoverRef, handover)
+    transaction.update(shiftRef, outgoingUpdate)
+    transaction.create(db.collection('cash_shifts').doc(nextShiftId), incomingShift)
+    const sessionUpdate = {
+      currentShiftId: nextShiftId,
+      turnCount: (Number(session.turnCount) || 1) + 1,
+      handoverCount: (Number(session.handoverCount) || 0) + 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    }
+    if (!sessionDoc.exists) transaction.create(sessionRef, { ...session, ...sessionUpdate })
+    else transaction.update(sessionRef, sessionUpdate)
+    transaction.set(counterRef, { branchId, current: nextSeq, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+    transaction.set(actualOutgoingLockRef, { status: 'handed_over', closedAt: FieldValue.serverTimestamp(), lastClosedShiftId: shiftId }, { merge: true })
+    transaction.set(incomingLockRef, {
+      shiftId: nextShiftId, operatorUid: incomingOperatorUid,
+      operatorName: incomingProfile.fullName || 'Operador', branchId,
+      status: 'open', openedAt: FieldValue.serverTimestamp(),
+    })
+    transaction.set(cashboxLockRef, {
+      branchId, status: 'open', shiftId: nextShiftId, cashboxSessionId: sessionId,
+      operatorUid: incomingOperatorUid, operatorName: incomingProfile.fullName || 'Operador',
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    transaction.set(db.collection('audit_logs').doc(), {
+      entityType: 'cash_shift_handover', entityId: handoverId, action: 'CASH_SHIFT_HANDED_OVER',
+      performedByUid: callerUid, performedByName: currentCaller.fullName || 'Operador',
+      outgoingOperatorUid: shift.operatorUid, incomingOperatorUid, branchId,
+      expectedCashCents, receivedCashCents, differenceCents,
+      timestamp: FieldValue.serverTimestamp(), timestampIso: nowIso,
+    })
+    return { success: true, replayed: false, handover: { ...handover, createdAt: nowIso }, incomingShift: { ...incomingShift, openedAtServer: nowIso, createdAt: nowIso, updatedAt: nowIso } }
   })
 })
 
@@ -1889,9 +2229,89 @@ export const closeCashShift = onCall({ cors: true }, async (request) => {
       throw new HttpsError('permission-denied', 'No tiene autorización para cerrar este turno de caja.')
     }
 
+    const cashboxLockRef = db.collection('cashbox_active_locks').doc(shiftData.branchId)
+    const cashboxLockDoc = await transaction.get(cashboxLockRef)
+    if (cashboxLockDoc.exists && cashboxLockDoc.data()?.status === 'open' && cashboxLockDoc.data()?.shiftId !== shiftId) {
+      throw new HttpsError('failed-precondition', 'La Caja ya fue transferida a otro turno. Cierre el turno activo actual.')
+    }
+
+    let closingSummary = null
+    let sessionRef = null
+    let sessionDoc = null
+    let sessionShiftDocs = []
+    let sessionHandoverDocs = []
+    if (typeof shiftData.cashboxSessionId === 'string' && shiftData.cashboxSessionId) {
+      sessionRef = db.collection('cashbox_sessions').doc(shiftData.cashboxSessionId)
+      const turnsQuery = db.collection('cash_shifts').where('cashboxSessionId', '==', shiftData.cashboxSessionId).limit(100)
+      const handoversQuery = db.collection('cash_shift_handovers').where('cashboxSessionId', '==', shiftData.cashboxSessionId).limit(100)
+      const [sessionResult, turnsResult, handoversResult] = await Promise.all([
+        transaction.get(sessionRef),
+        transaction.get(turnsQuery),
+        transaction.get(handoversQuery),
+      ])
+      sessionDoc = sessionResult
+      sessionShiftDocs = turnsResult.docs
+      sessionHandoverDocs = handoversResult.docs
+      if (!sessionDoc.exists || sessionDoc.data()?.status !== 'open') throw new HttpsError('failed-precondition', 'La jornada consolidada de Caja no está disponible para cerrar.')
+      if (sessionShiftDocs.length >= 100 || sessionHandoverDocs.length >= 100) throw new HttpsError('resource-exhausted', 'La jornada superó el límite seguro de registros para el cierre consolidado. Solicite revisión administrativa.')
+      if (!sessionShiftDocs.some((doc) => doc.id === shiftId)) throw new HttpsError('failed-precondition', 'El turno final no pertenece a la jornada de Caja activa.')
+    }
+
     const expectedCashCents = Number(shiftData.expectedCashCents) || 0
     const differenceCents = actualCashCents - expectedCashCents
     const differenceStatus = differenceCents === 0 ? 'conforme' : differenceCents > 0 ? 'sobrante' : 'faltante'
+
+    if (sessionDoc?.exists) {
+      const handoversByOutgoingShift = new Map(sessionHandoverDocs.map((doc) => [doc.data().outgoingShiftId, doc.data()]))
+      const turns = sessionShiftDocs.map((doc) => {
+        const turn = doc.data()
+        const handover = handoversByOutgoingShift.get(doc.id)
+        return {
+          shiftId: doc.id,
+          shiftNumber: turn.shiftNumber || doc.id,
+          operatorUid: turn.operatorUid || '',
+          operatorName: turn.operatorName || 'Operador',
+          startedAtIso: turn.openedAt || '',
+          endedAtIso: turn.closedAt || null,
+          receivedCashCents: Number(turn.initialCashCents) || 0,
+          incomeCents: Number(turn.breakdown?.totalIncomeCents) || 0,
+          expenseCents: Number(turn.breakdown?.expensesCents) || 0,
+          expectedCashCents: Number(turn.expectedCashCents) || 0,
+          countedCashCents: doc.id === shiftId ? actualCashCents : (turn.actualCashCents ?? null),
+          deliveredCashCents: handover ? Number(handover.receivedCashCents) || 0 : (doc.id === shiftId ? actualCashCents : null),
+          differenceCents: handover ? Number(handover.differenceCents) || 0 : (doc.id === shiftId ? differenceCents : (turn.differenceCents ?? null)),
+          notes: doc.id === shiftId ? notes : (turn.closingNotes || turn.notes || ''),
+          receivedByUid: handover?.incomingOperatorUid || null,
+          receivedByName: handover?.incomingOperatorName || null,
+        }
+      }).sort((a, b) => a.startedAtIso.localeCompare(b.startedAtIso))
+      const handoverDifferencesCents = sessionHandoverDocs.reduce((sum, doc) => sum + (Number(doc.data().differenceCents) || 0), 0)
+      const totalIncomeCents = turns.reduce((sum, turn) => sum + turn.incomeCents, 0)
+      const totalExpenseCents = turns.reduce((sum, turn) => sum + turn.expenseCents, 0)
+      const openingShift = sessionShiftDocs.find((doc) => doc.id === sessionDoc.data().openingShiftId)?.data() || {}
+      closingSummary = {
+        sessionId: shiftData.cashboxSessionId,
+        branchId: shiftData.branchId,
+        openedByUid: sessionDoc.data().openedByUid || openingShift.operatorUid || '',
+        openedByName: sessionDoc.data().openedByName || openingShift.operatorName || 'Operador',
+        closedByUid: callerUid,
+        closedByName: callerData.fullName || 'Operador',
+        openedAtIso: sessionDoc.data().openedAtIso || openingShift.openedAt || '',
+        closedAtIso: nowIso,
+        turnCount: turns.length,
+        handoverCount: sessionHandoverDocs.length,
+        openingCashCents: Number(sessionDoc.data().openingCashCents ?? openingShift.initialCashCents) || 0,
+        totalIncomeCents,
+        totalExpenseCents,
+        handoverDifferencesCents,
+        finalCloseDifferenceCents: differenceCents,
+        totalDifferencesCents: handoverDifferencesCents + differenceCents,
+        finalExpectedCashCents: expectedCashCents,
+        finalCountedCashCents: actualCashCents,
+        finalCashCents: actualCashCents,
+        turns,
+      }
+    }
 
     const shiftCloseUpdate = {
       status: 'closed',
@@ -1904,6 +2324,7 @@ export const closeCashShift = onCall({ cors: true }, async (request) => {
       differenceStatus,
       actualCashBreakdown,
       closingNotes: notes,
+      ...(closingSummary ? { closingSummary } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }
 
@@ -1914,6 +2335,26 @@ export const closeCashShift = onCall({ cors: true }, async (request) => {
       closedAt: FieldValue.serverTimestamp(),
       lastClosedShiftId: shiftId,
     }, { merge: true })
+
+    transaction.set(cashboxLockRef, {
+      branchId: shiftData.branchId,
+      status: 'closed',
+      shiftId,
+      cashboxSessionId: shiftData.cashboxSessionId || null,
+      closedByUid: callerUid,
+      closedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true })
+    if (sessionRef && sessionDoc?.exists && closingSummary) {
+      transaction.update(sessionRef, {
+        status: 'closed',
+        closedAtIso: nowIso,
+        closedByUid: callerUid,
+        closedByName: callerData.fullName || 'Operador',
+        closingSummary,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    }
 
     // Si hay diferencia (sobrante o faltante), registrar movimiento de ajuste
     if (differenceCents !== 0) {

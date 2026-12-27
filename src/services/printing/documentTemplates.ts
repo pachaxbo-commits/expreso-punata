@@ -70,7 +70,7 @@ const SCHEMAS: Record<DocumentPrintType, TemplateFieldId[]> = {
   dispatch_manifest: [...COMMON, 'route', 'items', 'financials', 'driver', 'dispatch'],
   delivery_proof: [...COMMON, 'tracking', 'sender', 'senderPhone', 'recipient', 'recipientPhone', 'route', 'items', 'signatures', 'qr'],
   payment_receipt: [...COMMON, 'recipient', 'items', 'financials', 'payment'],
-  cash_shift_close: [...COMMON, 'financials', 'payment', 'signatures'],
+  cash_shift_close: [...COMMON, 'financials', 'payment', 'items', 'signatures'],
   driver_settlement: [...COMMON, 'driver', 'items', 'financials', 'payment', 'signatures'],
   financial_report: [...COMMON, 'items', 'financials'],
   discrepancy_act: [...COMMON, 'tracking', 'sender', 'recipient', 'items', 'signatures'],

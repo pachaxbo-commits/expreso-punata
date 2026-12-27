@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
@@ -8,6 +8,17 @@ process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
 if (getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT })
 const db = getFirestore()
+
+beforeEach(async () => {
+  for (const name of ['cash_shifts', 'cash_shift_active_locks', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers', 'financial_movements']) {
+    const snapshot = await db.collection(name).get()
+    for (let start = 0; start < snapshot.docs.length; start += 400) {
+      const batch = db.batch()
+      snapshot.docs.slice(start, start + 400).forEach((item) => batch.delete(item.ref))
+      await batch.commit()
+    }
+  }
+})
 
 test('Alertas de deudas: cuotas, préstamo desembolsado, multas, sucursal, saldo vigente y consulta sin escrituras financieras', async () => {
   const suffix = Date.now().toString(36)

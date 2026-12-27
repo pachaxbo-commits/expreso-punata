@@ -436,7 +436,12 @@ export interface CashShift {
   operatorName: string
   openedAt: string
   closedAt?: string | null
-  status: 'open' | 'closed'
+  status: 'open' | 'handed_over' | 'closed'
+  cashboxSessionId?: string
+  handoverId?: string | null
+  receivedFromShiftId?: string | null
+  receivedFromOperatorUid?: string | null
+  receivedFromOperatorName?: string | null
 
   initialCashCents: number
   initialCashBob?: number
@@ -460,6 +465,71 @@ export interface CashShift {
 
   breakdown: CashShiftBreakdown
   movementsCount?: number
+  closingSummary?: CashboxSessionClosingSummary | null
+}
+
+export interface CashShiftHandover {
+  id: string
+  handoverNumber: string
+  cashboxSessionId: string
+  branchId: string
+  outgoingShiftId: string
+  incomingShiftId: string
+  outgoingOperatorUid: string
+  outgoingOperatorName: string
+  incomingOperatorUid: string
+  incomingOperatorName: string
+  initiatedByUid: string
+  initiatedByName: string
+  receivedCashCents: number
+  expectedCashCents: number
+  differenceCents: number
+  notes: string
+  timestampIso: string
+  incomingConfirmedAtIso: string
+  status: 'completed'
+}
+
+export interface CashboxSessionTurnSummary {
+  shiftId: string
+  shiftNumber: string
+  operatorUid: string
+  operatorName: string
+  startedAtIso: string
+  endedAtIso: string | null
+  receivedCashCents: number
+  incomeCents: number
+  expenseCents: number
+  expectedCashCents: number
+  countedCashCents: number | null
+  deliveredCashCents: number | null
+  differenceCents: number | null
+  notes: string
+  receivedByUid: string | null
+  receivedByName: string | null
+}
+
+export interface CashboxSessionClosingSummary {
+  sessionId: string
+  branchId: string
+  openedByUid: string
+  openedByName: string
+  closedByUid: string
+  closedByName: string
+  openedAtIso: string
+  closedAtIso: string
+  turnCount: number
+  handoverCount: number
+  openingCashCents: number
+  totalIncomeCents: number
+  totalExpenseCents: number
+  handoverDifferencesCents: number
+  finalCloseDifferenceCents: number
+  totalDifferencesCents: number
+  finalExpectedCashCents: number
+  finalCountedCashCents: number
+  finalCashCents: number
+  turns: CashboxSessionTurnSummary[]
 }
 
 export type FinancialMovementType =

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getFirestore } from 'firebase-admin/firestore'
-import { createUnionLoan, disburseUnionLoan, collectUnionLoanPayment, manageUnionMember, openCashShift } from '../index.js'
+import { createUnionLoan, disburseUnionLoan, collectUnionLoanPayment, manageUnionMember, openCashShift, closeCashShift } from '../index.js'
 
 const db = getFirestore()
 
@@ -31,6 +31,7 @@ test('disburseUnionLoan: efectivo, Caja, idempotencia y concurrencia', async () 
   const movements = await db.collection('financial_movements').where('loanId', '==', result.loan.id).get(); assert.equal(movements.size, 1); assert.equal(movements.docs[0].data().amountCents, -4000)
   assert.equal((await db.collection('cash_shifts').doc(shift.shift.id).get()).data().expectedCashCents, 1000)
   assert.equal((await db.collection('audit_logs').where('targetId', '==', result.loan.id).where('action', '==', 'union_loan_disbursed').get()).size, 1)
+  await closeCashShift.run({ auth: { uid: cashier }, data: { shiftId: shift.shift.id, actualCashCents: 1000, notes: 'limpieza de prueba de desembolso' } })
 })
 
 test('disburseUnionLoan: QR y transferencia no reducen efectivo; roles y legacy_unknown se bloquean', async () => {
@@ -58,4 +59,5 @@ test('disburseUnionLoan: cobro de cuota posterior conserva la operación', async
   const payment = await collectUnionLoanPayment.run({ auth: { uid: cashier }, data: { loanId: created.result.loan.id, amountCents: 1000, paymentMethod: 'transfer', shiftId: shift.shift.id, branchId: 'punata', idempotencyKey: `payment-${suffix}` } })
   assert.equal(payment.balanceCents, 3000)
   assert.equal((await created.ref.get()).data().disbursementStatus, 'disbursed')
+  await closeCashShift.run({ auth: { uid: cashier }, data: { shiftId: shift.shift.id, actualCashCents: 1000, notes: 'limpieza de prueba de cobro' } })
 })

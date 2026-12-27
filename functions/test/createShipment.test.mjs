@@ -29,7 +29,7 @@ before(() => {
 before(async () => {
   // El archivo mantiene usuarios de fixture entre casos, pero sus claves y
   // movimientos no deben sobrevivir a una ejecución anterior de la suite.
-  for (const collectionName of ['shipments', 'counters', 'idempotency_keys', 'financial_movements', 'cash_shifts']) {
+  for (const collectionName of ['shipments', 'counters', 'idempotency_keys', 'financial_movements', 'cash_shifts', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers']) {
     const snapshot = await db.collection(collectionName).get()
     const batch = db.batch()
     snapshot.docs.forEach((doc) => batch.delete(doc.ref))

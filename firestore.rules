@@ -311,9 +311,34 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // Sesión consolidada y traspasos de Caja. El cliente solo puede leer su sucursal.
+    match /cashbox_sessions/{sessionId} {
+      allow read: if isActive() && (
+        isAdmin() || isTreasury() ||
+        (getUserRole() in ['secretaria', 'encargado_agencia'] && isBranchAllowed(resource.data.branchId))
+      );
+      allow write: if false;
+    }
+
+    match /cash_shift_handovers/{handoverId} {
+      allow read: if isActive() && (
+        isAdmin() || isTreasury() ||
+        (getUserRole() in ['secretaria', 'encargado_agencia'] && isBranchAllowed(resource.data.branchId))
+      );
+      allow write: if false;
+    }
+
+    match /cashbox_active_locks/{branchId} {
+      allow read: if isActive() && (
+        isAdmin() || isTreasury() ||
+        (getUserRole() in ['secretaria', 'encargado_agencia'] && isBranchAllowed(branchId))
+      );
+      allow write: if false;
+    }
+
     // COLECCIÓN: system_locks (Candados de sincronización interna del backend)
     // =========================================================================
-    match /system_locks/{lockId} {
+      match /system_locks/{lockId} {
       allow read, write: if false; // Solo Firebase Admin SDK
     }
 
