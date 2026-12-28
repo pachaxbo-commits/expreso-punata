@@ -14,6 +14,7 @@ import {
   EscPosBuilder,
 } from '../../src/adapters/printing/rawbtPrinterAdapter.ts'
 import { getUnionFinePaymentBalanceAfter, printEngine } from '../../src/services/printing/printEngineService.ts'
+import { formatCurrencyBob } from '../../src/domain/parcelEngine.ts'
 import {
   resolvePaymentConditionLabel,
   type UnifiedDocumentPayload,
@@ -474,6 +475,36 @@ test('12. MOTOR DE IMPRESIÓN: buildFromCashShift incluye aportes de socios y re
   assert.equal(aportesItem?.totalBob, 70) // 7000 cents / 100
   const loanRepaymentsItem = items.find(i => i.description.includes('Recaudación de Préstamos'))
   assert.equal(loanRepaymentsItem?.totalBob, 30)
+})
+
+test('Cierre consolidado: comprobante enumera turnos y separa diferencias de traspaso', () => {
+  const doc = printEngine.buildFromCashShift({
+    id: 'TUR-PUN-2026-0002', branchId: 'punata', initialCashCents: 10000,
+    expectedCashCents: 9000, actualCashCents: 9000, differenceCents: 0,
+    operatorName: 'Operadora entrante', closedByName: 'Operadora entrante', status: 'closed',
+    breakdown: { initialCashCents: 9500, totalIncomeCents: 1000, expensesCents: 1500 },
+    closingSummary: {
+      sessionId: 'TUR-PUN-2026-0001', branchId: 'punata',
+      openedByUid: 'saliente', openedByName: 'Operadora saliente',
+      closedByUid: 'entrante', closedByName: 'Operadora entrante',
+      openedAtIso: '2026-12-20T08:00:00.000Z', closedAtIso: '2026-12-20T17:00:00.000Z',
+      turnCount: 2, handoverCount: 1, openingCashCents: 10000,
+      totalIncomeCents: 1000, totalExpenseCents: 1500,
+      handoverDifferencesCents: -500, finalCloseDifferenceCents: 0,
+      totalDifferencesCents: -500, finalExpectedCashCents: 9000,
+      finalCountedCashCents: 9000, finalCashCents: 9000,
+      turns: [
+        { shiftId: 'TUR-PUN-2026-0001', shiftNumber: 'TUR-PUN-2026-0001', operatorUid: 'saliente', operatorName: 'Operadora saliente', startedAtIso: '2026-12-20T08:00:00.000Z', endedAtIso: '2026-12-20T12:00:00.000Z', receivedCashCents: 10000, incomeCents: 1000, expenseCents: 1000, expectedCashCents: 10000, countedCashCents: 9500, deliveredCashCents: 9500, differenceCents: -500, notes: 'Relevo turno', receivedByUid: 'entrante', receivedByName: 'Operadora entrante' },
+        { shiftId: 'TUR-PUN-2026-0002', shiftNumber: 'TUR-PUN-2026-0002', operatorUid: 'entrante', operatorName: 'Operadora entrante', startedAtIso: '2026-12-20T12:00:00.000Z', endedAtIso: '2026-12-20T17:00:00.000Z', receivedCashCents: 9500, incomeCents: 0, expenseCents: 500, expectedCashCents: 9000, countedCashCents: 9000, deliveredCashCents: 9000, differenceCents: 0, notes: '', receivedByUid: null, receivedByName: null },
+      ],
+    },
+  } as const, 'Operadora entrante')
+
+  assert.equal(doc.items?.length, 7)
+  assert.equal(doc.items?.some((item) => item.description.includes('Operadora saliente') && item.description.includes(formatCurrencyBob(9500, true))), true)
+  assert.equal(doc.items?.some((item) => item.description.includes('Operadora entrante')), true)
+  assert.equal(doc.items?.some((item) => item.description.includes('Diferencias de traspaso')), true)
+  assert.equal(doc.footerNotes?.some((note) => note.includes('traspaso de efectivo entre turnos')), true)
 })
 
 test('13. MOTOR DE IMPRESIÓN: buildFromDriverSettlement no duplica monto de rendición por cada guía', () => {

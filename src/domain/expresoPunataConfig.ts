@@ -2,6 +2,7 @@ import { EXPRESO_PUNATA_LOGO_DATA_URL, EXPRESO_PUNATA_LOGO_PATH } from '../asset
 import type { Branch } from '../types/index.ts'
 
 export { EXPRESO_PUNATA_LOGO_DATA_URL, EXPRESO_PUNATA_LOGO_PATH }
+export const EXPRESO_PUNATA_LOGO_THERMAL_PATH = '/brand/expreso-punata-logo-thermal.png'
 
 export const EXPRESO_PUNATA_COMPANY = {
   name: 'EXPRESO PUNATA',

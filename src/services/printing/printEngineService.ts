@@ -6,10 +6,11 @@ import type {
   PaperFormat,
 } from '../../types/printing.ts'
 import { getDefaultPrinter, loadPrinterProfiles } from './printerProfiles.ts'
+import { formatCurrencyBob } from '../../domain/parcelEngine.ts'
 import { printViaBrowserDialog, buildDocumentHtml } from '../../adapters/printing/browserDialogPrinterAdapter.ts'
 import { printViaRawBt, isAndroidDevice } from '../../adapters/printing/rawbtPrinterAdapter.ts'
-import { EXPRESO_PUNATA_LOGO_PATH, INITIAL_BRANCHES, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../../domain/expresoPunataConfig.ts'
-import type { Shipment, CashShift, FinancialMovement, DispatchManifest, FixedAsset, DriverCommissionVoucher } from '../../types/index.ts'
+import { EXPRESO_PUNATA_LOGO_PATH, EXPRESO_PUNATA_LOGO_THERMAL_PATH, INITIAL_BRANCHES, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../../domain/expresoPunataConfig.ts'
+import type { Shipment, CashShift, CashShiftHandover, FinancialMovement, DispatchManifest, FixedAsset, DriverCommissionVoucher } from '../../types/index.ts'
 import type { CollectMemberDueResult, UnionLoan, UnionLoanPayment, UnionFine, UnionFinePayment } from '../unionService.ts'
 import type { WorkerPaymentResult } from '../workerService.ts'
 import type { GeneralExpenseResult } from '../expenseService.ts'
@@ -153,6 +154,10 @@ export class PrintEngineService {
           }
         }
       }
+      const homeGuide = doc.documentType === 'shipment_guide' && doc.metadata?.deliveryType === 'Entrega a domicilio'
+      if (homeGuide && !options.documentTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
+        options.documentTemplate = { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat }
+      }
       const outputPaperFormat = options.documentTemplate?.paperFormat || options.ticketTemplate?.paperFormat || paperFormat
       options.includeLogo = shouldIncludeDocumentLogo(
         effectivePrinter.capabilities.supportsLogo,
@@ -170,10 +175,14 @@ export class PrintEngineService {
           const template = options.documentTemplate || { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat: paperFormat === '58mm' ? '58mm' : '80mm' as const }
           const printOptions = { ...options, documentTemplate: template }
           result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 0 })
-          if (result.success && (guideCopies === 2 || (guideCopies === undefined && template.secondCopyEnabled))) {
+          if (result.success && (homeGuide || guideCopies === 2 || (guideCopies === undefined && template.secondCopyEnabled))) {
             result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 1 })
             if (result.success) result.message = 'Chrome recibió los trabajos de cliente y agencia. Compruebe las dos copias en la impresora.'
             else result.message = 'El flujo de cliente terminó. Copia de agencia sin confirmar. ' + result.message
+            if (result.success && homeGuide) {
+              result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 2 })
+              result.message = result.success ? 'Chrome recibió las tres copias. Entregue la última al chofer para la firma.' : 'Falta confirmar la copia para firma. ' + result.message
+            }
           }
         }
         else result = await printViaBrowserDialog(documentWithPresentation, options.documentTemplate?.paperFormat || options.ticketTemplate?.paperFormat || paperFormat, options)
@@ -446,6 +455,7 @@ export class PrintEngineService {
         vehicle: assignedTransport ? `Móvil ${assignedTransport.mobileNumber} · ${assignedTransport.vehiclePlate}` : '',
         swornDeclarationText: 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.',
         deliveryType: shipment.deliveryType === 'home' ? 'Entrega a domicilio' : shipment.deliveryType === 'direct_driver' ? 'Entrega por conductor' : 'Recojo en agencia',
+        deliveryAddress: shipment.deliveryAddress,
         shipmentStatus: shipment.status,
       },
       financials: {
@@ -474,6 +484,7 @@ export class PrintEngineService {
         signatureDataUrl: signatureUrl || shipment.deliveryRecord?.signatureDataUrl,
       },
       footerNotes: [
+        ...(isDeliveryProof && shipment.deliveryRecord?.paperReceiptConfirmed ? ['Entrega a domicilio. Firma en copia física en la agencia de destino.'] : []),
         'Conserve este comprobante para cualquier consulta sobre su envío.',
       ],
     }
@@ -578,10 +589,21 @@ export class PrintEngineService {
         initialCashBob: (shift.initialCashCents || 0) / 100,
         expectedCashBob: (shift.expectedCashCents || 0) / 100,
         countedCashBob: shift.actualCashCents !== undefined && shift.actualCashCents !== null ? shift.actualCashCents / 100 : undefined,
-        differenceBob: shift.differenceCents !== undefined && shift.differenceCents !== null ? shift.differenceCents / 100 : 0,
+        differenceBob: shift.differenceCents !== undefined && shift.differenceCents !== null ? shift.differenceCents / 100 : undefined,
         paymentConditionLabel: 'ARQUEO Y CONCILIACIÓN DE CAJA',
       },
-      items: [
+      logoUrl: EXPRESO_PUNATA_LOGO_THERMAL_PATH,
+      items: shift.closingSummary ? [
+        { description: `Apertura ${shift.closingSummary.openedByName} · ${new Date(shift.closingSummary.openedAtIso).toLocaleString('es-BO')}`, quantity: 1 },
+        { description: `Cierre definitivo ${shift.closingSummary.closedByName} · ${new Date(shift.closingSummary.closedAtIso).toLocaleString('es-BO')}`, quantity: 1 },
+        { description: `Jornada: ${shift.closingSummary.turnCount} turnos · ${shift.closingSummary.handoverCount} cambios`, quantity: 1 },
+        { description: `Saldo apertura ${formatCurrencyBob(shift.closingSummary.openingCashCents, true)} · ingresos ${formatCurrencyBob(shift.closingSummary.totalIncomeCents, true)} · egresos ${formatCurrencyBob(shift.closingSummary.totalExpenseCents, true)}`, quantity: 1 },
+        ...shift.closingSummary.turns.map((turn) => ({
+          description: `${turn.shiftNumber} · ${turn.operatorName} · ${new Date(turn.startedAtIso).toLocaleString('es-BO')} a ${turn.endedAtIso ? new Date(turn.endedAtIso).toLocaleString('es-BO') : 'abierto'} · recibió ${formatCurrencyBob(turn.receivedCashCents, true)} · ingresos ${formatCurrencyBob(turn.incomeCents, true)} · egresos ${formatCurrencyBob(turn.expenseCents, true)} · esperado ${formatCurrencyBob(turn.expectedCashCents, true)} · contado ${turn.countedCashCents === null ? 'N/D' : formatCurrencyBob(turn.countedCashCents, true)} · diferencia ${turn.differenceCents === null ? 'N/D' : formatCurrencyBob(turn.differenceCents, true)}${turn.receivedByName ? ` · recibió Caja: ${turn.receivedByName}` : ''}${turn.notes ? ` · Obs: ${turn.notes}` : ''}`,
+          quantity: 1,
+        })),
+        { description: `Diferencias de traspaso ${formatCurrencyBob(shift.closingSummary.handoverDifferencesCents, true)} · diferencia de cierre ${formatCurrencyBob(shift.closingSummary.finalCloseDifferenceCents, true)} · saldo final ${formatCurrencyBob(shift.closingSummary.finalCashCents, true)}`, quantity: 1 },
+      ] : [
         { description: 'Fondo Inicial de Caja', quantity: 1, totalBob: (shift.initialCashCents || 0) / 100 },
         { description: 'Ingresos por Encomiendas (Origen)', quantity: 1, totalBob: (b.shipmentsIncomeCents || 0) / 100 },
         { description: 'Ingresos por encomiendas Por pagar', quantity: 1, totalBob: (b.codIncomeCents || 0) / 100 },
@@ -594,8 +616,45 @@ export class PrintEngineService {
         operatorSignatureName: shift.operatorName,
       },
       footerNotes: [
+        ...(shift.closingSummary ? ['CIERRE CONSOLIDADO DE JORNADA — el traspaso de efectivo entre turnos no se contabiliza como ingreso ni egreso.'] : []),
         shift.closingNotes ? `Observaciones: ${shift.closingNotes}` : 'Arqueo de turno completado.',
       ],
+    }
+  }
+
+  public buildFromCashShiftHandover(handover: CashShiftHandover): UnifiedDocumentPayload {
+    const branch = INITIAL_BRANCHES.find((item) => item.id === handover.branchId) || INITIAL_BRANCHES[0]
+    return {
+      documentType: 'cash_shift_close',
+      title: 'COMPROBANTE DE CAMBIO DE TURNO',
+      subtitle: `Caja · ${handover.handoverNumber}`,
+      branchId: handover.branchId,
+      branchName: branch.name,
+      branchAddress: branch.address,
+      branchPhone: branch.phone,
+      logoUrl: EXPRESO_PUNATA_LOGO_THERMAL_PATH,
+      documentNumber: handover.handoverNumber,
+      timestampIso: handover.timestampIso,
+      operatorName: handover.initiatedByName,
+      financials: {
+        subtotalBob: handover.expectedCashCents / 100,
+        totalBob: (handover.receivedCashCents ?? handover.expectedCashCents) / 100,
+        amountCents: handover.receivedCashCents ?? handover.expectedCashCents,
+        initialCashBob: handover.expectedCashCents / 100,
+        expectedCashBob: handover.expectedCashCents / 100,
+        countedCashBob: handover.receivedCashCents == null ? undefined : handover.receivedCashCents / 100,
+        differenceBob: handover.differenceCents == null ? undefined : handover.differenceCents / 100,
+        paymentConditionLabel: 'TRASPASO DE RESPONSABILIDAD — NO ES INGRESO NI EGRESO',
+      },
+      items: [
+        { description: `Turno saliente: ${handover.outgoingOperatorName} (${handover.outgoingShiftId})`, quantity: 1 },
+        { description: `Turno entrante: ${handover.incomingOperatorName} (${handover.incomingShiftId})`, quantity: 1 },
+        { description: `Responsable que registró: ${handover.initiatedByName}`, quantity: 1 },
+        { description: `Fecha y hora: ${new Date(handover.timestampIso).toLocaleString('es-BO')}`, quantity: 1 },
+        { description: handover.receivedCashCents == null || handover.differenceCents == null ? `Sin conteo · saldo trasladado ${formatCurrencyBob(handover.expectedCashCents, true)} · diferencia sin verificar` : `Efectivo esperado ${formatCurrencyBob(handover.expectedCashCents, true)} · efectivo recibido ${formatCurrencyBob(handover.receivedCashCents, true)} · diferencia ${formatCurrencyBob(handover.differenceCents, true)}`, quantity: 1 },
+      ],
+      signatures: { operatorSignatureName: handover.outgoingOperatorName, clientSignatureName: handover.incomingOperatorName },
+      footerNotes: [handover.notes ? `Observaciones: ${handover.notes}` : 'Traspaso de Caja confirmado por el operador entrante.'],
     }
   }
 

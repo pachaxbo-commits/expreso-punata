@@ -54,7 +54,7 @@ async function seedAccount(account) {
     isActive: true,
   })
   await authAdmin.createUser({ uid: account.uid, email: account.email, password: account.password, displayName: account.name })
-  if (account.role === 'secretaria') {
+  if (account.role === 'secretaria' && !account.skipOpen) {
     await openCashShift.run({ auth: { uid: account.uid }, data: { branchId: account.branch, initialCashCents: 10000 } })
   }
 }
@@ -90,6 +90,8 @@ async function signIn(page, account) {
 }
 
 async function run() {
+  const incoming = { ...punSec, uid: 'incoming-' + runId, name: 'Relevo Prueba', email: 'incoming.' + runId + '@example.test', skipOpen: true }
+  await seedAccount(incoming)
   await seedAccount(punSec)
   await seedAccount(cbbSec)
   await seedAccount(dirAdmin)
@@ -177,6 +179,9 @@ async function run() {
     await pagePun.getByRole('button', { name: /Continuar a Carga, Móvil y Pago/i }).click()
     await pagePun.getByText('Paso 2 de 2 — Carga, Móvil y Pago').waitFor()
 
+    await pagePun.getByRole('combobox', { name: 'Categoría', exact: true }).selectOption('jewelry')
+    assert.equal(await pagePun.getByLabel('Descripción (opcional)', { exact: true }).inputValue(), '')
+
     // Crear conductor y móvil inline desde Paso 2 sin salir del formulario
     await pagePun.getByRole('button', { name: /Registrar nuevo móvil \/ conductor/i }).click()
     await pagePun.getByText('Nuevo conductor y móvil').waitFor()
@@ -260,6 +265,25 @@ async function run() {
     await ticketFrame.getByText(/Juan Mamani E2E/).first().waitFor()
     await ticketFrame.getByText(/Móvil 12/).first().waitFor()
     await pagePun.getByRole('button', { name: 'Cerrar comprobantes' }).click()
+    const original = (await db.collection('shipments').doc(trackingCode).get()).data()
+    assert.equal(original.items[0].description, 'Bisutería')
+    const homeId = trackingCode + 'DOM'
+    await db.collection('shipments').doc(homeId).set({
+      ...original, id: homeId, trackingCode: homeId, deliveryType: 'home', deliveryAddress: 'Calle Prueba 10',
+      paymentTiming: 'origin_paid', paymentStatus: 'paid',
+    })
+    await sidebarPun.getByRole('button', { name: /Caja del Turno/i }).click()
+    await pagePun.getByRole('button', { name: 'Cambio de turno', exact: true }).click()
+    const shiftDialog = pagePun.getByRole('dialog', { name: 'Cambio de turno' })
+    await shiftDialog.locator('select').selectOption(incoming.uid)
+    assert.equal(await shiftDialog.locator('option').filter({ hasText: cbbSec.name }).count(), 0)
+    await shiftDialog.locator('input[type=password]').fill(incoming.password)
+    await shiftDialog.getByRole('button', { name: /Confirmar cambio/ }).click()
+    await pagePun.getByRole('heading', { name: 'Comprobante de cambio de turno' }).first().waitFor()
+    await pagePun.getByRole('button', { name: 'Cerrar comprobante' }).click()
+    await pagePun.getByRole('button', { name: 'Historial de Turnos', exact: true }).click()
+    await pagePun.getByLabel('Buscar responsable del cambio').fill('Relevo Prueba')
+    await pagePun.getByText(/Secretaría Punata → Relevo Prueba/).waitFor()
     await ctxPun.close()
 
     // =========================================================================
@@ -277,6 +301,14 @@ async function run() {
     await pageCbb.getByRole('tab', { name: /Por recibir/i }).click()
     await pageCbb.getByText(trackingCode).first().waitFor()
 
+    await pageCbb.getByRole('button', { name: 'Confirmar domicilio' }).click()
+    assert.equal(await pageCbb.locator('canvas').count(), 0)
+    await pageCbb.getByLabel(/Tengo la copia firmada/).check()
+    await pageCbb.getByRole('button', { name: /Confirmar Entrega Conforme/i }).click()
+    await pageCbb.getByRole('heading', { name: /ENCOMIENDA ENTREGADA CONFORME/i }).waitFor()
+    assert.equal((await db.collection('shipments').doc(homeId).get()).data().deliveryRecord.deliveryChannel, 'home_paper')
+    await pageCbb.getByRole('button', { name: 'Cerrar Ventana' }).click()
+    await pageCbb.getByRole('tab', { name: /Por recibir/i }).click()
     // Pulsar RECIBIDO en la fila de la guía
     await pageCbb.locator('tr', { hasText: trackingCode }).getByRole('button', { name: 'RECIBIDO', exact: true }).click()
     await pageCbb.getByText('Confirmar llegada física').waitFor()
@@ -299,7 +331,7 @@ async function run() {
 
     await pageCbb.getByRole('button', { name: /Confirmar Entrega Conforme/i }).click()
     await pageCbb.getByRole('heading', { name: /ENCOMIENDA ENTREGADA CONFORME/i }).waitFor()
-    await pageCbb.getByRole('button', { name: 'Finalizar y Cerrar' }).click().catch(() => pageCbb.keyboard.press('Escape').catch(() => {}))
+    await pageCbb.getByRole('button', { name: 'Cerrar Ventana' }).click()
     await pageCbb.goto('http://127.0.0.1:4178', { waitUntil: 'domcontentloaded' })
     await pageCbb.getByRole('complementary', { name: 'Navegación principal' }).waitFor()
 

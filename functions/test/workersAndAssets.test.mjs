@@ -28,6 +28,9 @@ async function clearCollections() {
     'idempotency_keys',
     'cash_shifts',
     'cash_shift_active_locks',
+    'cashbox_active_locks',
+    'cashbox_sessions',
+    'cash_shift_handovers',
     'financial_movements',
     'counters',
   ]

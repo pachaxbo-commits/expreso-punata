@@ -720,6 +720,11 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1.5">
+                            {showReceiveBtn && s.deliveryType === 'home' && s.destinationBranchId === currentBranch.id && (
+                              <button type="button" onClick={() => onOpenDeliveryModal(s)} className="rounded-xl bg-emerald-900 p-2 text-xs font-bold text-white">
+                                Confirmar domicilio
+                              </button>
+                            )}
                             {showReceiveBtn && (
                               <button
                                 type="button"
@@ -727,7 +732,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
                                 className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-1"
                               >
                                 <PackageCheck className="w-3.5 h-3.5 text-[#facc15]" />
-                                RECIBIDO
+                                {s.deliveryType === 'home' ? 'Recibido en agencia' : 'RECIBIDO'}
                               </button>
                             )}
                             {showDeliverBtn && (

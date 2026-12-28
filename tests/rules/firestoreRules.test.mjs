@@ -988,6 +988,31 @@ test('cashier can observe a missing own shift lock only in an authorized branch'
   await assertFails(setDoc(lock(uid + '_punata'), { operatorUid: uid, branchId: 'punata' }))
 })
 
+test('cashbox sessions and handovers are readable only in an authorized branch and never client-writable', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const seed = context.firestore()
+    await setDoc(doc(seed, 'users', 'cash-session-punata'), { role: 'secretaria', primaryBranchId: 'punata', allowedBranchIds: ['punata'], isActive: true })
+    await setDoc(doc(seed, 'users', 'cash-session-cbba'), { role: 'secretaria', primaryBranchId: 'cochabamba', allowedBranchIds: ['cochabamba'], isActive: true })
+    await setDoc(doc(seed, 'cashbox_sessions', 'session-punata'), { branchId: 'punata', status: 'open' })
+    await setDoc(doc(seed, 'cashbox_sessions', 'session-cbba'), { branchId: 'cochabamba', status: 'open' })
+    await setDoc(doc(seed, 'cash_shift_handovers', 'handover-punata'), { branchId: 'punata', outgoingOperatorName: 'Saliente' })
+    await setDoc(doc(seed, 'cash_shift_handovers', 'handover-cbba'), { branchId: 'cochabamba', outgoingOperatorName: 'Saliente' })
+    await setDoc(doc(seed, 'cashbox_active_locks', 'punata'), { branchId: 'punata', status: 'open' })
+  })
+  const punata = testEnv.authenticatedContext('cash-session-punata').firestore()
+  const cochabamba = testEnv.authenticatedContext('cash-session-cbba').firestore()
+  await assertSucceeds(getDoc(doc(punata, 'cashbox_sessions', 'session-punata')))
+  await assertFails(getDoc(doc(punata, 'cashbox_sessions', 'session-cbba')))
+  await assertSucceeds(getDoc(doc(punata, 'cash_shift_handovers', 'handover-punata')))
+  await assertFails(getDoc(doc(punata, 'cash_shift_handovers', 'handover-cbba')))
+  await assertSucceeds(getDoc(doc(punata, 'cashbox_active_locks', 'punata')))
+  await assertFails(getDoc(doc(cochabamba, 'cashbox_active_locks', 'punata')))
+  await assertFails(setDoc(doc(punata, 'cashbox_sessions', 'session-forged'), { branchId: 'punata' }))
+  await assertFails(setDoc(doc(punata, 'cash_shift_handovers', 'handover-forged'), { branchId: 'punata' }))
+  await assertFails(updateDoc(doc(punata, 'cash_shift_handovers', 'handover-punata'), { differenceCents: 0 }))
+  await assertFails(deleteDoc(doc(punata, 'cash_shift_handovers', 'handover-punata')))
+})
+
 test('active institutional or fully designated operational administrator can read the global commissions ledger', async () => {
   await testEnv.withSecurityRulesDisabled(async context => {
     const seed = context.firestore()

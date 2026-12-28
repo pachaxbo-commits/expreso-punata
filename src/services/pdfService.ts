@@ -44,7 +44,7 @@ async function resolveSignatureDataUrl(deliv: Partial<ParcelDeliveryRecord> | nu
 
 import jsPDF from 'jspdf'
 import QRCode from 'qrcode'
-import { EXPRESO_PUNATA_LOGO_DATA_URL, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../domain/expresoPunataConfig.ts'
+import { EXPRESO_PUNATA_LOGO_DATA_URL, EXPRESO_PUNATA_LOGO_THERMAL_PATH, OFFICIAL_AGENCY_CONTACTS, OFFICIAL_MOBILE_PHONES } from '../domain/expresoPunataConfig.ts'
 import type { Shipment, CashShift, DispatchManifest, DriverSettlement, ParcelDeliveryRecord } from '../types/index.ts'
 import { formatCurrencyBob } from '../domain/parcelEngine.ts'
 
@@ -373,7 +373,8 @@ export async function generateCashShiftTicketPdf(
 ): Promise<Blob> {
   const is58 = ticketWidth === '58mm'
   const widthMm = is58 ? 58 : 80
-  const heightMm = is58 ? 220 : 200
+  const consolidatedTurns = shift.closingSummary?.turns.length || 0
+  const heightMm = shift.closingSummary ? Math.max(is58 ? 290 : 250, (is58 ? 260 : 230) + consolidatedTurns * (is58 ? 54 : 42)) : (is58 ? 260 : 230)
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -386,6 +387,31 @@ export async function generateCashShiftTicketPdf(
   const centerX = widthMm / 2
 
   let y = 6
+
+  try {
+    const logoResponse = await fetch(EXPRESO_PUNATA_LOGO_THERMAL_PATH)
+    if (logoResponse.ok) {
+      const logoBlob = await logoResponse.blob()
+      const logoDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Invalid logo data'))
+        reader.onerror = () => reject(reader.error || new Error('Unable to read logo'))
+        reader.readAsDataURL(logoBlob)
+      })
+      const logoImage = new Image()
+      logoImage.src = logoDataUrl
+      await logoImage.decode()
+      const maxWidth = is58 ? 28 : 34
+      const maxHeight = 13
+      const scale = Math.min(maxWidth / logoImage.naturalWidth, maxHeight / logoImage.naturalHeight)
+      const logoWidth = logoImage.naturalWidth * scale
+      const logoHeight = logoImage.naturalHeight * scale
+      doc.addImage(logoDataUrl, 'PNG', centerX - logoWidth / 2, y, logoWidth, logoHeight)
+      y += logoHeight + 2
+    }
+  } catch (error) {
+    console.warn('[pdfService] No se pudo cargar el logotipo térmico de Caja:', error)
+  }
 
   // 1. Identidad Institucional
   doc.setFont('helvetica', 'bold')
@@ -490,7 +516,7 @@ export async function generateCashShiftTicketPdf(
     ? formatCurrencyBob(shift.actualCashCents, true)
     : 'No registrado'
   const diffCents = shift.differenceCents || 0
-  const diffStatus = shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
+  const diffStatus = shift.differenceCents == null ? 'sin verificar' : shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
 
   printRow('Efectivo Esperado:', expectedBob, true)
   printRow('Efectivo Físico Contado:', actualBob, true)
@@ -498,7 +524,7 @@ export async function generateCashShiftTicketPdf(
   doc.setFont('helvetica', 'bold')
   const diffColor = diffStatus === 'conforme' ? [22, 101, 52] : diffStatus === 'sobrante' ? [37, 99, 235] : [220, 38, 38]
   doc.setTextColor(diffColor[0], diffColor[1], diffColor[2])
-  printRow(`Diferencia (${diffStatus.toUpperCase()}): `, formatCurrencyBob(diffCents, true), true)
+  printRow(`Diferencia (${diffStatus.toUpperCase()}): `, shift.differenceCents == null ? 'Sin conteo' : formatCurrencyBob(diffCents, true), true)
   doc.setTextColor(15, 23, 42)
 
   if (shift.closingNotes) {
@@ -506,6 +532,68 @@ export async function generateCashShiftTicketPdf(
     doc.setFont('helvetica', 'italic')
     doc.setFontSize(is58 ? 5.5 : 6.5)
     doc.text(`Obs: ${shift.closingNotes}`, leftMargin, y)
+    y += 4
+  }
+
+  if (shift.closingSummary) {
+    y += 1
+    doc.line(leftMargin, y, rightMargin, y)
+    y += 4
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(is58 ? 7 : 8)
+    doc.text('CIERRE CONSOLIDADO DE JORNADA', centerX, y, { align: 'center' })
+    y += 4
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(is58 ? 5.8 : 6.7)
+    const summary = shift.closingSummary
+    const summaryLines = [
+      `Apertura: ${summary.openedByName} · ${new Date(summary.openedAtIso).toLocaleString('es-BO')}`,
+      `Cierre definitivo: ${summary.closedByName} · ${new Date(summary.closedAtIso).toLocaleString('es-BO')}`,
+      `Turnos: ${summary.turnCount} · Cambios: ${summary.handoverCount}`,
+      `Saldo inicial: ${formatCurrencyBob(summary.openingCashCents, true)}`,
+      `Ingresos: ${formatCurrencyBob(summary.totalIncomeCents, true)} · Egresos: ${formatCurrencyBob(summary.totalExpenseCents, true)}`,
+    ]
+    for (const line of summaryLines) {
+      const wrapped = doc.splitTextToSize(line, rightMargin - leftMargin) as string[]
+      doc.text(wrapped, leftMargin, y)
+      y += wrapped.length * (is58 ? 2.7 : 3)
+    }
+    y += 1
+    for (const turn of summary.turns) {
+      doc.setFont('helvetica', 'bold')
+      const titleLines = doc.splitTextToSize(`${turn.shiftNumber} · ${turn.operatorName}`, rightMargin - leftMargin) as string[]
+      doc.text(titleLines, leftMargin, y)
+      y += titleLines.length * (is58 ? 2.7 : 3)
+      doc.setFont('helvetica', 'normal')
+      const details = [
+        `${new Date(turn.startedAtIso).toLocaleString('es-BO')} — ${turn.endedAtIso ? new Date(turn.endedAtIso).toLocaleString('es-BO') : 'En curso'}`,
+        `Recibido ${formatCurrencyBob(turn.receivedCashCents, true)} · ingresos ${formatCurrencyBob(turn.incomeCents, true)} · egresos ${formatCurrencyBob(turn.expenseCents, true)}`,
+        `Esperado ${formatCurrencyBob(turn.expectedCashCents, true)} · contado ${turn.countedCashCents === null ? 'N/D' : formatCurrencyBob(turn.countedCashCents, true)}`,
+        `Diferencia ${turn.differenceCents === null ? 'N/D' : formatCurrencyBob(turn.differenceCents, true)}${turn.receivedByName ? ` · recibió ${turn.receivedByName}` : ''}`,
+        ...(turn.notes ? [`Observaciones: ${turn.notes}`] : []),
+      ]
+      for (const detail of details) {
+        const wrapped = doc.splitTextToSize(detail, rightMargin - leftMargin) as string[]
+        doc.text(wrapped, leftMargin, y)
+        y += wrapped.length * (is58 ? 2.7 : 3)
+      }
+      y += 1
+    }
+    doc.setFont('helvetica', 'bold')
+    const finalRows = [
+      `Diferencias de traspaso: ${formatCurrencyBob(summary.handoverDifferencesCents, true)}`,
+      `Diferencia del cierre: ${formatCurrencyBob(summary.finalCloseDifferenceCents, true)}`,
+      `Saldo final consolidado: ${formatCurrencyBob(summary.finalCashCents, true)}`,
+    ]
+    for (const line of finalRows) {
+      const wrapped = doc.splitTextToSize(line, rightMargin - leftMargin) as string[]
+      doc.text(wrapped, leftMargin, y)
+      y += wrapped.length * (is58 ? 2.7 : 3)
+    }
+    doc.setFont('helvetica', 'italic')
+    doc.setFont('helvetica', 'normal')
+    y += 1
+    doc.text('El efectivo transferido entre turnos no es un ingreso ni egreso.', leftMargin, y, { maxWidth: rightMargin - leftMargin })
     y += 4
   }
 
@@ -960,7 +1048,7 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
   doc.setTextColor(146, 64, 14)
   doc.setFontSize(6.5)
   doc.setFont('helvetica', 'bold')
-  doc.text('DOCUMENTO DE CONTROL INTERNO • ENTREGA CONFORME EN VENTANILLA', 20, 3.8)
+  doc.text(deliv.paperReceiptConfirmed ? 'ENTREGA A DOMICILIO • CONSTANCIA EN PAPEL' : 'DOCUMENTO DE CONTROL INTERNO • ENTREGA CONFORME EN VENTANILLA', 20, 3.8)
 
   // Header institucional
   doc.setFillColor(6, 78, 59)
@@ -1078,9 +1166,9 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
   doc.setFontSize(7)
   doc.setTextColor(100, 116, 139)
   doc.setFont('helvetica', 'bold')
-  doc.text('FIRMA MANUSCRITA DIGITAL DEL RECEPTOR', 14, y + 4.5)
+  doc.text(deliv.paperReceiptConfirmed ? 'COPIA FIRMADA EN PAPEL' : 'FIRMA MANUSCRITA DIGITAL DEL RECEPTOR', 14, y + 4.5)
 
-  const resolvedSig = await resolveSignatureDataUrl(deliv, shipment.id)
+  const resolvedSig = deliv.paperReceiptConfirmed ? null : await resolveSignatureDataUrl(deliv, shipment.id)
   if (resolvedSig) {
     try {
       doc.addImage(resolvedSig, 'PNG', 15, y + 6, 70, 32)
@@ -1090,7 +1178,7 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
     }
   } else {
     doc.setFont('helvetica', 'normal')
-    doc.text('[Firma digital resguardada en Firebase Storage]', 15, y + 20)
+    doc.text(deliv.paperReceiptConfirmed ? 'Consultar la copia física en la agencia de destino.' : 'Firma digital no disponible en este documento.', 15, y + 20)
   }
 
   // QR de verificación de entrega
@@ -1244,7 +1332,7 @@ export async function generateDeliveryProofTicket80mmPdf(shipment: Shipment): Pr
   doc.setFontSize(6)
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(100, 116, 139)
-  doc.text('Firma de Conformidad', centerX, y, { align: 'center' })
+  doc.text(deliv.paperReceiptConfirmed ? 'Firma en copia física' : 'Firma de Conformidad', centerX, y, { align: 'center' })
   y += 4
 
   // QR

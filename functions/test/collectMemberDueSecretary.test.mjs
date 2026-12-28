@@ -1,9 +1,22 @@
-import { test } from 'node:test'
+import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { getFirestore } from 'firebase-admin/firestore'
 import { collectMemberDue, openCashShift } from '../index.js'
 
 const db = getFirestore()
+
+async function clearCashboxFixtures() {
+  for (const name of ['cash_shifts', 'cash_shift_active_locks', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers', 'financial_movements']) {
+    const snapshot = await db.collection(name).get()
+    for (let start = 0; start < snapshot.docs.length; start += 400) {
+      const batch = db.batch()
+      snapshot.docs.slice(start, start + 400).forEach((item) => batch.delete(item.ref))
+      await batch.commit()
+    }
+  }
+}
+
+beforeEach(clearCashboxFixtures)
 
 async function createSecretaryFixture(suffix) {
   const uid = `secretary-due-${suffix}`

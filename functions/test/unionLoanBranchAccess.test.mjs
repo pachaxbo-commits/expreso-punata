@@ -1,10 +1,21 @@
-import { test } from 'node:test'
+import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { getFirestore } from 'firebase-admin/firestore'
 import { collectUnionLoanPayment, createUnionLoan, disburseUnionLoan, listUnionLoans, getMemberAccountStatement, openCashShift } from '../index.js'
 
 const db = getFirestore()
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+beforeEach(async () => {
+  for (const name of ['cash_shifts', 'cash_shift_active_locks', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers', 'financial_movements']) {
+    const snapshot = await db.collection(name).get()
+    for (let start = 0; start < snapshot.docs.length; start += 400) {
+      const batch = db.batch()
+      snapshot.docs.slice(start, start + 400).forEach((item) => batch.delete(item.ref))
+      await batch.commit()
+    }
+  }
+})
 
 async function seedUser(uid, role, branchId, allowedBranchIds = [branchId]) {
   await db.collection('users').doc(uid).set({

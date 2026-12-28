@@ -2,13 +2,25 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { createShipment, openCashShift } from '../index.js'
+import { createShipment, openCashShift, closeCashShift } from '../index.js'
 
 process.env.ENABLE_AUTOMATIC_PARCEL_PRICING = 'false'
 if (getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT })
 const db = getFirestore()
 
+async function clearCashboxFixtures() {
+  for (const name of ['cash_shifts', 'cash_shift_active_locks', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers', 'financial_movements']) {
+    const snapshot = await db.collection(name).get()
+    for (let start = 0; start < snapshot.docs.length; start += 400) {
+      const batch = db.batch()
+      snapshot.docs.slice(start, start + 400).forEach((item) => batch.delete(item.ref))
+      await batch.commit()
+    }
+  }
+}
+
 test('El precio manual es obligatorio, no lee tarifas ni permite activar el cálculo desde la llamada', async () => {
+  await clearCashboxFixtures()
   const suffix = Date.now().toString(36)
   const uid = `manual-pricing-${suffix}`
   const idempotencyKey = `manual-pricing-${suffix}`
@@ -88,4 +100,5 @@ test('El precio manual es obligatorio, no lee tarifas ni permite activar el cál
   assert.equal(movement.data().amountCents, 1234)
   const updatedShift = await db.collection('cash_shifts').doc(shift.shift.id).get()
   assert.equal(updatedShift.data().expectedCashCents, 6234)
+  await closeCashShift.run({ auth: { uid }, data: { shiftId: shift.shift.id, actualCashCents: 6234, notes: 'limpieza de prueba manual' } })
 })

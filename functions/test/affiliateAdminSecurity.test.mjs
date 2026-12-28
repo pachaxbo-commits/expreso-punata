@@ -21,7 +21,7 @@ const auth = getAuth()
 const runId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 async function clear() {
-  for (const collection of ['users', 'union_members', 'union_loans', 'union_fines', 'union_dues', 'audit_logs', 'counters', 'idempotency_keys', 'cash_shifts']) {
+  for (const collection of ['users', 'union_members', 'union_loans', 'union_fines', 'union_dues', 'audit_logs', 'counters', 'idempotency_keys', 'cash_shifts', 'cashbox_active_locks', 'cashbox_sessions', 'cash_shift_handovers']) {
     const snapshot = await db.collection(collection).get()
     if (snapshot.empty) continue
     const batch = db.batch()

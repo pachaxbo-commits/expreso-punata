@@ -1,8 +1,11 @@
 import { collection, doc, query, where, orderBy, startAfter, onSnapshot, limit, type QueryDocumentSnapshot } from 'firebase/firestore'
 import { getDocs } from '../firebase/observedFirestore.ts'
 import { observedHttpsCallable as httpsCallable } from '../firebase/observedCallable.ts'
-import { db, functions, auth } from '../firebase/config.ts'
-import type { CashShift, FinancialMovement, PaymentMethod } from '../types/index.ts'
+import { db, functions, auth, app, isEmulatedEnvironment } from '../firebase/config.ts'
+import { initializeApp, deleteApp } from 'firebase/app'
+import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { viteEnv } from '../config/viteEnv.ts'
+import type { CashShift, CashShiftHandover, FinancialMovement, PaymentMethod, UserRole } from '../types/index.ts'
 
 export interface OpenCashShiftInput {
   branchId: string
@@ -16,6 +19,25 @@ export interface CloseCashShiftInput {
   actualCashCents: number
   actualCashBreakdown?: Record<string, number>
   notes?: string
+}
+
+export interface CashHandoverOperator {
+  uid: string
+  fullName: string
+  email: string
+  role: UserRole
+}
+
+export interface HandoverCashShiftInput {
+  branchId: string
+  shiftId: string
+  incomingOperatorUid: string
+  incomingEmail: string
+  incomingPassword: string
+  receivedCashCents: number | null
+  receivedCashBreakdown?: Record<string, number>
+  notes?: string
+  idempotencyKey: string
 }
 
 export interface CreateExpenseAuthorizationInput {
@@ -88,6 +110,97 @@ export async function closeCashShiftThroughBackend(input: CloseCashShiftInput): 
     const msg = errorObj.message || 'Error al cerrar el turno de caja.'
     throw new Error(msg, { cause: err })
   }
+}
+
+export async function listCashHandoverOperators(branchId: string): Promise<CashHandoverOperator[]> {
+  if (!auth.currentUser) throw new Error('Debe iniciar sesión para consultar responsables de Caja.')
+  const callable = httpsCallable<{ branchId: string }, { operators: CashHandoverOperator[] }>(functions, 'listCashHandoverOperators')
+  const result = await callable({ branchId })
+  return result.data.operators
+}
+
+// El panel se vuelve a montar al cambiar de usuario. Solo se conserva el ID
+// para mostrar el comprobante después de leerlo con los permisos del entrante.
+export function pendingHandoverId(uid: string, branch: string) {
+  try { return sessionStorage.getItem(`cash-receipt:${uid}:${branch}`) } catch { return null }
+}
+
+export function clearPendingHandover(uid: string, branch: string) {
+  try { sessionStorage.removeItem(`cash-receipt:${uid}:${branch}`) } catch { /* Almacenamiento desactivado */ }
+}
+
+export async function handoverCashShiftThroughBackend(input: HandoverCashShiftInput): Promise<{
+  success: boolean
+  replayed: boolean
+  handover: CashShiftHandover
+  incomingShift?: CashShift
+}> {
+  if (!auth.currentUser) throw new Error('Debe iniciar sesión para transferir la Caja.')
+  if (!input.incomingEmail || !input.incomingPassword) throw new Error('El operador entrante debe confirmar con su correo y contraseña.')
+
+  const secondaryAppName = `cash-handover-auth-${input.incomingOperatorUid}-${crypto.randomUUID()}`
+  const secondaryApp = initializeApp(app.options, secondaryAppName)
+  const secondaryAuth = getAuth(secondaryApp)
+  if (isEmulatedEnvironment) {
+    connectAuthEmulator(secondaryAuth, `http://127.0.0.1:${Number(viteEnv.VITE_FIREBASE_AUTH_EMULATOR_PORT || 9099)}`, { disableWarnings: true })
+  }
+
+  let incomingIdToken: string
+  try {
+    const credential = await signInWithEmailAndPassword(secondaryAuth, input.incomingEmail, input.incomingPassword)
+    if (credential.user.uid !== input.incomingOperatorUid) throw new Error('La cuenta autenticada no coincide con el responsable seleccionado.')
+    incomingIdToken = await credential.user.getIdToken(true)
+  } finally {
+    if (secondaryAuth.currentUser) await signOut(secondaryAuth).catch(() => undefined)
+    await deleteApp(secondaryApp).catch(() => undefined)
+  }
+
+  const callable = httpsCallable<{
+    branchId: string
+    shiftId: string
+    incomingOperatorUid: string
+    incomingIdToken: string
+    receivedCashCents: number | null
+    receivedCashBreakdown?: Record<string, number>
+    notes?: string
+    idempotencyKey: string
+  }, { success: boolean; replayed: boolean; handover: CashShiftHandover; incomingShift?: CashShift }>(functions, 'handoverCashShift')
+  const result = await callable({
+    branchId: input.branchId,
+    shiftId: input.shiftId,
+    incomingOperatorUid: input.incomingOperatorUid,
+    incomingIdToken,
+    receivedCashCents: input.receivedCashCents,
+    ...(input.receivedCashBreakdown ? { receivedCashBreakdown: input.receivedCashBreakdown } : {}),
+    notes: input.notes,
+    idempotencyKey: input.idempotencyKey,
+  })
+  try {
+    sessionStorage.setItem(`cash-receipt:${input.incomingOperatorUid}:${input.branchId}`, result.data.handover.id)
+  } catch { /* La reimpresión sigue disponible en el historial. */ }
+  try {
+    await signInWithEmailAndPassword(auth, input.incomingEmail, input.incomingPassword)
+  } catch (error) {
+    throw new Error('El cambio quedó registrado. Inicia sesión con la cuenta del operador entrante para continuar usando Caja.', { cause: error })
+  }
+  return result.data
+}
+
+export function subscribeBranchCashHandovers(
+  branchId: string,
+  onUpdate: (handovers: CashShiftHandover[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  const handoversRef = collection(db, 'cash_shift_handovers')
+  const handoverQuery = branchId === 'all' ? handoversRef : query(handoversRef, where('branchId', '==', branchId))
+  return onSnapshot(handoverQuery, (snapshot) => {
+    const handovers = snapshot.docs.map((handoverDoc) => ({ ...handoverDoc.data(), id: handoverDoc.id } as CashShiftHandover))
+    handovers.sort((a, b) => b.timestampIso.localeCompare(a.timestampIso))
+    onUpdate(handovers)
+  }, (error) => {
+    console.warn('[cashService] Error al suscribir a cambios de turno:', error)
+    onError?.(error)
+  })
 }
 
 /**

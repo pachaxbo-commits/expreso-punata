@@ -34,10 +34,10 @@ export async function buildDocumentHtml(
     includeLogo?: boolean
     ticketTemplate?: ShipmentTicketTemplate
     documentTemplate?: DocumentPrintTemplate
-    copyIndex?: 0 | 1
+    copyIndex?: 0 | 1 | 2
   } = {}
 ): Promise<string> {
-  if (doc.documentType === 'shipment_guide' && options.ticketTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
+  if (options.copyIndex !== 2 && doc.documentType === 'shipment_guide' && options.ticketTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
     return buildShipmentTicketTemplateHtml(doc, paperFormat, options.ticketTemplate, options)
   }
   if (options.documentTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
@@ -311,7 +311,7 @@ export async function printViaBrowserDialog(
     includeLogo?: boolean
     ticketTemplate?: ShipmentTicketTemplate
     documentTemplate?: DocumentPrintTemplate
-    copyIndex?: 0 | 1
+    copyIndex?: 0 | 1 | 2
   } = {}
 ): Promise<PrintResult> {
   const jobId = `job-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`

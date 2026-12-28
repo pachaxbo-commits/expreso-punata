@@ -20,9 +20,10 @@ import {
   Info,
   DollarSign,
   ChevronRight,
-  AlertCircle
+  AlertCircle,
+  ArrowLeftRight
 } from 'lucide-react'
-import type { CashShift, FinancialMovement, UserProfile, Branch, PaymentMethod } from '../../types/index.ts'
+import type { CashShift, CashShiftHandover, FinancialMovement, UserProfile, Branch, PaymentMethod } from '../../types/index.ts'
 import { formatCurrencyBob, parseBobToCents } from '../../domain/parcelEngine.ts'
 import {
   openCashShiftThroughBackend,
@@ -31,8 +32,11 @@ import {
   subscribeActiveCashShift,
   subscribeShiftMovements,
   fetchBranchShiftsPage,
+  subscribeBranchCashHandovers, pendingHandoverId, clearPendingHandover,
 } from '../../services/cashService.ts'
 import { CashTicket80mm } from './CashTicket80mm.tsx'
+import { CashShiftHandoverModal } from './CashShiftHandoverModal.tsx'
+import { CashShiftHandoverReceipt } from './CashShiftHandoverReceipt.tsx'
 import { DriverSettlementModal } from './DriverSettlementModal.tsx'
 
 export type CashShiftAvailability = 'loading' | 'open' | 'closed' | 'error'
@@ -78,6 +82,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
   const [activeShift, setActiveShift] = useState<CashShift | null>(null)
   const [movements, setMovements] = useState<FinancialMovement[]>([])
   const [historyShifts, setHistoryShifts] = useState<CashShift[]>([])
+  const [cashHandovers, setCashHandovers] = useState<CashShiftHandover[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
   // Filtros de movimientos
@@ -96,9 +101,11 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
   // Modales
   const [isOpenShiftModalOpen, setIsOpenShiftModalOpen] = useState(false)
   const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false)
+  const [isHandoverModalOpen, setIsHandoverModalOpen] = useState(false)
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false)
   const [isDriverSettlementOpen, setIsDriverSettlementOpen] = useState(false)
   const [ticketShiftToPrint, setTicketShiftToPrint] = useState<CashShift | null>(null)
+  const [handoverToPrint, setHandoverToPrint] = useState<CashShiftHandover | null>(null)
 
   // Mensajes de error / éxito
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -122,6 +129,28 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     )
     return () => unsubscribe()
   }, [currentUser.uid, currentBranch.id])
+
+  const [operatorQuery, setOperatorQuery] = useState('')
+  const [transferDay, setTransferDay] = useState('')
+  const [transferError, setTransferError] = useState(false)
+  const transferBranch = activeSubTab === 'history' ? historyBranch : currentBranch.id
+  useEffect(() => {
+    setTransferError(false)
+    setCashHandovers([])
+    return subscribeBranchCashHandovers(transferBranch, setCashHandovers, () => setTransferError(true))
+  }, [transferBranch])
+  useEffect(() => {
+    const id = pendingHandoverId(currentUser.uid, currentBranch.id)
+    const receipt = cashHandovers.find(h => h.id === id && h.branchId === currentBranch.id && h.incomingOperatorUid === currentUser.uid)
+    if (receipt) {
+      setHandoverToPrint(receipt)
+      clearPendingHandover(currentUser.uid, currentBranch.id)
+    }
+  }, [cashHandovers, currentUser.uid, currentBranch.id])
+  const localDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/La_Paz' })
+  const visibleTransfers = cashHandovers.filter(h => (transferBranch === 'all' || h.branchId === transferBranch) &&
+    (!transferDay || localDay.format(new Date(h.timestampIso)) === transferDay) &&
+    [h.outgoingOperatorName, h.incomingOperatorName].some(name => name.toLowerCase().includes(operatorQuery.trim().toLowerCase())))
 
   useEffect(() => {
     if (!autoOpenShiftForShipment) {
@@ -397,7 +426,15 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                 </div>
 
                 {/* Botones de Acción Rápida */}
-                <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIsHandoverModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-black text-[#064e3b] bg-[#facc15] hover:bg-amber-300 rounded-xl shadow-sm transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>Cambio de turno</span>
+                  </button>
                   <button
                     onClick={() => setIsDriverSettlementOpen(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-emerald-800/80 hover:bg-emerald-700/80 rounded-xl border border-emerald-600 transition-colors"
@@ -676,6 +713,22 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
               </div>
             </div>
           )}
+          {cashHandovers.length > 0 && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div><h3 className="font-extrabold text-slate-900">Cambios de turno recientes</h3><p className="text-xs text-slate-500">Traspasos de responsabilidad, sin ingreso ni egreso de efectivo.</p></div>
+                <button type="button" onClick={() => setActiveSubTab('history')} className="text-xs font-bold text-emerald-800 hover:underline">Ver historial</button>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {cashHandovers.filter(h => h.branchId === currentBranch.id).slice(0, 4).map((handover) => (
+                  <div key={handover.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.outgoingOperatorName} <span className="font-normal text-slate-500">entregó a</span> {handover.incomingOperatorName}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })} · recibido {handover.receivedCashCents == null ? 'Sin conteo' : formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {handover.differenceCents == null ? 'Sin verificar' : formatCurrencyBob(handover.differenceCents, true)}</p></div>
+                    <button type="button" onClick={() => setHandoverToPrint(handover)} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" />Comprobante</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -737,6 +790,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {historyShifts.map((sh) => {
                       const isClosed = sh.status === 'closed'
+                      const isHandedOver = sh.status === 'handed_over'
                     const diffStatus = sh.differenceStatus || (sh.differenceCents === 0 ? 'conforme' : (sh.differenceCents || 0) > 0 ? 'sobrante' : 'faltante')
 
                     return (
@@ -784,6 +838,8 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                               <span>{diffStatus.toUpperCase()}</span>
                               <span>({formatCurrencyBob(sh.differenceCents || 0, true)})</span>
                             </span>
+                          ) : isHandedOver ? (
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded">ENTREGADO</span>
                           ) : (
                             <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
                               EN CURSO
@@ -837,6 +893,23 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
             </div>
             </>
           )}
+          <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center gap-2"><ArrowLeftRight className="h-4 w-4 text-emerald-700" /><div><h3 className="font-extrabold text-slate-900">Historial de cambios de turno</h3><p className="text-xs text-slate-500">Consulta cronológica y reimpresión de comprobantes.</p></div></div>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <input type="search" aria-label="Buscar responsable del cambio" placeholder="Nombre de quien entrega o recibe" className="min-w-0 flex-1 rounded-lg border p-2 text-sm" value={operatorQuery} onChange={e => setOperatorQuery(e.target.value)} />
+              <input type="date" aria-label="Fecha del cambio de turno" value={transferDay} onChange={e => setTransferDay(e.target.value)} className="rounded-lg border p-2 text-sm" />
+            </div>
+            {transferError ? <p role="alert">No se pudo consultar el historial de cambios.</p> : visibleTransfers.length === 0 ? <p className="py-5 text-center text-sm text-slate-500">No hay cambios que coincidan con la búsqueda.</p> : (
+              <div className="divide-y divide-slate-100">
+                {visibleTransfers.map((handover) => (
+                  <div key={handover.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.handoverNumber} · {handover.branchId}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}</p><p>{handover.outgoingOperatorName} → {handover.incomingOperatorName}</p><p>Esperado {formatCurrencyBob(handover.expectedCashCents, true)} · recibido {handover.receivedCashCents == null ? 'Sin conteo' : formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {handover.differenceCents == null ? 'Sin verificar' : formatCurrencyBob(handover.differenceCents, true)}</p>{handover.notes && <p className="mt-1 text-slate-500">Obs: {handover.notes}</p>}</div>
+                    <button type="button" onClick={() => setHandoverToPrint(handover)} className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" />Ver / imprimir</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -876,6 +949,20 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
         />
       )}
 
+      {isHandoverModalOpen && activeShift && (
+        <CashShiftHandoverModal
+          shift={activeShift}
+          branchId={currentBranch.id}
+          onClose={() => setIsHandoverModalOpen(false)}
+          onSuccess={(handover, incomingShift) => {
+            setIsHandoverModalOpen(false)
+            setActiveShift(null)
+            // Solo la nueva sesión muestra el comprobante del relevo.
+            showFeedback('success', `Caja transferida a ${handover.incomingOperatorName}. El turno ${incomingShift.shiftNumber || incomingShift.id} quedó activo.`)
+          }}
+        />
+      )}
+
       {/* MODAL 3: REGISTRAR EGRESO MENOR */}
       {isExpenseModalOpen && activeShift && (
         <RegisterExpenseModal
@@ -896,6 +983,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
           onClose={() => setTicketShiftToPrint(null)}
         />
       )}
+      {handoverToPrint && <CashShiftHandoverReceipt handover={handoverToPrint} onClose={() => setHandoverToPrint(null)} />}
 
       {/* MODAL 5: RENDICIÓN DE CONDUCTOR */}
       {isDriverSettlementOpen && (

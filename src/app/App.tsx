@@ -37,6 +37,7 @@ import {
   type TutorialSection,
 } from '../modules/tutorial'
 import { AuthProvider } from '../modules/auth/AuthContext'
+import { pendingHandoverId } from '../services/cashService.ts'
 import { useAuth } from '../modules/auth/authContextValue.ts'
 import { LoginView } from '../modules/auth/LoginView'
 import { DemoView } from '../modules/demo/DemoView'
@@ -78,7 +79,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({ userProfile }) => 
   const simpleTransferEnabled = viteEnv.VITE_SIMPLE_SHIPMENT_TRANSFER === 'true'
   const advancedContingency = viteEnv.VITE_ADVANCED_DISPATCH === 'true'
   const [driversModalOpen, setDriversModalOpen] = useState(false)
-  const [requestedTab, setActiveTab] = useState(() => (userProfile.role === 'conductor' ? (simpleTransferEnabled ? 'shipment-custody' : 'tickets') : 'shipments'))
+  const [requestedTab, setActiveTab] = useState(() => pendingHandoverId(userProfile.uid, currentBranchId || userProfile.primaryBranchId) ? 'cash' : (userProfile.role === 'conductor' ? (simpleTransferEnabled ? 'shipment-custody' : 'tickets') : 'shipments'))
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try { return window.localStorage.getItem('expreso-sidebar-collapsed') === 'true' } catch { return false }
   })

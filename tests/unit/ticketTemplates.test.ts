@@ -154,3 +154,22 @@ test('shipment guide prints the assigned driver name and registered mobile in br
   const legacyHtml = await buildShipmentTicketTemplateHtml(legacyReprint, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
   assert.match(legacyHtml, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 70707070/)
 })
+
+test('tercera copia firmable solo a domicilio, también en 58 mm y sin HTML del cliente', async () => {
+  for (const paper of ['58mm','80mm'] as const) {
+    const doc = createSyntheticShipmentTicket('punata', '2026-11-24T12:00:00.000Z')
+    const template = createDefaultDocumentTemplate('shipment_guide')
+    const agency = await buildDocumentTemplateHtml(doc, paper, template)
+    assert.doesNotMatch(agency, /data-home-receipt/)
+    doc.metadata = { ...doc.metadata, deliveryType: 'Entrega a domicilio', deliveryAddress: '<b>Puerta</b>' }
+    template.secondCopyEnabled = false
+    const html = await buildDocumentTemplateHtml(doc, paper, template)
+    assert.equal(html.match(/<section/g)?.length, 3)
+    const last = await buildDocumentTemplateHtml(doc, paper, template, { copyIndex: 2 })
+    assert.equal(last.match(/<section/g)?.length, 1)
+    assert.match(last, /Firma de quien recibe/)
+    assert.match(last, /&lt;b&gt;Puerta/)
+    assert.ok(last.includes(doc.trackingCode!))
+    assert.ok(last.includes(doc.items![0].description))
+  }
+})

@@ -29,10 +29,10 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
 
   const branchName = shift.branchId === 'punata' ? 'Agencia Punata' : 'Agencia Cochabamba'
   const diffCents = shift.differenceCents || 0
-  const diffStatus = shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
+  const diffStatus = shift.differenceCents == null ? 'sin verificar' : shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
 
   useEffect(() => {
-    const qrData = `EXPRESO PUNATA\nTurno: ${shift.shiftNumber || shift.id}\nSucursal: ${shift.branchId}\nOperador: ${shift.operatorName}\nEsperado: ${formatCurrencyBob(shift.expectedCashCents || 0)}\nContado: ${formatCurrencyBob(shift.actualCashCents || 0)}\nEstado: ${diffStatus.toUpperCase()}`
+    const qrData = `EXPRESO PUNATA\nTurno: ${shift.shiftNumber || shift.id}\nSucursal: ${shift.branchId}\nOperador: ${shift.operatorName}\nEsperado: ${formatCurrencyBob(shift.expectedCashCents || 0)}\nContado: ${shift.actualCashCents == null ? 'Sin conteo' : formatCurrencyBob(shift.actualCashCents)}\nEstado: ${diffStatus.toUpperCase()}`
     QRCode.toDataURL(qrData, { width: 140, margin: 0 })
       .then(setQrUrl)
       .catch((err) => console.error('Error al generar QR:', err))
@@ -107,11 +107,42 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
           >
             {/* Cabecera */}
             <div className="text-center space-y-0.5 mb-2">
+              <img src="/brand/expreso-punata-logo-thermal.png" alt="Logotipo Expreso Punata" className="mx-auto mb-1 h-10 w-auto max-w-[170px] object-contain" />
               <h2 className="text-sm font-black text-slate-900 tracking-wider">EXPRESO PUNATA</h2>
               <p className="text-[10px] text-slate-600">Servicio de Transporte y Encomiendas</p>
               <p className="text-[10px] font-bold text-slate-700">{branchName.toUpperCase()}</p>
               <p className="text-[9px] text-slate-400">Punata - Cochabamba • Bolivia</p>
             </div>
+
+            {shift.closingSummary && (
+              <>
+                <div className="border-t border-dashed border-slate-400 my-2" />
+                <section className="space-y-1 text-[9px]">
+                  <h3 className="text-center text-[10px] font-black">CIERRE CONSOLIDADO DE JORNADA</h3>
+                  <p><b>Apertura:</b> {shift.closingSummary.openedByName} · {new Date(shift.closingSummary.openedAtIso).toLocaleString('es-BO')}</p>
+                  <p><b>Cierre:</b> {shift.closingSummary.closedByName} · {new Date(shift.closingSummary.closedAtIso).toLocaleString('es-BO')}</p>
+                  <p><b>Turnos / cambios:</b> {shift.closingSummary.turnCount} / {shift.closingSummary.handoverCount}</p>
+                  <p><b>Saldo apertura:</b> {formatCurrencyBob(shift.closingSummary.openingCashCents, true)}</p>
+                  <p><b>Ingresos / egresos:</b> {formatCurrencyBob(shift.closingSummary.totalIncomeCents, true)} / {formatCurrencyBob(shift.closingSummary.totalExpenseCents, true)}</p>
+                  <div className="mt-1 border-t border-dotted border-slate-300 pt-1">
+                    {shift.closingSummary.turns.map((turn) => (
+                      <div key={turn.shiftId} className="mb-2 border-b border-dotted border-slate-300 pb-1">
+                        <p className="font-black">{turn.shiftNumber} · {turn.operatorName}</p>
+                        <p>{new Date(turn.startedAtIso).toLocaleString('es-BO')} — {turn.endedAtIso ? new Date(turn.endedAtIso).toLocaleString('es-BO') : 'En curso'}</p>
+                        <p>Recibido {formatCurrencyBob(turn.receivedCashCents, true)} · ingresos {formatCurrencyBob(turn.incomeCents, true)} · egresos {formatCurrencyBob(turn.expenseCents, true)}</p>
+                        <p>Esperado {formatCurrencyBob(turn.expectedCashCents, true)} · contado {turn.countedCashCents === null ? 'N/D' : formatCurrencyBob(turn.countedCashCents, true)}</p>
+                        <p>Diferencia {turn.differenceCents === null ? 'N/D' : formatCurrencyBob(turn.differenceCents, true)}{turn.receivedByName ? ` · recibió ${turn.receivedByName}` : ''}</p>
+                        {turn.notes && <p>Obs: {turn.notes}</p>}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="font-bold">Diferencias de traspaso: {formatCurrencyBob(shift.closingSummary.handoverDifferencesCents, true)}</p>
+                  <p className="font-bold">Diferencia de cierre: {formatCurrencyBob(shift.closingSummary.finalCloseDifferenceCents, true)}</p>
+                  <p className="font-black">Saldo final: {formatCurrencyBob(shift.closingSummary.finalCashCents, true)}</p>
+                  <p className="italic">El efectivo traspasado entre responsables no constituye ingreso ni egreso.</p>
+                </section>
+              </>
+            )}
 
             <div className="border-t border-dashed border-slate-400 my-2" />
 
@@ -222,7 +253,7 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
                   )}
                   <span>DIFERENCIA ({diffStatus.toUpperCase()}):</span>
                 </div>
-                <span>{formatCurrencyBob(diffCents, true)}</span>
+                <span>{shift.differenceCents == null ? 'Sin conteo' : formatCurrencyBob(diffCents, true)}</span>
               </div>
 
               {shift.closingNotes && (
