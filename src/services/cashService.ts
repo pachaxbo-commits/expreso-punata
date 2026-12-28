@@ -34,7 +34,7 @@ export interface HandoverCashShiftInput {
   incomingOperatorUid: string
   incomingEmail: string
   incomingPassword: string
-  receivedCashCents: number
+  receivedCashCents: number | null
   receivedCashBreakdown?: Record<string, number>
   notes?: string
   idempotencyKey: string
@@ -135,7 +135,7 @@ export async function handoverCashShiftThroughBackend(input: HandoverCashShiftIn
     connectAuthEmulator(secondaryAuth, `http://127.0.0.1:${Number(viteEnv.VITE_FIREBASE_AUTH_EMULATOR_PORT || 9099)}`, { disableWarnings: true })
   }
 
-  let incomingIdToken = ''
+  let incomingIdToken: string
   try {
     const credential = await signInWithEmailAndPassword(secondaryAuth, input.incomingEmail, input.incomingPassword)
     if (credential.user.uid !== input.incomingOperatorUid) throw new Error('La cuenta autenticada no coincide con el responsable seleccionado.')
@@ -150,7 +150,7 @@ export async function handoverCashShiftThroughBackend(input: HandoverCashShiftIn
     shiftId: string
     incomingOperatorUid: string
     incomingIdToken: string
-    receivedCashCents: number
+    receivedCashCents: number | null
     receivedCashBreakdown?: Record<string, number>
     notes?: string
     idempotencyKey: string
@@ -179,7 +179,7 @@ export function subscribeBranchCashHandovers(
   onError?: (error: Error) => void,
 ): () => void {
   const handoversRef = collection(db, 'cash_shift_handovers')
-  const handoverQuery = query(handoversRef, where('branchId', '==', branchId), limit(100))
+  const handoverQuery = branchId === 'all' ? handoversRef : query(handoversRef, where('branchId', '==', branchId))
   return onSnapshot(handoverQuery, (snapshot) => {
     const handovers = snapshot.docs.map((handoverDoc) => ({ ...handoverDoc.data(), id: handoverDoc.id } as CashShiftHandover))
     handovers.sort((a, b) => b.timestampIso.localeCompare(a.timestampIso))

@@ -130,9 +130,19 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     return () => unsubscribe()
   }, [currentUser.uid, currentBranch.id])
 
-  useEffect(() => subscribeBranchCashHandovers(currentBranch.id, setCashHandovers, (error) => {
-    console.warn('No se pudo cargar el historial de cambios de turno:', error)
-  }), [currentBranch.id])
+  const [operatorQuery, setOperatorQuery] = useState('')
+  const [transferDay, setTransferDay] = useState('')
+  const [transferError, setTransferError] = useState(false)
+  const transferBranch = activeSubTab === 'history' ? historyBranch : currentBranch.id
+  useEffect(() => {
+    setTransferError(false)
+    setCashHandovers([])
+    return subscribeBranchCashHandovers(transferBranch, setCashHandovers, () => setTransferError(true))
+  }, [transferBranch])
+  const localDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/La_Paz' })
+  const visibleTransfers = cashHandovers.filter(h => (transferBranch === 'all' || h.branchId === transferBranch) &&
+    (!transferDay || localDay.format(new Date(h.timestampIso)) === transferDay) &&
+    [h.outgoingOperatorName, h.incomingOperatorName].some(name => name.toLowerCase().includes(operatorQuery.trim().toLowerCase())))
 
   useEffect(() => {
     if (!autoOpenShiftForShipment) {
@@ -408,7 +418,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                 </div>
 
                 {/* Botones de Acción Rápida */}
-                <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
                   <button
                     type="button"
                     onClick={() => setIsHandoverModalOpen(true)}
@@ -702,9 +712,9 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                 <button type="button" onClick={() => setActiveSubTab('history')} className="text-xs font-bold text-emerald-800 hover:underline">Ver historial</button>
               </div>
               <div className="divide-y divide-slate-100">
-                {cashHandovers.slice(0, 4).map((handover) => (
+                {cashHandovers.filter(h => h.branchId === currentBranch.id).slice(0, 4).map((handover) => (
                   <div key={handover.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.outgoingOperatorName} <span className="font-normal text-slate-500">entregó a</span> {handover.incomingOperatorName}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO')} · recibido {formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {formatCurrencyBob(handover.differenceCents, true)}</p></div>
+                    <div className="text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.outgoingOperatorName} <span className="font-normal text-slate-500">entregó a</span> {handover.incomingOperatorName}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })} · recibido {handover.receivedCashCents == null ? 'Sin conteo' : formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {handover.differenceCents == null ? 'Sin verificar' : formatCurrencyBob(handover.differenceCents, true)}</p></div>
                     <button type="button" onClick={() => setHandoverToPrint(handover)} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" />Comprobante</button>
                   </div>
                 ))}
@@ -877,11 +887,15 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
           )}
           <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="mb-3 flex items-center gap-2"><ArrowLeftRight className="h-4 w-4 text-emerald-700" /><div><h3 className="font-extrabold text-slate-900">Historial de cambios de turno</h3><p className="text-xs text-slate-500">Consulta cronológica y reimpresión de comprobantes.</p></div></div>
-            {cashHandovers.length === 0 ? <p className="py-5 text-center text-sm text-slate-500">No hay cambios de turno registrados para esta sucursal.</p> : (
+            <div className="mb-3 flex flex-wrap gap-2">
+              <input type="search" aria-label="Buscar responsable del cambio" placeholder="Nombre de quien entrega o recibe" className="min-w-0 flex-1 rounded-lg border p-2 text-sm" value={operatorQuery} onChange={e => setOperatorQuery(e.target.value)} />
+              <input type="date" aria-label="Fecha del cambio de turno" value={transferDay} onChange={e => setTransferDay(e.target.value)} className="rounded-lg border p-2 text-sm" />
+            </div>
+            {transferError ? <p role="alert">No se pudo consultar el historial de cambios.</p> : visibleTransfers.length === 0 ? <p className="py-5 text-center text-sm text-slate-500">No hay cambios que coincidan con la búsqueda.</p> : (
               <div className="divide-y divide-slate-100">
-                {cashHandovers.map((handover) => (
+                {visibleTransfers.map((handover) => (
                   <div key={handover.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0 text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.handoverNumber}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO')}</p><p>{handover.outgoingOperatorName} → {handover.incomingOperatorName}</p><p>Esperado {formatCurrencyBob(handover.expectedCashCents, true)} · recibido {formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {formatCurrencyBob(handover.differenceCents, true)}</p>{handover.notes && <p className="mt-1 text-slate-500">Obs: {handover.notes}</p>}</div>
+                    <div className="min-w-0 text-xs text-slate-700"><p className="font-extrabold text-slate-900">{handover.handoverNumber} · {handover.branchId}</p><p>{new Date(handover.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}</p><p>{handover.outgoingOperatorName} → {handover.incomingOperatorName}</p><p>Esperado {formatCurrencyBob(handover.expectedCashCents, true)} · recibido {handover.receivedCashCents == null ? 'Sin conteo' : formatCurrencyBob(handover.receivedCashCents, true)} · diferencia {handover.differenceCents == null ? 'Sin verificar' : formatCurrencyBob(handover.differenceCents, true)}</p>{handover.notes && <p className="mt-1 text-slate-500">Obs: {handover.notes}</p>}</div>
                     <button type="button" onClick={() => setHandoverToPrint(handover)} className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" />Ver / imprimir</button>
                   </div>
                 ))}
@@ -934,9 +948,9 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
           onClose={() => setIsHandoverModalOpen(false)}
           onSuccess={(handover, incomingShift) => {
             setIsHandoverModalOpen(false)
-            setActiveShift(incomingShift)
+            setActiveShift(null)
             setHandoverToPrint(handover)
-            showFeedback('success', `Caja transferida a ${handover.incomingOperatorName}. El turno ${incomingShift.shiftNumber || incomingShift.id} quedó activo.`)
+            showFeedback('success', `Caja transferida a ${handover.incomingOperatorName}. El turno ${incomingShift.shiftNumber || incomingShift.id} quedó activo. Cierre sesión para que ingrese el nuevo responsable.`)
           }}
         />
       )}

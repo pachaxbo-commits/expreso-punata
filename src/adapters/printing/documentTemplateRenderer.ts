@@ -1,12 +1,12 @@
 import QRCode from 'qrcode'
 import { THERMAL_TICKET_LOGO, ticketLogoCss, ticketLogoUrl } from './ticketLogoPresentation.ts'
 import type { PaperFormat, UnifiedDocumentPayload } from '../../types/printing.ts'
-import { getRequiredTemplateFields, normalizeDocumentTemplate, resolveSwornDeclarationText, templateFieldValue, TEMPLATE_FIELD_CATALOG, type DocumentPrintTemplate, type TemplateFieldId } from '../../services/printing/documentTemplates.ts'
+import { homeReceiptLines, getRequiredTemplateFields, normalizeDocumentTemplate, resolveSwornDeclarationText, templateFieldValue, TEMPLATE_FIELD_CATALOG, type DocumentPrintTemplate, type TemplateFieldId } from '../../services/printing/documentTemplates.ts'
 
 const e = (value: unknown) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const labels = new Map(TEMPLATE_FIELD_CATALOG.map(field => [field.id, field.label]))
 
-export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, paper: Extract<PaperFormat, '58mm' | '80mm'>, input: DocumentPrintTemplate, options: { includeQr?: boolean; includeLogo?: boolean; copyIndex?: 0 | 1 } = {}): Promise<string> {
+export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, paper: Extract<PaperFormat, '58mm' | '80mm'>, input: DocumentPrintTemplate, options: { includeQr?: boolean; includeLogo?: boolean; copyIndex?: 0 | 1 | 2 } = {}): Promise<string> {
   const template = normalizeDocumentTemplate(doc.documentType, input)
   const qrContent = doc.qrContent || (doc.trackingCode ? `EXPRESO-PUNATA:${doc.trackingCode}` : '')
   let qr = ''
@@ -79,7 +79,13 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
       ${fields.map(id => id === 'qr' ? (qr ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>` : '') : `<div class="field" style="text-align:${copy.fieldStyles[id]?.alignment || (id === 'financials' ? 'right' : 'center')};${copy.fieldStyles[id]?.bold || ['title','number','tracking','financials'].includes(id) ? 'font-weight:700;' : ''}"><span>${e(labels.get(id) || id)}:</span> ${e(templateFieldValue(id, doc))}</div>`).join('')}`}
     </section>`
   }
-  const copies = options.copyIndex !== undefined ? renderCopy(template.copies[options.copyIndex], options.copyIndex) : template.secondCopyEnabled ? template.copies.map(renderCopy).join(template.cutBetweenCopies === 'page_break' ? '<div class="page-break"></div>' : '<div class="continuous-gap"></div>') : renderCopy(template.copies[0], 0)
+  const lines = homeReceiptLines(doc)
+  const proof = lines.length ? `<section class="copy" data-home-receipt style="overflow-wrap:anywhere;line-height:1.6;padding:2mm 0"><strong>${e(lines[0])}</strong><br>${lines.slice(1).map(e).join('<br>')}</section>` : ''
+  const copySeparator = template.cutBetweenCopies === 'page_break' ? '<div class="page-break"></div>' : '<div class="continuous-gap"></div>'
+  const copies = options.copyIndex === 2 ? proof : options.copyIndex !== undefined
+    ? renderCopy(template.copies[options.copyIndex], options.copyIndex)
+    : proof ? [...template.copies.map(renderCopy), proof].join(copySeparator)
+    : template.secondCopyEnabled ? template.copies.map(renderCopy).join(copySeparator) : renderCopy(template.copies[0], 0)
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${e(doc.title)} · ${e(doc.documentNumber)}</title><style>
     @page{size:${width}mm auto;margin:${template.marginsMm}mm}*{box-sizing:border-box}body{width:${doc.documentType === 'shipment_guide' ? Math.min(width - 2 * template.marginsMm, width === 58 ? 48 : 72) : width}mm;margin:0 auto;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:${font};line-height:1.3;color:#111;padding-bottom:2mm}
     ${doc.documentType === 'shipment_guide' ? '.agency .field{margin:.55mm 0}.agency header{margin-bottom:1mm}.agency .separator{margin:1mm 0}' : ''}

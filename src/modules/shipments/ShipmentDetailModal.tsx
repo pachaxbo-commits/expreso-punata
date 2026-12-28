@@ -181,6 +181,9 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   const isPostDispatch = ['dispatched', 'in_transit', 'received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered'].includes(shipment.status)
   const isDelivered = shipment.status === 'delivered'
   const canEdit = isOperationalAdmin(currentUser) || currentUser.role === 'encargado_agencia' || (!isDelivered && currentUser.role === 'secretaria' && (isOriginBranch || isDestBranch))
+  const directHome = shipment.deliveryType === 'home' && currentBranchId === shipment.destinationBranchId &&
+    ['received', 'pending_dispatch', 'dispatched', 'in_transit'].includes(shipment.status) &&
+    (isOperationalAdmin(currentUser) || ['secretaria', 'encargado_agencia'].includes(currentUser.role))
   const canReceive = isShipmentPendingDestinationReception(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser)) && isDestBranch
   const canDeliver = !isDelivered && isShipmentReadyForCounterDelivery(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser))
   const canCancel = !isPaid && ['received', 'pending_dispatch'].includes(shipment.status) && (isOperationalAdmin(currentUser) || isOriginBranch)
@@ -485,6 +488,12 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
         {/* Contenido scrolleable */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1">
           {/* TAB 1: RESUMEN PRIORITARIO (1–8) */}
+          {activeTab === 'info' && directHome && !localTransfer && onDeliverShipment && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+              <p>Si el chofer entregó directamente al cliente, verifique la tercera copia firmada. Use la recepción en agencia solo si llegó el paquete.</p>
+              <button type="button" className="mt-2 rounded-lg bg-emerald-800 px-3 py-2 font-bold text-white" onClick={() => onDeliverShipment(shipment)}>Confirmar entrega a domicilio</button>
+            </div>
+          )}
           {activeTab === 'info' && (localTransfer || transfer)}
           {activeTab === 'info' && (
             <div className="space-y-3.5">
@@ -493,6 +502,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">1. Estado actual</span>
                   <div className="text-sm font-black text-[#064e3b]">{friendlyStatus}</div>
+                  {shipment.deliveryRecord?.paperReceiptConfirmed && <p className="text-xs">Domicilio · copia firmada en papel · recibió {shipment.deliveryRecord.receivedByName}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {!localTransfer && canReceive && onReceiveShipment && (

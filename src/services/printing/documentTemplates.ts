@@ -209,3 +209,24 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
 }
 
 import { resolvePaymentConditionLabel } from '../../types/printing.ts'
+
+export function homeReceiptLines(doc: UnifiedDocumentPayload): string[] {
+  if (doc.documentType !== 'shipment_guide' || doc.metadata?.deliveryType !== 'Entrega a domicilio') return []
+  return [
+    'EXPRESO PUNATA',
+    'ENTREGA A DOMICILIO',
+    'COPIA PARA DEVOLVER FIRMADA',
+    'Guía ' + (doc.trackingCode || doc.documentNumber),
+    'Destinatario: ' + (doc.recipient?.name || ''),
+    'Dirección: ' + (doc.metadata.deliveryAddress || 'Consultar guía'),
+    'Chofer: ' + (doc.metadata.driverName || 'Consultar guía'),
+    ...((doc.items || []).map(item => item.quantity + ' x ' + item.description)),
+    'Recibí conforme',
+    'Nombre de quien recibe:',
+    '______________________',
+    'CI: __________________',
+    'Fecha y hora: ________',
+    '', '', '______________________', 'Firma de quien recibe',
+    'Devolver a la oficina de destino.',
+  ]
+}

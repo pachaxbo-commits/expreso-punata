@@ -63,6 +63,16 @@ async function transfer({ outgoingUid = 'saliente', incomingUid = 'entrante', sh
   })
 }
 
+test('Relevo sin conteo conserva el saldo y no certifica una diferencia', async () => {
+  const opened = await open()
+  await seedProfile('entrante')
+  const result = await transfer({ shiftId: opened.shift.id, receivedCashCents: null })
+  assert.equal(result.incomingShift.initialCashCents, 10000)
+  assert.equal(result.handover.receivedCashCents, null)
+  assert.equal(result.handover.differenceCents, null)
+  assert.equal((await db.collection('cash_shifts').doc(opened.shift.id).get()).data().actualCashCents, null)
+})
+
 test('Cambio de turno conserva una sola caja activa, confirma al entrante y no registra el traspaso como movimiento', async () => {
   const opened = await open()
   await seedProfile('entrante')

@@ -338,7 +338,7 @@ service cloud.firestore {
 
     // COLECCIÓN: system_locks (Candados de sincronización interna del backend)
     // =========================================================================
-      match /system_locks/{lockId} {
+    match /system_locks/{lockId} {
       allow read, write: if false; // Solo Firebase Admin SDK
     }
 

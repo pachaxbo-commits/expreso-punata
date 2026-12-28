@@ -1910,11 +1910,12 @@ export const handoverCashShift = onCall({ cors: true }, async (request) => {
   const incomingOperatorUid = typeof payload.incomingOperatorUid === 'string' ? payload.incomingOperatorUid.trim() : ''
   const incomingIdToken = typeof payload.incomingIdToken === 'string' ? payload.incomingIdToken : ''
   const idempotencyKey = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : ''
-  const receivedCashCents = Number(payload.receivedCashCents)
+  const counted = payload.receivedCashCents != null
+  const receivedCashCents = counted ? payload.receivedCashCents : null
   const notes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : ''
   const receivedCashBreakdown = payload.receivedCashBreakdown && typeof payload.receivedCashBreakdown === 'object' ? payload.receivedCashBreakdown : null
   if (!['punata', 'cochabamba'].includes(branchId) || !shiftId || !incomingOperatorUid) throw new HttpsError('invalid-argument', 'Sucursal, turno y operador entrante son obligatorios.')
-  if (!Number.isSafeInteger(receivedCashCents) || receivedCashCents < 0) throw new HttpsError('invalid-argument', 'El efectivo recibido debe ser un monto válido en centavos.')
+  if (counted && (!Number.isSafeInteger(receivedCashCents) || receivedCashCents < 0)) throw new HttpsError('invalid-argument', 'El efectivo recibido debe ser un monto válido en centavos.')
   if (!/^[A-Za-z0-9_-]{8,160}$/.test(idempotencyKey)) throw new HttpsError('invalid-argument', 'Se requiere una clave de idempotencia válida para el cambio de turno.')
   if (!incomingIdToken) throw new HttpsError('unauthenticated', 'El operador entrante debe confirmar con su propia cuenta.')
 
@@ -2037,7 +2038,8 @@ export const handoverCashShift = onCall({ cors: true }, async (request) => {
     if (!nextShiftId) throw new HttpsError('failed-precondition', 'No se pudo asignar un número de turno libre.')
 
     const expectedCashCents = Number(shift.expectedCashCents) || 0
-    const differenceCents = receivedCashCents - expectedCashCents
+    const carriedCashCents = receivedCashCents ?? expectedCashCents
+    const differenceCents = counted ? receivedCashCents - expectedCashCents : null
     const handoverNumber = `CAMBIO-${branchCode}-${currentYear}-${crypto.createHash('sha256').update(handoverId).digest('hex').slice(0, 8).toUpperCase()}`
     const handover = {
       id: handoverId, handoverNumber, idempotencyFingerprint: fingerprint,
@@ -2045,7 +2047,7 @@ export const handoverCashShift = onCall({ cors: true }, async (request) => {
       outgoingOperatorUid: shift.operatorUid, outgoingOperatorName: shift.operatorName || 'Operador',
       incomingOperatorUid, incomingOperatorName: incomingProfile.fullName || 'Operador',
       initiatedByUid: callerUid, initiatedByName: currentCaller.fullName || 'Operador',
-      expectedCashCents, receivedCashCents, differenceCents, notes,
+      expectedCashCents, receivedCashCents, carriedCashCents, differenceCents, notes,
       timestampIso: nowIso, incomingConfirmedAtIso: nowIso, status: 'completed',
       createdAt: FieldValue.serverTimestamp(),
     }
@@ -2053,25 +2055,25 @@ export const handoverCashShift = onCall({ cors: true }, async (request) => {
       id: nextShiftId, shiftNumber: nextShiftId, branchId, cashboxSessionId: sessionId,
       operatorUid: incomingOperatorUid, operatorName: incomingProfile.fullName || 'Operador',
       openedAt: nowIso, openedAtServer: FieldValue.serverTimestamp(),
-      initialCashCents: receivedCashCents, initialCashBreakdown: receivedCashBreakdown,
+      initialCashCents: carriedCashCents, initialCashBreakdown: receivedCashBreakdown,
       status: 'open', closedByUid: null, closedByName: null, closedAt: null,
       notes: `Recibido mediante ${handoverNumber}`, closingNotes: null,
-      expectedCashCents: receivedCashCents, actualCashCents: null, differenceCents: null, differenceStatus: null,
+      expectedCashCents: carriedCashCents, actualCashCents: null, differenceCents: null, differenceStatus: null,
       receivedFromShiftId: shiftId, receivedFromOperatorUid: shift.operatorUid,
       receivedFromOperatorName: shift.operatorName || 'Operador', handoverId,
       breakdown: {
-        initialCashCents: receivedCashCents, cashIncomeCents: 0, qrIncomeCents: 0,
+        initialCashCents: carriedCashCents, cashIncomeCents: 0, qrIncomeCents: 0,
         transferIncomeCents: 0, totalIncomeCents: 0, shipmentsIncomeCents: 0,
         codIncomeCents: 0, contributionsIncomeCents: 0, monthlyFeesIncomeCents: 0,
         otherIncomeCents: 0, expensesCents: 0, refundsCents: 0, pendingIncomeCents: 0,
-        netCashCents: receivedCashCents,
+        netCashCents: carriedCashCents,
       },
       movementsCount: 0, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     }
     const outgoingUpdate = {
       cashboxSessionId: sessionId, status: 'handed_over', closedAt: nowIso,
       actualCashCents: receivedCashCents, actualCashBreakdown: receivedCashBreakdown,
-      differenceCents, differenceStatus: differenceCents === 0 ? 'conforme' : differenceCents > 0 ? 'sobrante' : 'faltante',
+      differenceCents, differenceStatus: !counted ? null : differenceCents === 0 ? 'conforme' : differenceCents > 0 ? 'sobrante' : 'faltante',
       closingNotes: notes, handoverId, handedOverToUid: incomingOperatorUid,
       handedOverToName: incomingProfile.fullName || 'Operador', closedByUid: callerUid,
       closedByName: currentCaller.fullName || 'Operador', updatedAt: FieldValue.serverTimestamp(),
@@ -2104,7 +2106,7 @@ export const handoverCashShift = onCall({ cors: true }, async (request) => {
       entityType: 'cash_shift_handover', entityId: handoverId, action: 'CASH_SHIFT_HANDED_OVER',
       performedByUid: callerUid, performedByName: currentCaller.fullName || 'Operador',
       outgoingOperatorUid: shift.operatorUid, incomingOperatorUid, branchId,
-      expectedCashCents, receivedCashCents, differenceCents,
+      expectedCashCents, receivedCashCents, carriedCashCents, differenceCents,
       timestamp: FieldValue.serverTimestamp(), timestampIso: nowIso,
     })
     return { success: true, replayed: false, handover: { ...handover, createdAt: nowIso }, incomingShift: { ...incomingShift, openedAtServer: nowIso, createdAt: nowIso, updatedAt: nowIso } }
@@ -2278,8 +2280,8 @@ export const closeCashShift = onCall({ cors: true }, async (request) => {
           expenseCents: Number(turn.breakdown?.expensesCents) || 0,
           expectedCashCents: Number(turn.expectedCashCents) || 0,
           countedCashCents: doc.id === shiftId ? actualCashCents : (turn.actualCashCents ?? null),
-          deliveredCashCents: handover ? Number(handover.receivedCashCents) || 0 : (doc.id === shiftId ? actualCashCents : null),
-          differenceCents: handover ? Number(handover.differenceCents) || 0 : (doc.id === shiftId ? differenceCents : (turn.differenceCents ?? null)),
+          deliveredCashCents: handover ? (handover.carriedCashCents ?? handover.receivedCashCents) : (doc.id === shiftId ? actualCashCents : null),
+          differenceCents: handover ? handover.differenceCents : (doc.id === shiftId ? differenceCents : (turn.differenceCents ?? null)),
           notes: doc.id === shiftId ? notes : (turn.closingNotes || turn.notes || ''),
           receivedByUid: handover?.incomingOperatorUid || null,
           receivedByName: handover?.incomingOperatorName || null,
@@ -5357,12 +5359,13 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
   }
 
   const rawSig = signatureDataUrl || signatureUrl
-  if (!rawSig || typeof rawSig !== 'string' || rawSig.trim().length < 10) {
+  const paper = request.data.paperReceiptConfirmed === true
+  if (!paper && (!rawSig || typeof rawSig !== 'string' || rawSig.trim().length < 10)) {
     throw new HttpsError('invalid-argument', 'La firma digital es obligatoria para certificar la entrega conforme.')
   }
 
   // 1. Guardar o verificar firma en Firebase Storage (previo a transacción)
-  const sigResult = await processAndSaveSignatureToStorage(shipmentId, rawSig, callerUid)
+  const sigResult = paper ? { metadata: { storagePath: null }, isNewUpload: false } : await processAndSaveSignatureToStorage(shipmentId, rawSig, callerUid)
 
   try {
     return await db.runTransaction(async (transaction) => {
@@ -5377,6 +5380,39 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
 
       if (sData.status === 'delivered') {
         throw new HttpsError('failed-precondition', 'La encomienda ya fue entregada previamente.')
+      }
+
+      if (!hasOperationalRole(currentOperator, allowedRoles) || currentOperator.role !== callerData.role) {
+        throw new HttpsError('permission-denied', 'Su permiso de entrega cambió.')
+      }
+      let routeManifest = null
+      let routeComplete = false
+      let notification = null
+      if (paper) {
+        if (isDriver || (!isOperationalAdmin(currentOperator) && currentOperator.primaryBranchId !== sData.destinationBranchId &&
+            !currentOperator.allowedBranchIds?.includes(sData.destinationBranchId))) {
+          throw new HttpsError('permission-denied', 'Solo la oficina de destino puede registrar la copia firmada.')
+        }
+        if (sData.deliveryType !== 'home' || !['received', 'pending_dispatch', 'dispatched', 'in_transit'].includes(sData.status) ||
+            !(sData.assignedVehicle?.driverId || sData.assignedVehicle?.driverUid || sData.transportAssignment?.driverId)) {
+          throw new HttpsError('failed-precondition', 'Se requiere una guía a domicilio con conductor asignado, pendiente de entrega directa.')
+        }
+        if (recipientRelationship !== 'titular' && !authorizationNote.trim()) throw new HttpsError('invalid-argument', 'Registre la autorización del tercero.')
+        if (sData.paymentStatus !== 'paid' && (sData.paymentTiming !== 'destination_cod' ||
+            request.data.paymentReceived !== true || !['cash','qr','transfer'].includes(paymentMethod))) {
+          throw new HttpsError('failed-precondition', 'Verifique primero la recepción del dinero en destino.')
+        }
+        notification = await transaction.get(db.collection('shipment_notifications').doc(sData.trackingCode || shipmentId))
+        if (sData.manifestId) {
+          routeManifest = await transaction.get(db.collection('manifests').doc(sData.manifestId))
+          const route = routeManifest.data()
+          if (!route?.shipmentIds?.includes(shipmentId) || route.destinationBranchId !== sData.destinationBranchId ||
+              route.originBranchId !== sData.originBranchId || !['dispatched','in_transit'].includes(route.status)) {
+            throw new HttpsError('failed-precondition', 'Revise la ruta y el estado del manifiesto.')
+          }
+          const siblings = await Promise.all(route.shipmentIds.filter(id => id !== shipmentId).map(id => transaction.get(db.collection('shipments').doc(id))))
+          routeComplete = siblings.every(doc => ['received_at_dest','stored','delivered','cancelled','returned','ready_for_pickup','in_delivery'].includes(doc.data()?.status))
+        }
       }
 
       // Validar asignación de conductor si es entrega en ruta
@@ -5415,7 +5451,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
           }
         }
         const counterDeliverable = ['received_at_dest', 'stored', 'in_delivery', 'ready_for_pickup']
-        if (!counterDeliverable.includes(sData.status)) {
+        if (!paper && !counterDeliverable.includes(sData.status)) {
           throw new HttpsError('failed-precondition', `No se puede entregar una encomienda en estado '${sData.status}'. Debe haber sido recibida formalmente en destino.`)
         }
       }
@@ -5528,7 +5564,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
           targetShiftId = lockDoc.data().shiftId
           const shiftRef = db.collection('cash_shifts').doc(targetShiftId)
           const shiftDoc = await transaction.get(shiftRef)
-          if (!shiftDoc.exists || shiftDoc.data().status !== 'open') {
+          if (!shiftDoc.exists || shiftDoc.data().status !== 'open' || shiftDoc.data().branchId !== sData.destinationBranchId || shiftDoc.data().operatorUid !== callerUid) {
             throw new HttpsError('failed-precondition', 'El turno de caja activo no es válido o ya fue cerrado.')
           }
 
@@ -5595,13 +5631,13 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
         deliveredByUid: callerUid,
         deliveredByName: callerData.fullName || 'Operador',
         deliveredByRole: callerData.role,
-        deliveryChannel: isDriver ? 'route_delivery' : 'agency_counter',
+        deliveryChannel: paper ? 'home_paper' : isDriver ? 'route_delivery' : 'agency_counter',
         receivedByName: receivedByName.trim(),
         receivedByDocType,
         receivedByDocNumber: receivedByDocNumber.trim(),
         recipientRelationship,
         authorizationNote: authorizationNote.trim(),
-        signature: sigResult.metadata,
+        ...(paper ? { paperReceiptConfirmed: true, driverName: sData.assignedVehicle?.driverName || sData.transportAssignment?.driverName || null } : { signature: sigResult.metadata }),
         signatureUrl: sigResult.metadata.storagePath || null,
         photoEvidenceUrl,
         branchId: isDriver ? null : sData.destinationBranchId,
@@ -5641,6 +5677,11 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
         }
       }
 
+      if (notification?.exists) transaction.update(notification.ref, { status: 'delivered', updatedAt: now })
+      if (routeManifest) transaction.update(routeManifest.ref, {
+        homeDeliveredShipmentIds: FieldValue.arrayUnion(shipmentId), updatedAt: now,
+        ...(routeComplete ? { status: 'received', reconciledViaHomeDelivery: true, receivedAt: now, receivedAtIso: nowIso } : {}),
+      })
       transaction.update(shipmentRef, updatePayload)
 
       // status_logs
@@ -5650,7 +5691,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
         operatorUid: callerUid,
         operatorName: callerData.fullName || 'Operador',
         branchId: isDriver ? (sData.destinationBranchId || 'ruta') : sData.destinationBranchId,
-        note: `Entregado conforme a ${receivedByName.trim()} (${recipientRelationship}, ${receivedByDocType}: ${receivedByDocNumber.trim()}) vía ${isDriver ? 'conductor en ruta' : 'ventanilla'}${paymentCollected ? (isDriver ? ' — Cobro en ruta bajo custodia' : ' — Cobro COD en caja') : ''}.`,
+        note: `Entregado conforme a ${receivedByName.trim()} (${recipientRelationship}, ${receivedByDocType}: ${receivedByDocNumber.trim()}) vía ${paper ? 'domicilio con copia firmada' : isDriver ? 'conductor en ruta' : 'ventanilla'}${paymentCollected ? (isDriver ? ' — Cobro en ruta bajo custodia' : ' — Cobro COD en caja') : ''}.`,
         createdAt: now,
         createdAtIso: nowIso,
       })
@@ -5668,7 +5709,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
           receivedByName: receivedByName.trim(),
           receivedByDocNumber: receivedByDocNumber.trim(),
           recipientRelationship,
-          deliveryChannel: isDriver ? 'route_delivery' : 'agency_counter',
+          deliveryChannel: paper ? 'home_paper' : isDriver ? 'route_delivery' : 'agency_counter',
           paymentCollected,
           paymentMethod: paymentCollected ? paymentMethod : null,
           collectedByDriver: isDriver && paymentCollected,
@@ -5683,7 +5724,7 @@ export const deliverShipment = onCall({ cors: true }, async (request) => {
         trackingCode: sData.trackingCode,
         status: 'delivered',
         deliveredAtIso: nowIso,
-        deliveryChannel: isDriver ? 'route_delivery' : 'agency_counter',
+        deliveryChannel: paper ? 'home_paper' : isDriver ? 'route_delivery' : 'agency_counter',
         paymentCollected,
         deliveryRecord,
       }

@@ -169,7 +169,7 @@ export interface ParcelCustomer {
 
 export interface ParcelItem {
   description: string
-  category: 'general' | 'documents' | 'electronics' | 'clothing' | 'fragile' | 'perishable' | 'parts' | 'other'
+  category: 'general' | 'bundle' | 'jewelry' | 'envelope' | 'box' | 'food' | 'documents' | 'electronics' | 'clothing' | 'fragile' | 'perishable' | 'parts' | 'other'
   quantity: number
   packaging: 'caja' | 'sobre' | 'bolsa' | 'paquete' | 'fardo' | 'bidon' | 'otro'
   weightKg?: number
@@ -236,7 +236,8 @@ export interface ParcelDeliveryRecord {
   deliveredByUid: string
   deliveredByName: string
   deliveredByRole?: string
-  deliveryChannel?: 'agency_counter' | 'route_delivery'
+  deliveryChannel?: 'agency_counter' | 'route_delivery' | 'home_paper'
+  paperReceiptConfirmed?: boolean
   receivedByName: string
   receivedByDocType?: string
   receivedByDocNumber?: string
@@ -481,9 +482,10 @@ export interface CashShiftHandover {
   incomingOperatorName: string
   initiatedByUid: string
   initiatedByName: string
-  receivedCashCents: number
+  receivedCashCents: number | null
+  carriedCashCents?: number
   expectedCashCents: number
-  differenceCents: number
+  differenceCents: number | null
   notes: string
   timestampIso: string
   incomingConfirmedAtIso: string

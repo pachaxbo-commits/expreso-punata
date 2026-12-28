@@ -308,6 +308,20 @@ test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afilia
   assert.equal(g2.shipment.sender.phone, '')
   assert.equal(g2.shipment.recipient.phone, '')
 
+  const paperDelivery = { receivedByName: 'Cliente Prueba', receivedByDocNumber: '7654321', paperReceiptConfirmed: true }
+  const confirmPaper = (uid, shipmentId, extra = {}) => deliverShipment.run(req(uid, { ...paperDelivery, shipmentId, ...extra }))
+  await assert.rejects(confirmPaper('sec-cbb-1', g1.trackingCode), /domicilio/)
+  await assert.rejects(confirmPaper('sec-cbb-1', g2.trackingCode), /destino/)
+  await assert.rejects(confirmPaper('sec-pun-1', g2.trackingCode), /dinero/)
+  const homeRef = db.collection('shipments').doc('home-paid')
+  await homeRef.set({ ...g2.shipment, id: homeRef.id, trackingCode: homeRef.id, paymentStatus: 'paid', paymentTiming: 'origin_paid' })
+  const home = await confirmPaper('sec-pun-1', homeRef.id)
+  assert.equal(home.paymentCollected, false)
+  assert.equal(home.deliveryRecord.deliveryChannel, 'home_paper')
+  assert.equal(home.deliveryRecord.signatureUrl, null)
+  await assert.rejects(confirmPaper('sec-pun-1', homeRef.id), /ya fue entregada/)
+  await homeRef.delete()
+
   // Origen NO puede marcar RECIBIDO
   await assert.rejects(
     () => receiveShipmentAtDestination.run(req('sec-pun-1', { shipmentId: g1.trackingCode, receivedPackages: 2 })),

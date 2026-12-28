@@ -15,7 +15,7 @@ export const CashShiftHandoverModal: React.FC<CashShiftHandoverModalProps> = ({ 
   const [operators, setOperators] = useState<CashHandoverOperator[]>([])
   const [selectedUid, setSelectedUid] = useState('')
   const [password, setPassword] = useState('')
-  const [cashInput, setCashInput] = useState(((shift.expectedCashCents || 0) / 100).toFixed(2))
+  const [cashInput, setCashInput] = useState('')
   const [notes, setNotes] = useState('')
   const [isLoadingOperators, setIsLoadingOperators] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -32,15 +32,15 @@ export const CashShiftHandoverModal: React.FC<CashShiftHandoverModalProps> = ({ 
   }, [branchId])
 
   const selectedOperator = useMemo(() => operators.find((operator) => operator.uid === selectedUid), [operators, selectedUid])
-  const receivedCashCents = parseBobToCents(cashInput) ?? -1
-  const differenceCents = receivedCashCents - (shift.expectedCashCents || 0)
+  const receivedCashCents = cashInput.trim() ? (parseBobToCents(cashInput) ?? -1) : null
+  const differenceCents = (receivedCashCents ?? 0) - (shift.expectedCashCents || 0)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     setError('')
     setAuthError('')
     if (!selectedOperator) { setError('Selecciona al operador que recibirá la Caja.'); return }
-    if (!Number.isSafeInteger(receivedCashCents) || receivedCashCents < 0) { setError('Ingresa un efectivo contado válido.'); return }
+    if (receivedCashCents !== null && (!Number.isSafeInteger(receivedCashCents) || receivedCashCents < 0)) { setError('Ingresa un efectivo contado válido.'); return }
     if (!password) { setAuthError('El operador entrante debe confirmar con su contraseña.'); return }
     setIsSubmitting(true)
     try {
@@ -95,9 +95,9 @@ export const CashShiftHandoverModal: React.FC<CashShiftHandoverModalProps> = ({ 
           </label>
 
           <label className="block">
-            <span className="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-800"><Banknote className="h-4 w-4 text-emerald-700" /> Efectivo contado y recibido (Bs)</span>
-            <input required inputMode="decimal" value={cashInput} onChange={(event) => setCashInput(event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-3 text-lg font-extrabold text-slate-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20" />
-            <span className={`mt-1 block text-xs font-semibold ${differenceCents === 0 ? 'text-emerald-700' : 'text-amber-700'}`}>Esperado {formatCurrencyBob(shift.expectedCashCents || 0, true)} · Diferencia {formatCurrencyBob(differenceCents, true)}</span>
+            <span className="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-800"><Banknote className="h-4 w-4 text-emerald-700" /> Efectivo contado (Bs, opcional)</span>
+            <input placeholder="Sin conteo" inputMode="decimal" value={cashInput} onChange={(event) => setCashInput(event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-3 text-lg font-extrabold text-slate-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20" />
+            <span className={`mt-1 block text-xs font-semibold ${differenceCents === 0 ? 'text-emerald-700' : 'text-amber-700'}`}>Esperado {formatCurrencyBob(shift.expectedCashCents || 0, true)} · {receivedCashCents === null ? 'Sin conteo se traspasa el saldo del sistema.' : 'Diferencia ' + formatCurrencyBob(differenceCents, true)}</span>
           </label>
 
           <label className="block">
@@ -107,7 +107,7 @@ export const CashShiftHandoverModal: React.FC<CashShiftHandoverModalProps> = ({ 
 
           <section className="rounded-xl border border-amber-200 bg-amber-50 p-3">
             <h3 className="flex items-center gap-2 text-sm font-extrabold text-amber-950"><ShieldCheck className="h-4 w-4" /> Confirmación individual del responsable entrante</h3>
-            <p className="mt-1 text-xs text-amber-900">El nuevo operador debe autenticarse con su propia cuenta. Su contraseña solo se usa para confirmar el inicio de sesión.</p>
+            <p className="mt-1 text-xs text-amber-900">El nuevo operador debe autenticarse con su propia cuenta. Después del cambio, cierre la sesión saliente y entre con la nueva cuenta.</p>
             <label className="mt-3 block"><span className="mb-1 block text-xs font-bold text-amber-950">Contraseña de {selectedOperator?.fullName || 'operador entrante'}</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/30" /></label>
           </section>
 

@@ -29,10 +29,10 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
 
   const branchName = shift.branchId === 'punata' ? 'Agencia Punata' : 'Agencia Cochabamba'
   const diffCents = shift.differenceCents || 0
-  const diffStatus = shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
+  const diffStatus = shift.differenceCents == null ? 'sin verificar' : shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
 
   useEffect(() => {
-    const qrData = `EXPRESO PUNATA\nTurno: ${shift.shiftNumber || shift.id}\nSucursal: ${shift.branchId}\nOperador: ${shift.operatorName}\nEsperado: ${formatCurrencyBob(shift.expectedCashCents || 0)}\nContado: ${formatCurrencyBob(shift.actualCashCents || 0)}\nEstado: ${diffStatus.toUpperCase()}`
+    const qrData = `EXPRESO PUNATA\nTurno: ${shift.shiftNumber || shift.id}\nSucursal: ${shift.branchId}\nOperador: ${shift.operatorName}\nEsperado: ${formatCurrencyBob(shift.expectedCashCents || 0)}\nContado: ${shift.actualCashCents == null ? 'Sin conteo' : formatCurrencyBob(shift.actualCashCents)}\nEstado: ${diffStatus.toUpperCase()}`
     QRCode.toDataURL(qrData, { width: 140, margin: 0 })
       .then(setQrUrl)
       .catch((err) => console.error('Error al generar QR:', err))
@@ -253,7 +253,7 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
                   )}
                   <span>DIFERENCIA ({diffStatus.toUpperCase()}):</span>
                 </div>
-                <span>{formatCurrencyBob(diffCents, true)}</span>
+                <span>{shift.differenceCents == null ? 'Sin conteo' : formatCurrencyBob(diffCents, true)}</span>
               </div>
 
               {shift.closingNotes && (

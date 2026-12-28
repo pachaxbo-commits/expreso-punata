@@ -154,6 +154,10 @@ export class PrintEngineService {
           }
         }
       }
+      const homeGuide = doc.documentType === 'shipment_guide' && doc.metadata?.deliveryType === 'Entrega a domicilio'
+      if (homeGuide && !options.documentTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
+        options.documentTemplate = { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat }
+      }
       const outputPaperFormat = options.documentTemplate?.paperFormat || options.ticketTemplate?.paperFormat || paperFormat
       options.includeLogo = shouldIncludeDocumentLogo(
         effectivePrinter.capabilities.supportsLogo,
@@ -171,10 +175,14 @@ export class PrintEngineService {
           const template = options.documentTemplate || { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat: paperFormat === '58mm' ? '58mm' : '80mm' as const }
           const printOptions = { ...options, documentTemplate: template }
           result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 0 })
-          if (result.success && (guideCopies === 2 || (guideCopies === undefined && template.secondCopyEnabled))) {
+          if (result.success && (homeGuide || guideCopies === 2 || (guideCopies === undefined && template.secondCopyEnabled))) {
             result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 1 })
             if (result.success) result.message = 'Chrome recibió los trabajos de cliente y agencia. Compruebe las dos copias en la impresora.'
             else result.message = 'El flujo de cliente terminó. Copia de agencia sin confirmar. ' + result.message
+            if (result.success && homeGuide) {
+              result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 2 })
+              result.message = result.success ? 'Chrome recibió las tres copias. Entregue la última al chofer para la firma.' : 'Falta confirmar la copia para firma. ' + result.message
+            }
           }
         }
         else result = await printViaBrowserDialog(documentWithPresentation, options.documentTemplate?.paperFormat || options.ticketTemplate?.paperFormat || paperFormat, options)
@@ -447,6 +455,7 @@ export class PrintEngineService {
         vehicle: assignedTransport ? `Móvil ${assignedTransport.mobileNumber} · ${assignedTransport.vehiclePlate}` : '',
         swornDeclarationText: 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.',
         deliveryType: shipment.deliveryType === 'home' ? 'Entrega a domicilio' : shipment.deliveryType === 'direct_driver' ? 'Entrega por conductor' : 'Recojo en agencia',
+        deliveryAddress: shipment.deliveryAddress,
         shipmentStatus: shipment.status,
       },
       financials: {
@@ -475,6 +484,7 @@ export class PrintEngineService {
         signatureDataUrl: signatureUrl || shipment.deliveryRecord?.signatureDataUrl,
       },
       footerNotes: [
+        ...(isDeliveryProof && shipment.deliveryRecord?.paperReceiptConfirmed ? ['Entrega a domicilio. Firma en copia física en la agencia de destino.'] : []),
         'Conserve este comprobante para cualquier consulta sobre su envío.',
       ],
     }
@@ -579,7 +589,7 @@ export class PrintEngineService {
         initialCashBob: (shift.initialCashCents || 0) / 100,
         expectedCashBob: (shift.expectedCashCents || 0) / 100,
         countedCashBob: shift.actualCashCents !== undefined && shift.actualCashCents !== null ? shift.actualCashCents / 100 : undefined,
-        differenceBob: shift.differenceCents !== undefined && shift.differenceCents !== null ? shift.differenceCents / 100 : 0,
+        differenceBob: shift.differenceCents !== undefined && shift.differenceCents !== null ? shift.differenceCents / 100 : undefined,
         paymentConditionLabel: 'ARQUEO Y CONCILIACIÓN DE CAJA',
       },
       logoUrl: EXPRESO_PUNATA_LOGO_THERMAL_PATH,
@@ -628,12 +638,12 @@ export class PrintEngineService {
       operatorName: handover.initiatedByName,
       financials: {
         subtotalBob: handover.expectedCashCents / 100,
-        totalBob: handover.receivedCashCents / 100,
-        amountCents: handover.receivedCashCents,
+        totalBob: (handover.receivedCashCents ?? handover.expectedCashCents) / 100,
+        amountCents: handover.receivedCashCents ?? handover.expectedCashCents,
         initialCashBob: handover.expectedCashCents / 100,
         expectedCashBob: handover.expectedCashCents / 100,
-        countedCashBob: handover.receivedCashCents / 100,
-        differenceBob: handover.differenceCents / 100,
+        countedCashBob: handover.receivedCashCents == null ? undefined : handover.receivedCashCents / 100,
+        differenceBob: handover.differenceCents == null ? undefined : handover.differenceCents / 100,
         paymentConditionLabel: 'TRASPASO DE RESPONSABILIDAD — NO ES INGRESO NI EGRESO',
       },
       items: [
@@ -641,7 +651,7 @@ export class PrintEngineService {
         { description: `Turno entrante: ${handover.incomingOperatorName} (${handover.incomingShiftId})`, quantity: 1 },
         { description: `Responsable que registró: ${handover.initiatedByName}`, quantity: 1 },
         { description: `Fecha y hora: ${new Date(handover.timestampIso).toLocaleString('es-BO')}`, quantity: 1 },
-        { description: `Efectivo esperado ${formatCurrencyBob(handover.expectedCashCents, true)} · efectivo recibido ${formatCurrencyBob(handover.receivedCashCents, true)} · diferencia ${formatCurrencyBob(handover.differenceCents, true)}`, quantity: 1 },
+        { description: handover.receivedCashCents == null || handover.differenceCents == null ? `Sin conteo · saldo trasladado ${formatCurrencyBob(handover.expectedCashCents, true)} · diferencia sin verificar` : `Efectivo esperado ${formatCurrencyBob(handover.expectedCashCents, true)} · efectivo recibido ${formatCurrencyBob(handover.receivedCashCents, true)} · diferencia ${formatCurrencyBob(handover.differenceCents, true)}`, quantity: 1 },
       ],
       signatures: { operatorSignatureName: handover.outgoingOperatorName, clientSignatureName: handover.incomingOperatorName },
       footerNotes: [handover.notes ? `Observaciones: ${handover.notes}` : 'Traspaso de Caja confirmado por el operador entrante.'],

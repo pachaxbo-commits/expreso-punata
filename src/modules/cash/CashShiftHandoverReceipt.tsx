@@ -34,7 +34,7 @@ export const CashShiftHandoverReceipt: React.FC<{ handover: CashShiftHandover; o
             <p className="text-center">{handover.handoverNumber}</p>
             <hr className="my-2 border-dashed border-slate-400" />
             <p><b>Sucursal:</b> {handover.branchId}</p>
-            <p><b>Fecha y hora:</b> {new Date(handover.timestampIso).toLocaleString('es-BO')}</p>
+            <p><b>Fecha y hora:</b> {new Date(handover.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}</p>
             <p><b>Responsable saliente:</b> {handover.outgoingOperatorName}</p>
             <p><b>Turno saliente:</b> {handover.outgoingShiftId}</p>
             <p><b>Responsable entrante:</b> {handover.incomingOperatorName}</p>
@@ -42,8 +42,8 @@ export const CashShiftHandoverReceipt: React.FC<{ handover: CashShiftHandover; o
             <p><b>Registró:</b> {handover.initiatedByName}</p>
             <hr className="my-2 border-dashed border-slate-400" />
             <p><b>Efectivo esperado:</b> {formatCurrencyBob(handover.expectedCashCents, true)}</p>
-            <p><b>Efectivo recibido:</b> {formatCurrencyBob(handover.receivedCashCents, true)}</p>
-            <p className="font-black"><b>Diferencia:</b> {formatCurrencyBob(handover.differenceCents, true)}</p>
+            <p><b>Efectivo recibido:</b> {handover.receivedCashCents == null ? 'Sin conteo' : formatCurrencyBob(handover.receivedCashCents, true)}</p>
+            <p className="font-black"><b>Diferencia:</b> {handover.differenceCents == null ? 'Sin verificar' : formatCurrencyBob(handover.differenceCents, true)}</p>
             {handover.notes && <p className="mt-2"><b>Observaciones:</b> {handover.notes}</p>}
             <hr className="my-2 border-dashed border-slate-400" />
             <p className="text-center font-bold">La transferencia de efectivo entre turnos no es un ingreso ni un egreso.</p>

@@ -5,7 +5,7 @@ import {
   resolvePaymentConditionLabel,
 } from '../../types/printing.ts'
 import { readableError } from '../../utils/readableError.ts'
-import { templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
+import { homeReceiptLines, templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
 
 /**
  * Constructor de comandos ESC/POS para impresoras térmicas (58mm y 80mm).
@@ -348,7 +348,8 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
   const width = paperFormat === '58mm' ? 32 : 44
   const builder = new EscPosBuilder()
   if (options.kickDrawer) builder.kickDrawer()
-  const copies = template.secondCopyEnabled ? template.copies : [template.copies[0]]
+  const proof = homeReceiptLines(doc)
+  const copies = proof.length || template.secondCopyEnabled ? template.copies : [template.copies[0]]
   copies.forEach((copy, index) => {
     builder.align('center').bold(true).doubleSize(true).line(doc.companyName || 'EXPRESO PUNATA').doubleSize(false).bold(false)
     if (doc.branchName) builder.line(doc.branchName)
@@ -377,6 +378,12 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
       if (template.cutBetweenCopies === 'page_break') builder.cut(template.cutPreference)
     }
   })
+  if (proof.length) {
+    builder.feed(3)
+    if (template.cutBetweenCopies === 'page_break') builder.cut(template.cutPreference)
+    builder.align('center').bold(false)
+    for (const line of proof) builder.line(line || ' ')
+  }
   if (template.cutAtEnd === 'driver' && options.cutPaper !== false) builder.feed(3).cut(template.cutPreference)
   else builder.feed(2)
   return builder

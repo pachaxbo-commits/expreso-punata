@@ -365,7 +365,9 @@ export interface DeliverShipmentInput {
   receivedByDocNumber: string
   recipientRelationship?: 'titular' | 'familiar' | 'apoderado' | 'empleado' | 'otro'
   authorizationNote?: string
-  signatureDataUrl: string
+  signatureDataUrl?: string
+  paperReceiptConfirmed?: boolean
+  paymentReceived?: boolean
   photoEvidenceUrl?: string | null
   paymentMethod?: 'cash' | 'qr' | 'transfer'
 }

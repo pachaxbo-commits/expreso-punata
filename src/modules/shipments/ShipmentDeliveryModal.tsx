@@ -55,6 +55,10 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
   // Canvas de firma digital
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [isDrawing, setIsDrawing] = useState(false)
+  const [paperSigned, setPaperSigned] = useState(false)
+  const [moneyReceived, setMoneyReceived] = useState(false)
+  const directHome = currentUser?.role !== 'conductor' && !onDemoDelivery && selectedShipment?.deliveryType === 'home' &&
+    ['received', 'pending_dispatch', 'dispatched', 'in_transit'].includes(selectedShipment.status)
   const [hasSignature, setHasSignature] = useState(false)
 
   // Estado de procesamiento y éxito
@@ -112,6 +116,12 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
 
   // Sincronizar initialShipment cuando se abre el modal
   useEffect(() => {
+    setPaperSigned(false)
+    setMoneyReceived(false)
+    setPaymentMethod('cash')
+    setRecipientRelationship('titular')
+    setAuthorizationNote('')
+    setSavedSignatureDataUrl('')
     if (initialShipment) {
       setSelectedShipment(initialShipment)
       setReceivedByName(initialShipment.recipient?.name || '')
@@ -187,12 +197,13 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
       return
     }
 
-    if (!hasSignature || !canvasRef.current) {
+    if (directHome && (!paperSigned || (isCodPending && !moneyReceived))) return
+    if (!directHome && (!hasSignature || !canvasRef.current)) {
       setErrorMessage('La firma digital manuscrita en el recuadro es obligatoria para la entrega.')
       return
     }
 
-    const signatureDataUrl = canvasRef.current.toDataURL('image/png')
+    const signatureDataUrl = directHome ? '' : canvasRef.current!.toDataURL('image/png')
 
     if (onDemoDelivery) {
       onDemoDelivery(selectedShipment.id, {
@@ -216,7 +227,7 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
         receivedByDocNumber: receivedByDocNumber.trim(),
         recipientRelationship,
         authorizationNote: authorizationNote.trim(),
-        signatureDataUrl,
+        ...(directHome ? { paperReceiptConfirmed: paperSigned, paymentReceived: moneyReceived } : { signatureDataUrl }),
         paymentMethod: isCodPending ? paymentMethod : undefined,
       })
 
@@ -285,7 +296,7 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
               <p className="text-xs text-emerald-100">
                 {isDriver
                   ? 'Entrega en trayecto • Verificación, firma digital y custodia de fondos'
-                  : `Agencia ${currentBranch.name} • Verificación de identidad y firma manuscrita`}
+                  : directHome ? 'Entrega a domicilio con copia firmada' : `Agencia ${currentBranch.name} • Verificación de identidad y firma manuscrita`}
               </p>
             </div>
           </div>
@@ -586,7 +597,11 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
                   </div>
                 )}
 
-                {/* 3. Canvas de Firma Digital Manuscrita */}
+                {directHome ? <div className="space-y-3 rounded-xl bg-amber-50 p-3 text-sm">
+                  <p>Transcriba el nombre y documento de quien recibió. Conserve la tercera copia con la guía.</p>
+                  <label className="flex gap-2"><input type="checkbox" checked={paperSigned} onChange={e => setPaperSigned(e.target.checked)} /> Tengo la copia firmada del destinatario o de la persona autorizada.</label>
+                  {isCodPending && <label className="flex gap-2"><input type="checkbox" checked={moneyReceived} onChange={e => setMoneyReceived(e.target.checked)} /> Confirmo que la agencia recibió el importe completo por el medio seleccionado.</label>}
+                </div> : (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1.5">
@@ -618,7 +633,7 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
                   <p className="text-[10px] text-slate-400 italic">
                     El receptor debe firmar directamente con el dedo o puntero sobre la pantalla táctil o con el ratón.
                   </p>
-                </div>
+                </div>)}
               </div>
             )}
 
@@ -636,9 +651,9 @@ export const ShipmentDeliveryModal: React.FC<ShipmentDeliveryModalProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmDelivery}
-                  disabled={loading || !hasSignature}
+                  disabled={loading || (directHome ? !paperSigned || Boolean(isCodPending && !moneyReceived) : !hasSignature)}
                   className={`px-5 py-2.5 text-xs font-bold rounded-xl shadow-md flex items-center gap-2 transition ${
-                    loading || !hasSignature
+                    loading || (directHome ? !paperSigned || Boolean(isCodPending && !moneyReceived) : !hasSignature)
                       ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
                       : isCodPending
                       ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold'

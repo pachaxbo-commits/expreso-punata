@@ -87,6 +87,12 @@ const DEMO_TRANSPORT_OPTIONS: TransportPairOption[] = [
   },
 ]
 
+const parcelLabels: Record<ParcelItem['category'], string> = {
+  bundle: 'Bulto', jewelry: 'Bisutería', envelope: 'Sobre', box: 'Caja', food: 'Alimentos',
+  documents: 'Documentos', clothing: 'Ropa', electronics: 'Electrónica', parts: 'Repuestos',
+  fragile: 'Frágil', perishable: 'Perecedero', general: 'Encomienda general', other: 'Otro',
+}
+
 export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   isOpen,
   onClose,
@@ -125,8 +131,8 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
       setDeliveryAddress('')
       setItems([
         {
-          description: 'Encomienda general',
-          category: 'general',
+          description: '',
+          category: 'bundle',
           quantity: 1,
           packaging: 'paquete',
           weightKg: 2,
@@ -184,8 +190,8 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   // Paso 2: Carga, Móvil y Pago
   const [items, setItems] = useState<ParcelItem[]>([
     {
-      description: 'Encomienda general',
-      category: 'general',
+      description: '',
+      category: 'bundle',
       quantity: 1,
       packaging: 'paquete',
       weightKg: 2,
@@ -335,8 +341,8 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     }
 
     if (targetStep === 2) {
-      if (items.length === 0 || items.some((it) => it.description.trim().length < 2 || Number(it.quantity) < 1)) {
-        errors.items = 'Completa la descripción y cantidad válida (mínimo 1) de cada bulto.'
+      if (items.length === 0 || items.some((it) => Number(it.quantity) < 1)) {
+        errors.items = 'Ingrese al menos una unidad por bulto.'
       }
       if (effectiveFinalAmountCents < 0) {
         errors.price = customPriceError || 'Ingresa el precio acordado de la encomienda.'
@@ -375,7 +381,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
       ...prev,
       {
         description: '',
-        category: 'general',
+        category: 'bundle',
         quantity: 1,
         packaging: 'paquete',
         weightKg: 1,
@@ -462,7 +468,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
         driverId: selectedTransport.driverId,
         items: items.map((it) => ({
           ...it,
-          description: it.description.trim(),
+          description: [parcelLabels[it.category], it.description.trim()].filter(Boolean).join(' · '),
           quantity: Number(it.quantity) || 1,
           weightKg: Number(it.weightKg) || 0,
         })),
@@ -533,8 +539,8 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     setDeliveryAddress('')
     setItems([
       {
-        description: 'Encomienda general',
-        category: 'general',
+        description: '',
+        category: 'bundle',
         quantity: 1,
         packaging: 'paquete',
         weightKg: 2,
@@ -557,7 +563,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
     prohibitedNoticeAccepted &&
     effectiveFinalAmountCents >= 0 &&
     (!isZeroPrice || priceAdjustmentReason.trim().length >= 3) &&
-    items.every((it) => it.description.trim().length >= 2 && Number(it.quantity) >= 1) &&
+    items.every((it) => Number(it.quantity) >= 1) &&
     (demo || paymentTiming !== 'origin_paid' || cashShiftState !== 'closed')
 
   return (
@@ -956,11 +962,20 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
                 <div className="space-y-2.5">
                   {items.map((item, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="col-span-12 sm:col-span-6">
-                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Descripción *</label>
+                      <label className="col-span-12 sm:col-span-4 text-xs font-bold">Categoría
+                        <select className="mt-1 w-full rounded-lg border p-2" value={item.category} onChange={e => {
+                          const category = e.target.value as ParcelItem['category']
+                          handleUpdateItem(idx, { category, packaging: category === 'box' ? 'caja' : category === 'envelope' ? 'sobre' : 'paquete',
+                            isFragile: category === 'fragile', isPerishable: category === 'food' || category === 'perishable' })
+                        }}>
+                          {Object.entries(parcelLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                        </select>
+                      </label>
+                      <div className="col-span-12 sm:col-span-8">
+                        <label htmlFor={`item-description-${idx}`} className="block text-xs font-bold text-slate-600 mb-1">Descripción (opcional)</label>
                         <input
                           type="text"
-                          value={item.description}
+                          id={`item-description-${idx}`} value={item.description}
                           onChange={(e) => handleUpdateItem(idx, { description: e.target.value })}
                           placeholder="Ej. Caja con repuestos"
                           className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"

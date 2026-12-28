@@ -516,7 +516,7 @@ export async function generateCashShiftTicketPdf(
     ? formatCurrencyBob(shift.actualCashCents, true)
     : 'No registrado'
   const diffCents = shift.differenceCents || 0
-  const diffStatus = shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
+  const diffStatus = shift.differenceCents == null ? 'sin verificar' : shift.differenceStatus || (diffCents === 0 ? 'conforme' : diffCents > 0 ? 'sobrante' : 'faltante')
 
   printRow('Efectivo Esperado:', expectedBob, true)
   printRow('Efectivo Físico Contado:', actualBob, true)
@@ -524,7 +524,7 @@ export async function generateCashShiftTicketPdf(
   doc.setFont('helvetica', 'bold')
   const diffColor = diffStatus === 'conforme' ? [22, 101, 52] : diffStatus === 'sobrante' ? [37, 99, 235] : [220, 38, 38]
   doc.setTextColor(diffColor[0], diffColor[1], diffColor[2])
-  printRow(`Diferencia (${diffStatus.toUpperCase()}): `, formatCurrencyBob(diffCents, true), true)
+  printRow(`Diferencia (${diffStatus.toUpperCase()}): `, shift.differenceCents == null ? 'Sin conteo' : formatCurrencyBob(diffCents, true), true)
   doc.setTextColor(15, 23, 42)
 
   if (shift.closingNotes) {
@@ -1048,7 +1048,7 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
   doc.setTextColor(146, 64, 14)
   doc.setFontSize(6.5)
   doc.setFont('helvetica', 'bold')
-  doc.text('DOCUMENTO DE CONTROL INTERNO • ENTREGA CONFORME EN VENTANILLA', 20, 3.8)
+  doc.text(deliv.paperReceiptConfirmed ? 'ENTREGA A DOMICILIO • CONSTANCIA EN PAPEL' : 'DOCUMENTO DE CONTROL INTERNO • ENTREGA CONFORME EN VENTANILLA', 20, 3.8)
 
   // Header institucional
   doc.setFillColor(6, 78, 59)
@@ -1166,9 +1166,9 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
   doc.setFontSize(7)
   doc.setTextColor(100, 116, 139)
   doc.setFont('helvetica', 'bold')
-  doc.text('FIRMA MANUSCRITA DIGITAL DEL RECEPTOR', 14, y + 4.5)
+  doc.text(deliv.paperReceiptConfirmed ? 'COPIA FIRMADA EN PAPEL' : 'FIRMA MANUSCRITA DIGITAL DEL RECEPTOR', 14, y + 4.5)
 
-  const resolvedSig = await resolveSignatureDataUrl(deliv, shipment.id)
+  const resolvedSig = deliv.paperReceiptConfirmed ? null : await resolveSignatureDataUrl(deliv, shipment.id)
   if (resolvedSig) {
     try {
       doc.addImage(resolvedSig, 'PNG', 15, y + 6, 70, 32)
@@ -1178,7 +1178,7 @@ export async function generateDeliveryProofPdf(shipment: Shipment): Promise<Blob
     }
   } else {
     doc.setFont('helvetica', 'normal')
-    doc.text('[Firma digital resguardada en Firebase Storage]', 15, y + 20)
+    doc.text(deliv.paperReceiptConfirmed ? 'Consultar la copia física en la agencia de destino.' : 'Firma digital no disponible en este documento.', 15, y + 20)
   }
 
   // QR de verificación de entrega
@@ -1332,7 +1332,7 @@ export async function generateDeliveryProofTicket80mmPdf(shipment: Shipment): Pr
   doc.setFontSize(6)
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(100, 116, 139)
-  doc.text('Firma de Conformidad', centerX, y, { align: 'center' })
+  doc.text(deliv.paperReceiptConfirmed ? 'Firma en copia física' : 'Firma de Conformidad', centerX, y, { align: 'center' })
   y += 4
 
   // QR
