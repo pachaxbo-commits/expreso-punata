@@ -32,7 +32,7 @@ import {
   subscribeActiveCashShift,
   subscribeShiftMovements,
   fetchBranchShiftsPage,
-  subscribeBranchCashHandovers,
+  subscribeBranchCashHandovers, pendingHandoverId, clearPendingHandover,
 } from '../../services/cashService.ts'
 import { CashTicket80mm } from './CashTicket80mm.tsx'
 import { CashShiftHandoverModal } from './CashShiftHandoverModal.tsx'
@@ -139,6 +139,14 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     setCashHandovers([])
     return subscribeBranchCashHandovers(transferBranch, setCashHandovers, () => setTransferError(true))
   }, [transferBranch])
+  useEffect(() => {
+    const id = pendingHandoverId(currentUser.uid, currentBranch.id)
+    const receipt = cashHandovers.find(h => h.id === id && h.branchId === currentBranch.id && h.incomingOperatorUid === currentUser.uid)
+    if (receipt) {
+      setHandoverToPrint(receipt)
+      clearPendingHandover(currentUser.uid, currentBranch.id)
+    }
+  }, [cashHandovers, currentUser.uid, currentBranch.id])
   const localDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/La_Paz' })
   const visibleTransfers = cashHandovers.filter(h => (transferBranch === 'all' || h.branchId === transferBranch) &&
     (!transferDay || localDay.format(new Date(h.timestampIso)) === transferDay) &&
@@ -949,8 +957,8 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
           onSuccess={(handover, incomingShift) => {
             setIsHandoverModalOpen(false)
             setActiveShift(null)
-            setHandoverToPrint(handover)
-            showFeedback('success', `Caja transferida a ${handover.incomingOperatorName}. El turno ${incomingShift.shiftNumber || incomingShift.id} quedó activo. Cierre sesión para que ingrese el nuevo responsable.`)
+            // Solo la nueva sesión muestra el comprobante del relevo.
+            showFeedback('success', `Caja transferida a ${handover.incomingOperatorName}. El turno ${incomingShift.shiftNumber || incomingShift.id} quedó activo.`)
           }}
         />
       )}

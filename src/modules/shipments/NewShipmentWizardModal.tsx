@@ -963,7 +963,7 @@ export const NewShipmentWizardModal: React.FC<WizardProps> = ({
                   {items.map((item, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-lg bg-slate-50 border border-slate-200">
                       <label className="col-span-12 sm:col-span-4 text-xs font-bold">Categoría
-                        <select className="mt-1 w-full rounded-lg border p-2" value={item.category} onChange={e => {
+                        <select aria-label="Categoría" className="mt-1 w-full rounded-lg border p-2" value={item.category} onChange={e => {
                           const category = e.target.value as ParcelItem['category']
                           handleUpdateItem(idx, { category, packaging: category === 'box' ? 'caja' : category === 'envelope' ? 'sobre' : 'paquete',
                             isFragile: category === 'fragile', isPerishable: category === 'food' || category === 'perishable' })

@@ -179,7 +179,7 @@ async function run() {
     await pagePun.getByRole('button', { name: /Continuar a Carga, Móvil y Pago/i }).click()
     await pagePun.getByText('Paso 2 de 2 — Carga, Móvil y Pago').waitFor()
 
-    await pagePun.getByLabel('Categoría', { exact: true }).selectOption('jewelry')
+    await pagePun.getByRole('combobox', { name: 'Categoría', exact: true }).selectOption('jewelry')
     assert.equal(await pagePun.getByLabel('Descripción (opcional)', { exact: true }).inputValue(), '')
 
     // Crear conductor y móvil inline desde Paso 2 sin salir del formulario

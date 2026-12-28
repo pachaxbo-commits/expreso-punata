@@ -119,6 +119,16 @@ export async function listCashHandoverOperators(branchId: string): Promise<CashH
   return result.data.operators
 }
 
+// El panel se vuelve a montar al cambiar de usuario. Solo se conserva el ID
+// para mostrar el comprobante después de leerlo con los permisos del entrante.
+export function pendingHandoverId(uid: string, branch: string) {
+  try { return sessionStorage.getItem(`cash-receipt:${uid}:${branch}`) } catch { return null }
+}
+
+export function clearPendingHandover(uid: string, branch: string) {
+  try { sessionStorage.removeItem(`cash-receipt:${uid}:${branch}`) } catch { /* Almacenamiento desactivado */ }
+}
+
 export async function handoverCashShiftThroughBackend(input: HandoverCashShiftInput): Promise<{
   success: boolean
   replayed: boolean
@@ -165,6 +175,9 @@ export async function handoverCashShiftThroughBackend(input: HandoverCashShiftIn
     notes: input.notes,
     idempotencyKey: input.idempotencyKey,
   })
+  try {
+    sessionStorage.setItem(`cash-receipt:${input.incomingOperatorUid}:${input.branchId}`, result.data.handover.id)
+  } catch { /* La reimpresión sigue disponible en el historial. */ }
   try {
     await signInWithEmailAndPassword(auth, input.incomingEmail, input.incomingPassword)
   } catch (error) {
