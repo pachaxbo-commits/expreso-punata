@@ -1,3 +1,4 @@
+import { thermalCss } from './thermalLayout.ts'
 import QRCode from 'qrcode'
 import { THERMAL_TICKET_LOGO, ticketLogoCss } from './ticketLogoPresentation.ts'
 import type { UnifiedDocumentPayload, PaperFormat } from '../../types/printing.ts'
@@ -132,5 +133,6 @@ export async function buildShipmentTicketTemplateHtml(
     .pickup-notice{font-weight:700;margin-top:1mm;overflow-wrap:anywhere}
     .custom-text{white-space:pre-wrap;margin-top:2px}
     @media screen{body{margin:0 auto;background:#fff}.ticket-copy{min-height:80mm;border:1px solid #ddd}}
+    ${thermalCss(paperFormat)}
   </style></head><body>${customer}${agency ? agency.replace('class="ticket-copy agency"', `class="ticket-copy agency ${agencyClass}"`) : ''}</body></html>`
 }

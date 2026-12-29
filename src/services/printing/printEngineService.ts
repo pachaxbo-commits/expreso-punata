@@ -154,6 +154,11 @@ export class PrintEngineService {
           }
         }
       }
+      if (effectivePrinter.connectionType !== 'virtual_pdf' && !options.documentTemplate &&
+          ['worker_payroll_receipt', 'general_expense_voucher', 'commission_voucher', 'payment_receipt', 'union_fine_receipt'].includes(doc.documentType) &&
+          (paperFormat === '58mm' || paperFormat === '80mm')) {
+        options.documentTemplate = { ...createDefaultDocumentTemplate(doc.documentType), paperFormat }
+      }
       const homeGuide = doc.documentType === 'shipment_guide' && doc.metadata?.deliveryType === 'Entrega a domicilio'
       if (homeGuide && !options.documentTemplate && (paperFormat === '58mm' || paperFormat === '80mm')) {
         options.documentTemplate = { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat }
@@ -851,7 +856,7 @@ export class PrintEngineService {
       recipient: { name: `${paymentResult.payment.memberNumber || fine.memberNumber} - ${paymentResult.payment.memberName || fine.memberName}` },
       items: [{ description: `${categoryLabel}: ${fine.reason}`, quantity: 1, totalBob: amountBob }],
       financials: { subtotalBob: amountBob, totalBob: amountBob, amountCents: paymentResult.payment.amountCents, paymentMethod: paymentResult.payment.paymentMethod, paymentStatus: paymentResult.balanceCents > 0 ? 'pending' : 'paid', paymentConditionLabel: paymentResult.balanceCents > 0 ? 'PAGO PARCIAL DE MULTA' : 'MULTA CANCELADA' },
-      footerNotes: [`Saldo restante: Bs ${(paymentResult.balanceCents / 100).toFixed(2)}`, `Motivo: ${fine.reason}`],
+      footerNotes: [`Saldo restante: Bs ${(paymentResult.balanceCents / 100).toFixed(2)}`],
       metadata: { unionFinePaymentReceipt: true },
     }
   }

@@ -16,6 +16,11 @@ import { memberMatchesSearch, unionCard, unionField, unionLabel, unionPrimary } 
 const attendanceLabels: Record<UnionSportsAttendance, string> = {
   pending: 'Pendiente de control', present: 'Presente', late: 'Tardanza', absent: 'Ausente', exempt: 'Exento autorizado',
 }
+function fineFor(event: UnionSportsEvent, mark: UnionSportsAttendance) {
+  const amount = mark === 'absent' ? event.finePolicy?.absentFineCents : mark === 'late' ? event.finePolicy?.lateFineCents : 0
+  return amount && Number.isSafeInteger(amount) && amount > 0 ? amount : 0
+}
+
 const attendanceTone: Record<UnionSportsAttendance, string> = {
   pending: 'text-slate-600', present: 'text-emerald-700', late: 'text-amber-700', absent: 'text-red-700', exempt: 'text-blue-700',
 }
@@ -76,7 +81,7 @@ export const UnionSportsView: React.FC<{
     setSaving(true); setError(''); setNotice('')
     try {
       const result = await setUnionSportsAttendanceThroughBackend({ eventId: event.id, memberId, attendance, reason: 'Registro de asistencia', idempotencyKey: makeKey('sports-attendance') })
-      setNotice(result.financialReviewRequired ? 'Asistencia actualizada. La multa ya tiene pagos y requiere revisión financiera autorizada.' : result.fineId ? 'Asistencia registrada con multa deportiva vinculada.' : 'Asistencia actualizada; no se generó una nueva multa.')
+      setNotice(result.financialReviewRequired ? 'Asistencia actualizada. La multa ya tiene pagos y requiere revisión financiera autorizada.' : result.fineId && fineFor(event, attendance) ? 'Asistencia registrada con multa de ' + formatCurrencyBob(fineFor(event, attendance), true) : 'Asistencia actualizada. No se generó una nueva multa.')
       await reload()
     } catch (e: unknown) { setError(readableError(e, 'No se pudo actualizar la asistencia.')) }
     finally { setSaving(false) }
@@ -159,6 +164,9 @@ export const UnionSportsView: React.FC<{
       const allControlled = event.participants.length > 0 && event.participants.every((participant) => participant.attendance !== 'pending')
       return <article key={event.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <header className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 p-4"><div><h3 className="font-extrabold text-emerald-950">{event.activityName}</h3><p className="mt-1 text-xs text-slate-600">{event.date} · {event.scheduledTime}{event.place ? ` · ${event.place}` : ''} · {event.participantCount} convocados</p>{event.notes && <p className="mt-1 text-xs text-slate-600">{event.notes}</p>}</div><div className="flex items-center gap-2"><span className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold ${event.status === 'completed' ? 'bg-slate-200 text-slate-700' : 'bg-blue-100 text-blue-800'}`}>{event.status === 'completed' ? 'COMPLETADA' : 'PROGRAMADA'}</span>{canManage && event.status === 'scheduled' && <button type="button" disabled={!allControlled || saving} onClick={() => void completeEvent(event)} className="rounded-lg bg-[#064e3b] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Completar jornada</button>}</div></header>
+        <p className="px-4 py-2 text-sm font-semibold text-emerald-950">{event.finePolicy
+          ? `Multas de esta jornada · Tardanza: ${formatCurrencyBob(fineFor(event, 'late'), true)} · Ausencia: ${formatCurrencyBob(fineFor(event, 'absent'), true)}`
+          : 'Sin tarifa de multas. Registrar asistencia no genera deuda.'}</p>
         <div className="divide-y divide-slate-100">{event.participants.map((participant) => {
           const key = `${event.id}:${participant.memberId}`
           return <section key={participant.memberId} className="space-y-3 p-4">
@@ -178,7 +186,16 @@ export const UnionSportsView: React.FC<{
                 {participant.attendance === 'exempt' && <span className="rounded-lg bg-blue-100 px-3 py-2 text-xs font-bold text-blue-800">Exento autorizado</span>}
               </div>}
               {attendancePending?.event.id === event.id && attendancePending.memberId === participant.memberId && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
-                <p>Este cambio puede generar, modificar o anular una multa deportiva. ¿Desea continuar?</p>
+                <p className="font-bold">{participant.memberNumber} · {participant.memberName} · {attendanceLabels[attendancePending.attendance]}</p>
+                {['absent', 'late'].includes(attendancePending.attendance) && Date.parse(event.date + 'T' + event.scheduledTime + '-04:00') > Date.now() &&
+                  <p className="font-bold text-red-800">La jornada aún no comenzó. Verifique la fecha y hora antes de confirmar.</p>}
+                <p>{participant.sportsFine?.paidCents
+                  ? 'Hay pagos registrados. Se conservarán para revisión financiera.'
+                  : fineFor(event, attendancePending.attendance)
+                    ? 'La multa quedará en ' + formatCurrencyBob(fineFor(event, attendancePending.attendance), true) + '.'
+                    : participant.sportsFine && participant.sportsFine.status !== 'voided'
+                      ? 'Se anulará la multa pendiente de esta jornada.'
+                      : 'Solo se registrará la asistencia, sin multa.'}</p>
                 <div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={saving} className={unionPrimary} onClick={() => {
                   const pending = attendancePending; setAttendancePending(null)
                   if (pending) void setAttendance(pending.event, pending.memberId, pending.attendance)

@@ -12295,8 +12295,12 @@ export const createUnionFine = onCall({ cors: true }, async (request) => {
 
 // Deportes y asistencia: usa la colección union_fines existente para cualquier sanción.
 const UNION_SPORTS_WRITE_ROLES = LOAN_MANAGEMENT_ROLES
-const sportsFineAmountCents = (attendance, event) => attendance === 'late' ? (event.finePolicy?.lateFineCents ?? 5000)
-  : attendance === 'absent' ? (event.finePolicy?.absentFineCents ?? 10000) : 0
+// Solo la tarifa vigente guardada en la convocatoria puede generar una deuda.
+const sportsFineAmountCents = (attendance, event) => {
+  const amount = attendance === 'late' ? event.finePolicy?.lateFineCents
+    : attendance === 'absent' ? event.finePolicy?.absentFineCents : 0
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : 0
+}
 const sportsFineReason = (event, attendance) => attendance === 'late'
   ? `Tardanza en jornada deportiva: ${event.activityName}`
   : `Inasistencia a jornada deportiva: ${event.activityName}`
@@ -12344,7 +12348,7 @@ async function applyUnionSportsAttendance(transaction, { eventRef, participantRe
         voidReason: null,
         updatedAtIso: nowIso, updatedByUid: caller.uid,
       })
-    } else if (fine.status !== 'voided') {
+    } else if (changed && fine.status !== 'voided') {
       transaction.update(fineRef, {
         balanceCents: 0, balanceBob: 0, status: 'voided',
         voidedAtIso: nowIso, voidedByUid: caller.uid,

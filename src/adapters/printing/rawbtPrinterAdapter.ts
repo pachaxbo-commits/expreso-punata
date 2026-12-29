@@ -5,7 +5,44 @@ import {
   resolvePaymentConditionLabel,
 } from '../../types/printing.ts'
 import { readableError } from '../../utils/readableError.ts'
-import { homeReceiptLines, templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
+import { officeLines, needsSignatures, recipientLabel } from './thermalLayout.ts'
+import { THERMAL_TICKET_LOGO } from './ticketLogoPresentation.ts'
+import { TEMPLATE_FIELD_CATALOG, homeReceiptLines, templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
+
+async function logoCommand(paper: PaperFormat): Promise<number[]> {
+  if (typeof Image === 'undefined') return []
+  try {
+    const image = new Image()
+    image.src = THERMAL_TICKET_LOGO
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    const width = canvas.width = paper === '58mm' ? 240 : 320
+    const height = canvas.height = Math.round(width * image.height / image.width)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return []
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, width, height)
+    ctx.drawImage(image, 0, 0, width, height)
+    const pixels = ctx.getImageData(0, 0, width, height).data
+    // ESC/POS GS v 0, un bit por punto, desde el bit más significativo.
+    const bytes = [29, 118, 48, 0, width / 8, 0, height & 255, height >> 8]
+    for (let i = 0; i < pixels.length; i += 32) {
+      let byte = 0
+      for (let j = 0; j < 8; j++) if (pixels[i + j * 4] < 150) byte |= 128 >> j
+      bytes.push(byte)
+    }
+    return bytes
+  } catch {
+    return [] // Conservar el encabezado de texto si el recurso no está disponible.
+  }
+}
+
+function printContacts(builder: EscPosBuilder, signatures = false) {
+  builder.align('center').bold(false)
+  if (signatures) builder.feed(3).line('____________   ____________').line('Entregado por   Recibido por')
+  builder.feed(1)
+  for (const line of officeLines) builder.line(line)
+}
 
 /**
  * Constructor de comandos ESC/POS para impresoras térmicas (58mm y 80mm).
@@ -16,6 +53,11 @@ export class EscPosBuilder {
 
   constructor() {
     this.init()
+  }
+
+  logo(command: number[] = []): this {
+    this.buffer.push(...command)
+    return this
   }
 
   init(): this {
@@ -147,6 +189,7 @@ export function buildEscPosDocument(
   doc: UnifiedDocumentPayload,
   paperFormat: PaperFormat = '80mm',
   options: {
+    logo?: number[]
     cutPaper?: boolean
     kickDrawer?: boolean
   } = {}
@@ -160,11 +203,9 @@ export function buildEscPosDocument(
   }
 
   // Encabezado Oficial
-  builder.align('center')
+  builder.align('center').logo(options.logo)
   builder.doubleSize(true).bold(true).line(doc.companyName || 'EXPRESO PUNATA').doubleSize(false).bold(false)
   builder.line(`Agencia: ${doc.branchName || doc.branchId}`)
-  if (doc.branchAddress) builder.line(doc.branchAddress)
-  if (doc.branchPhone) builder.line(`Tel: ${doc.branchPhone}`)
   builder.separator('=', colWidth)
 
   builder.bold(true).line(doc.title.toUpperCase())
@@ -175,7 +216,7 @@ export function buildEscPosDocument(
   builder.separator('-', colWidth)
 
   // Metadatos
-  builder.align('left')
+  builder.align('center')
   const dateStr = doc.timestampIso ? new Date(doc.timestampIso).toLocaleString('es-BO', { timeZone: 'America/La_Paz' }) : 'No registrada'
   builder.line(`Fecha: ${dateStr}`)
   builder.line(`Operador: ${doc.operatorName}`)
@@ -201,7 +242,7 @@ export function buildEscPosDocument(
 
   if (doc.recipient) {
     builder.separator('-', colWidth)
-    builder.line(`Consignatario: ${doc.recipient.name}`)
+    builder.line(`${recipientLabel(doc)}: ${doc.recipient.name}`)
     if (doc.recipient.phone) builder.line(`Tel: ${doc.recipient.phone}`)
     if (doc.recipient.relationship) builder.line(`Parentesco: ${doc.recipient.relationship}`)
   }
@@ -209,9 +250,9 @@ export function buildEscPosDocument(
   // Ítems
   if (doc.items && doc.items.length > 0) {
     builder.separator('-', colWidth)
-    builder.bold(true).line('DETALLE DE CARGA / PAQUETES:').bold(false)
+    builder.bold(true).line(doc.documentType === 'shipment_guide' ? 'DETALLE DE CARGA / PAQUETES:' : 'DETALLE:').bold(false)
     for (const item of doc.items) {
-      builder.line(`${item.quantity}x ${item.description}`)
+      builder.line(item.quantity === 1 && needsSignatures(doc) ? item.description : `${item.quantity}x ${item.description}`)
       if (item.weightKg) builder.line(`   Peso: ${item.weightKg.toFixed(1)} kg`)
       if (item.totalBob !== undefined) builder.line(`   Subtotal: Bs ${item.totalBob.toFixed(2)}`)
     }
@@ -229,7 +270,7 @@ export function buildEscPosDocument(
       builder.line(`Saldo Remanente:    Bs ${(doc.financials.driverBalanceRemainingBob || 0).toFixed(2)}`)
     }
     builder.separator('=', colWidth)
-    builder.align('right')
+    builder.align('center')
     const totalBob = doc.financials.totalBob || (doc.financials.amountCents / 100) || 0
     builder.bold(true).doubleSize(true).line(`TOTAL: Bs ${totalBob.toFixed(2)}`).doubleSize(false).bold(false)
   }
@@ -249,10 +290,8 @@ export function buildEscPosDocument(
     builder.line(resolveSwornDeclarationText(undefined, doc))
     builder.feed(1)
   }
-  builder.line('DOCUMENTO OPERATIVO INTERNO')
-  builder.line('NO CONSTITUYE FACTURA FISCAL')
-  builder.line(doc.companyName || 'Expreso Punata — Cochabamba y Punata')
-  for (const note of doc.footerNotes || []) builder.line(note)
+  printContacts(builder, needsSignatures(doc))
+  builder.line(templateFieldValue('footer', doc))
 
   if (options.cutPaper !== false) {
     builder.feed(3)
@@ -281,9 +320,10 @@ export async function printViaRawBt(
   const nowIso = new Date().toISOString()
 
   try {
+    const settings = { ...options, logo: await logoCommand(paperFormat) }
     const builder = options.documentTemplate
-      ? buildEscPosTemplateDocument(doc, paperFormat, options.documentTemplate, options)
-      : buildEscPosDocument(doc, paperFormat, options)
+      ? buildEscPosTemplateDocument(doc, paperFormat, options.documentTemplate, settings)
+      : buildEscPosDocument(doc, paperFormat, settings)
     const base64Data = builder.toBase64()
 
     if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -343,7 +383,7 @@ export async function printViaRawBt(
   }
 }
 
-export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFormat: PaperFormat, input: DocumentPrintTemplate, options: { cutPaper?: boolean; kickDrawer?: boolean; includeQr?: boolean } = {}): EscPosBuilder {
+export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFormat: PaperFormat, input: DocumentPrintTemplate, options: { logo?: number[]; cutPaper?: boolean; kickDrawer?: boolean; includeQr?: boolean } = {}): EscPosBuilder {
   const template = normalizeDocumentTemplate(doc.documentType, input)
   const width = paperFormat === '58mm' ? 32 : 44
   const builder = new EscPosBuilder()
@@ -351,10 +391,8 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
   const proof = homeReceiptLines(doc)
   const copies = proof.length || template.secondCopyEnabled ? template.copies : [template.copies[0]]
   copies.forEach((copy, index) => {
-    builder.align('center').bold(true).doubleSize(true).line(doc.companyName || 'EXPRESO PUNATA').doubleSize(false).bold(false)
+    builder.align('center').logo(options.logo).bold(true).doubleSize(true).line(doc.companyName || 'EXPRESO PUNATA').doubleSize(false).bold(false)
     if (doc.branchName) builder.line(doc.branchName)
-    if (copy.showBranchContact && doc.branchAddress) builder.line(doc.branchAddress)
-    if (copy.showBranchContact && doc.branchPhone) builder.line(`Tel: ${doc.branchPhone}`)
     if ((doc.documentType === 'passenger_ticket') || (index === 1 && doc.documentType === 'shipment_guide')) builder.bold(true).line(copy.label).bold(false)
     builder.separator(template.separator === 'solid' ? '=' : '-', width)
     for (const id of copy.order.filter(field => copy.visibleFields.includes(field))) {
@@ -363,16 +401,23 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
         if (options.includeQr !== false && content) builder.align('center').qrCode(content)
         continue
       }
-      const align = copy.fieldStyles[id]?.alignment || (id === 'financials' ? 'right' : 'center')
-      builder.align(align).bold(copy.fieldStyles[id]?.bold === true || ['title', 'number', 'tracking', 'financials'].includes(id))
+      const fine = doc.documentType === 'union_fine_receipt' || doc.metadata?.unionFinePaymentReceipt
+      if (id === 'branch' || (fine && id === 'subtitle' && doc.items?.length)) continue
+      builder.align('center').bold(copy.fieldStyles[id]?.bold === true || ['title', 'number', 'tracking', 'financials'].includes(id))
       if (id === 'swornDeclaration') {
         builder.bold(false).line(resolveSwornDeclarationText(template, doc))
       } else {
-        const label = id === 'title' ? '' : id === 'driver' && doc.documentType === 'shipment_guide' ? 'Conductor: ' : `${id.toUpperCase()}: `
-        builder.line(`${label}${templateFieldValue(id, doc)}`)
+        const label = ['title', 'footer', 'subtitle'].includes(id) ? ''
+          : id === 'recipient' ? recipientLabel(doc)
+          : id === 'items' ? (fine ? 'Motivo' : 'Detalle')
+          : id === 'financials' ? (fine ? 'Importe pagado' : 'Total')
+          : id === 'driver' ? 'Conductor' : TEMPLATE_FIELD_CATALOG.find(f => f.id === id)?.label
+        const value = templateFieldValue(id, doc)
+        if (value) builder.line(label ? `${label}: ${value}` : value)
         if (id === 'driver' && doc.documentType === 'shipment_guide') builder.line(`N.º de móvil: ${doc.dispatch?.mobileNumber || 'No registrado'}`)
       }
     }
+    printContacts(builder, needsSignatures(doc))
     if (index < copies.length - 1) {
       builder.feed(3)
       if (template.cutBetweenCopies === 'page_break') builder.cut(template.cutPreference)
@@ -381,8 +426,9 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
   if (proof.length) {
     builder.feed(3)
     if (template.cutBetweenCopies === 'page_break') builder.cut(template.cutPreference)
-    builder.align('center').bold(false)
+    builder.align('center').logo(options.logo).bold(false)
     for (const line of proof) builder.line(line || ' ')
+    printContacts(builder)
   }
   if (template.cutAtEnd === 'driver' && options.cutPaper !== false) builder.feed(3).cut(template.cutPreference)
   else builder.feed(2)
