@@ -90,7 +90,7 @@ const REQUIRED: Partial<Record<DocumentPrintType, TemplateFieldId[]>> = {
   package_label: ['title', 'number'], dispatch_manifest: ['title', 'number', 'timestamp', 'footer'], delivery_proof: ['title', 'number', 'timestamp', 'footer'],
   union_fine_receipt: ['title', 'subtitle', 'number', 'timestamp', 'branch', 'recipient', 'financials', 'payment', 'operator', 'footer'],
   payment_receipt: ['title', 'number', 'timestamp', 'footer'], cash_shift_close: ['title', 'number', 'timestamp', 'footer'], driver_settlement: ['title', 'number', 'timestamp', 'footer'],
-  financial_report: ['title', 'number', 'timestamp', 'footer'], discrepancy_act: ['title', 'number', 'timestamp', 'footer'], member_due_receipt: ['title', 'number', 'timestamp', 'footer'],
+  financial_report: ['title', 'number', 'timestamp', 'footer'], discrepancy_act: ['title', 'number', 'timestamp', 'footer'], member_due_receipt: ['title', 'subtitle', 'number', 'timestamp', 'recipient', 'financials', 'payment', 'footer'],
   member_profile_sheet: ['title', 'number', 'recipient', 'footer'],
   worker_payroll_receipt: ['title', 'number', 'timestamp', 'footer'], general_expense_voucher: ['title', 'number', 'timestamp', 'footer'], commission_voucher: ['title', 'number', 'timestamp', 'footer'],
   fixed_asset_label: ['title', 'number', 'footer'], test_page: ['title', 'number', 'footer'],
@@ -183,7 +183,7 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'recipient': return val(doc.recipient?.name)
     case 'recipientPhone': return val(doc.recipient?.phone)
     case 'route': return val(doc.subtitle || [meta.origin, meta.destination].filter(Boolean).join(' → '))
-    case 'items': return doc.items?.length ? doc.items.map(item => item.quantity === 1 && !['shipment_guide','package_label','delivery_proof'].includes(doc.documentType) ? item.description : `${item.quantity} × ${item.description}`).join(' · ') : val(meta.description || meta.packageCount && `${meta.packageCount} bultos`)
+    case 'items': return doc.items?.length ? doc.items.map(item => item.quantity === 1 && !['shipment_guide','package_label','delivery_proof'].includes(doc.documentType) ? item.description : `${item.quantity} × ${item.description}`).join(' · ') : val(meta.description || (['shipment_guide','package_label','delivery_proof','discrepancy_act','dispatch_manifest'].includes(doc.documentType) && meta.packageCount ? `${meta.packageCount} bultos` : ''))
     case 'financials': return doc.financials ? `Bs ${Number(doc.financials.totalBob ?? Number(doc.financials.amountCents || 0) / 100).toFixed(2)}` : val(meta.totalLabel || meta.amountBob && `Bs ${Number(meta.amountBob).toFixed(2)}`)
     case 'payment': {
       const condition = resolvePaymentConditionLabel(doc.financials)

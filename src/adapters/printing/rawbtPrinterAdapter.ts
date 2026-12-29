@@ -5,7 +5,7 @@ import {
   resolvePaymentConditionLabel,
 } from '../../types/printing.ts'
 import { readableError } from '../../utils/readableError.ts'
-import { officeLines, needsSignatures, recipientLabel } from './thermalLayout.ts'
+import { hasCargo, officeLines, needsSignatures, recipientLabel } from './thermalLayout.ts'
 import { THERMAL_TICKET_LOGO } from './ticketLogoPresentation.ts'
 import { TEMPLATE_FIELD_CATALOG, homeReceiptLines, templateFieldValue, normalizeDocumentTemplate, resolveSwornDeclarationText, type DocumentPrintTemplate } from '../../services/printing/documentTemplates.ts'
 
@@ -225,7 +225,7 @@ export function buildEscPosDocument(
   const paymentCondition = resolvePaymentConditionLabel(doc.financials)
   builder.bold(true).line(`Condicion: ${paymentCondition}`).bold(false)
 
-  if (doc.dispatch) {
+  if (hasCargo(doc) && doc.dispatch) {
     builder.separator('-', colWidth)
     builder.line(`Ruta: ${doc.dispatch.originBranchName} -> ${doc.dispatch.destinationBranchName}`)
     if (doc.dispatch.vehiclePlate) builder.line(`Movil: ${doc.dispatch.mobileNumber || ''} (${doc.dispatch.vehiclePlate})`)
@@ -234,7 +234,7 @@ export function buildEscPosDocument(
     builder.line(`Bultos: ${doc.dispatch.totalPackages} (${doc.dispatch.totalWeightKg.toFixed(1)} kg)`)
   }
 
-  if (doc.sender) {
+  if (hasCargo(doc) && doc.sender) {
     builder.separator('-', colWidth)
     builder.line(`Remitente: ${doc.sender.name}`)
     if (doc.sender.phone) builder.line(`Tel: ${doc.sender.phone}`)
@@ -253,7 +253,7 @@ export function buildEscPosDocument(
     builder.bold(true).line(doc.documentType === 'shipment_guide' ? 'DETALLE DE CARGA / PAQUETES:' : 'DETALLE:').bold(false)
     for (const item of doc.items) {
       builder.line(item.quantity === 1 && needsSignatures(doc) ? item.description : `${item.quantity}x ${item.description}`)
-      if (item.weightKg) builder.line(`   Peso: ${item.weightKg.toFixed(1)} kg`)
+      if (hasCargo(doc) && item.weightKg) builder.line(`   Peso: ${item.weightKg.toFixed(1)} kg`)
       if (item.totalBob !== undefined) builder.line(`   Subtotal: Bs ${item.totalBob.toFixed(2)}`)
     }
   }

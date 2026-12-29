@@ -39,6 +39,11 @@ export interface CreateShipmentResult {
 }
 
 export interface UpdateShipmentInput {
+  expectedRevision?: number
+  expectedStatus?: string
+  items?: import('../types').ParcelItem[]
+  transport?: { driverId: string; vehicleId: string }
+  deliveryType?: 'agency' | 'home'
   trackingCode: string
   sender?: {
     name?: string

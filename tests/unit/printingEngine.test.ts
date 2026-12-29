@@ -92,11 +92,14 @@ test('2. MOTOR DE IMPRESIÓN: Generación de HTML térmico con identidad oficial
 test('recibo de mensualidad usa tipo propio y logotipo oficial sin alterar otros recibos', () => {
   const receipt = printEngine.buildFromMemberPayment({
     success: true, receiptNumber: 'REC-SOC-TEST-001', paymentId: 'pay-test-001', dueId: 'due-test-001',
-    memberNumber: 'SOC-TEST-001', memberName: 'Afiliado Ficticio', period: '2026-11', periodLabel: 'Noviembre 2026',
+    memberNumber: 'SOC-TEST-001', memberName: 'Afiliado Ficticio', period: '2026-12', periodLabel: 'Diciembre 2026', dueDate: '2027-01-10',
     amountCents: 5000, amountBob: 50, remainingBalanceCents: 0, remainingBalanceBob: 0,
-    status: 'paid', paymentMethod: 'cash', paidAtIso: '2026-12-04T12:00:00.000Z', collectedByName: 'Operador Ficticio',
+    status: 'paid', paymentMethod: 'cash', paidAtIso: '2027-01-10T12:00:00.000Z', collectedByName: 'Operador Ficticio',
   }, { memberNumber: 'SOC-TEST-001', fullName: 'Afiliado Ficticio' }, 'punata', 'Operador Ficticio')
   assert.equal(receipt.documentType, 'member_due_receipt')
+  assert.equal(receipt.subtitle, 'PERÍODO DICIEMBRE 2026')
+  assert.equal(receipt.title, 'RECIBO CUOTA MENSUAL')
+  assert.deepEqual(receipt.footerNotes, ['Vencimiento: 10/01/2027'])
   assert.equal(receipt.logoUrl, '/brand/expreso-punata-logo.webp')
   assert.equal(receipt.documentNumber, 'REC-SOC-TEST-001')
   assert.equal(receipt.financials?.amountCents, 5000)

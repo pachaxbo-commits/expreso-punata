@@ -20,7 +20,10 @@ export function recipientLabel(doc: UnifiedDocumentPayload) {
     case 'commission_voucher': return 'Conductor'
     case 'general_expense_voucher': return 'Beneficiario'
     case 'payment_receipt': return doc.title.includes('PRÉSTAMO') ? 'Afiliado' : 'Cliente'
-    default: return 'Destinatario'
+    case 'shipment_guide': case 'delivery_proof': case 'discrepancy_act': case 'package_label': return 'Destinatario'
+    case 'passenger_ticket': return 'Pasajero'
+    case 'driver_settlement': case 'dispatch_manifest': return 'Conductor'
+    default: return 'Responsable'
   }
 }
 export function thermalCss(paper: '58mm' | '80mm') {
@@ -45,4 +48,7 @@ export function thermalCss(paper: '58mm' | '80mm') {
     .copy .field{margin:.8mm 0}
     .copy .legal{font-size:12px;margin-top:2mm}
   `
+}
+export function hasCargo(doc: UnifiedDocumentPayload) {
+  return ['shipment_guide','package_label','delivery_proof','discrepancy_act','dispatch_manifest'].includes(doc.documentType)
 }

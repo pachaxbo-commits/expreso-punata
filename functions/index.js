@@ -898,12 +898,26 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
       throw new HttpsError('permission-denied', 'Las encomiendas ya entregadas solo pueden ser rectificadas administrativamente por el Encargado de Agencia o Directiva.')
     }
 
-    // Si el estado ya avanzó más allá de ventanilla inicial, exigir motivo de rectificación
-    const isPostDispatch = ['dispatched', 'in_transit', 'received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered'].includes(currentStatus)
-    if (isPostDispatch) {
-      if (!rectificationReason || typeof rectificationReason !== 'string' || rectificationReason.trim().length < 5) {
-        throw new HttpsError('invalid-argument', 'Para rectificar una encomienda despachada, en tránsito o entregada es obligatorio ingresar un motivo formal de rectificación (mínimo 5 caracteres).')
-      }
+    if (currentStatus === 'cancelled') throw new HttpsError('failed-precondition', 'Una guía anulada conserva su historial y no puede editarse.')
+    if (typeof rectificationReason !== 'string' || rectificationReason.trim().length < 5 || rectificationReason.length > 500) {
+      throw new HttpsError('invalid-argument', 'Indique el motivo de la corrección (5 a 500 caracteres).')
+    }
+    const history = Array.isArray(currentData.auditHistory) ? currentData.auditHistory : []
+    if (payload.expectedRevision !== undefined && (payload.expectedRevision !== history.length || payload.expectedStatus !== currentStatus)) {
+      throw new HttpsError('aborted', 'La guía cambió. Vuelva a abrirla antes de corregirla.')
+    }
+    const atOrigin = ['received', 'pending_dispatch'].includes(currentStatus) && !currentData.manifestId &&
+      !currentData.assignedVehicle?.manifestId && !currentData.driverCustody && !currentData.deliveryRecord && !currentData.receptionRecord
+    const financialLock = isPaid || currentData.paymentStatus !== 'pending' || currentData.paidAt || currentData.paidShiftId || currentData.cashShiftId || currentData.financialMovementId
+    if (payload.items !== undefined || payload.transport !== undefined || agreedAmountCents != null || payload.deliveryType !== undefined) {
+      if (!isOriginBranch && !isOperationalAdmin(userProfile)) throw new HttpsError('permission-denied', 'Solo origen puede corregir bultos, móvil, modalidad o importe.')
+      if (!atOrigin) throw new HttpsError('failed-precondition', 'La guía ya salió de ventanilla. Solo puede corregir los datos de contacto y notas.')
+    }
+    if (payload.deliveryType !== undefined && (!['agency','home'].includes(payload.deliveryType) || financialLock || currentData.homeDeliveryFeeCents || currentData.tariffCommercialVersion)) {
+      throw new HttpsError('failed-precondition', 'La modalidad requiere revisión de tarifa o caja.')
+    }
+    if ((payload.deliveryType ?? currentData.deliveryType) === 'home' && String(deliveryAddress ?? currentData.deliveryAddress ?? '').trim().length < 4) {
+      throw new HttpsError('invalid-argument', 'Ingrese la dirección de entrega a domicilio.')
     }
 
     const updates = {
@@ -915,6 +929,52 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
 
     const previousValues = {}
     const newValues = {}
+
+    if (payload.deliveryType !== undefined && payload.deliveryType !== currentData.deliveryType) {
+      previousValues.deliveryType = currentData.deliveryType
+      newValues.deliveryType = updates.deliveryType = payload.deliveryType
+    }
+    if (payload.items !== undefined) {
+      const categories = ['bundle','jewelry','envelope','box','food','documents','clothing','electronics','parts','fragile','perishable','general','other']
+      if (!Array.isArray(payload.items) || !payload.items.length || payload.items.length > 100) throw new HttpsError('invalid-argument', 'Revise la cantidad de bultos.')
+      const items = payload.items.map(item => {
+        if (!categories.includes(item?.category) || typeof item.description !== 'string' || !item.description.trim() || item.description.length > 300 ||
+            !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 999 ||
+            !Number.isFinite(item.weightKg) || item.weightKg < 0 || item.weightKg > 10000 ||
+            !['caja','sobre','bolsa','paquete','fardo','bidon','otro'].includes(item.packaging)) {
+          throw new HttpsError('invalid-argument', 'Revise el detalle, cantidad, embalaje y peso de cada bulto.')
+        }
+        return { category: item.category, description: item.description.trim(), packaging: item.packaging,
+          quantity: item.quantity, weightKg: item.weightKg, isFragile: item.isFragile === true,
+          isPerishable: item.isPerishable === true, handlingNotes: String(item.handlingNotes || '').trim().slice(0,500) || null }
+      })
+      const weight = items.reduce((sum, item) => sum + item.quantity * item.weightKg, 0)
+      if ((currentData.tariffCommercialVersion || currentData.weightSurchargeCents) && Math.abs(weight - (currentData.totalWeightKg || 0)) > 0.00001) {
+        throw new HttpsError('failed-precondition', 'El peso afecta la tarifa. Solicite revisión en caja.')
+      }
+      previousValues.items = currentData.items
+      newValues.items = updates.items = items
+      updates.packageCount = items.reduce((sum, item) => sum + item.quantity, 0)
+      updates.totalWeightKg = weight
+    }
+    if (payload.transport !== undefined) {
+      const { vehicleId, driverId } = payload.transport || {}
+      if (![vehicleId,driverId].every(id => typeof id === 'string' && id && !id.includes('/'))) throw new HttpsError('invalid-argument', 'Seleccione móvil y conductor.')
+      const [vehicle, driver] = await Promise.all([transaction.get(db.collection('vehicles').doc(vehicleId)), getOperationalDriver(transaction, driverId, true)])
+      const data = vehicle.data()
+      const linked = data?.assignedDriverId || data?.assignedDriverUid
+      if (!driver || data?.status !== 'active' || !['both', currentData.originBranchId].includes(driver.branchId) ||
+          (data.branchId && !['both',currentData.originBranchId].includes(data.branchId)) ||
+          (linked && linked !== driver.driverId && linked !== driver.authUid)) {
+        throw new HttpsError('failed-precondition', 'El móvil y el conductor deben estar activos y habilitados juntos en origen.')
+      }
+      const assignment = { vehicleId, mobileNumber: data.mobileNumber || driver.mobileNumber || '', vehiclePlate: data.plate || driver.plate || '',
+        driverId: driver.driverId, driverUid: driver.authUid || null, driverName: driver.fullName || 'Conductor', driverPhone: driver.phone || '',
+        assignedAtIso: nowIso, assignedByUid: callerUid, assignedByName: updates.lastModifiedByName }
+      previousValues.assignedVehicle = currentData.assignedVehicle
+      newValues.assignedVehicle = updates.assignedVehicle = { ...assignment, manifestId: null, assignmentMethod: 'shipment_correction' }
+      updates.transportAssignment = { ...assignment, hasAuthAccount: Boolean(driver.hasAuthAccount) }
+    }
 
     // 1. Actualización de remitente
     if (sender) {
@@ -992,14 +1052,14 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
 
     // 4. Edición de precio (solo permitido si aún no ha sido cobrado)
     if (agreedAmountCents !== undefined && agreedAmountCents !== null) {
-      if (isPaid) {
+      if (financialLock) {
         throw new HttpsError('failed-precondition', 'No se puede modificar directamente el importe de una encomienda ya cobrada. Debe realizarse una anulación y emisión formal por motivos contables.')
       }
       if (currentStatus !== 'received' && currentStatus !== 'pending_dispatch') {
         throw new HttpsError('failed-precondition', 'El precio solo puede modificarse en la agencia de origen antes del despacho.')
       }
       const rawPrice = Number(agreedAmountCents)
-      if (!Number.isInteger(rawPrice) || rawPrice < 0) {
+      if (!Number.isSafeInteger(rawPrice) || rawPrice < 0) {
         throw new HttpsError('invalid-argument', 'El precio acordado debe ser un número entero de centavos no negativo.')
       }
       if (rawPrice !== currentData.finalAmountCents) {
@@ -1080,7 +1140,7 @@ export const cancelShipment = onCall({ cors: true }, async (request) => {
       throw new HttpsError('permission-denied', 'Solo la sucursal de origen puede anular esta encomienda.')
     }
     if (current.status === 'cancelled') throw new HttpsError('already-exists', 'La encomienda ya está anulada.')
-    if (current.paymentStatus === 'paid' || current.cashShiftId || current.financialMovementId || current.manifestId || current.assignedVehicle?.manifestId || current.driverCustody || current.deliveryRecord || !['received', 'pending_dispatch'].includes(current.status)) {
+    if ((current.paymentStatus && current.paymentStatus !== 'pending') || current.paidAt || current.paidShiftId || current.receptionRecord || current.cashShiftId || current.financialMovementId || current.manifestId || current.assignedVehicle?.manifestId || current.driverCustody || current.deliveryRecord || !['received', 'pending_dispatch'].includes(current.status)) {
       throw new HttpsError('failed-precondition', 'Solo pueden anularse encomiendas sin pagos, despacho, custodia ni entrega y antes de salir de origen.')
     }
     const auditEntry = {
@@ -6728,6 +6788,45 @@ export const manageUnionMember = onCall({ cors: true }, async (request) => {
  * Cloud Function Callable para emitir cuotas ordinarias de un período a todos los socios activos.
  * Idempotente: si una cuota ya existe para el socio en ese período, no la duplica.
  */
+const calendarRef = () => db.collection('b4_settings').doc('monthlyDuesCalendar')
+const scheduleFrom = snap => {
+  const saved = snap.data()
+  return { day: saved?.day ?? 10, following: saved?.following ?? true, version: saved?.version ?? 0 }
+}
+
+export const monthlyDuesCalendar = onCall({ cors: true }, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Inicie sesión.')
+  const uid = request.auth.uid
+  return db.runTransaction(async tx => {
+    const profile = (await tx.get(db.collection('users').doc(uid))).data()
+    if (!profile?.isActive || !hasOperationalRole(profile, ['directiva_admin','secretaria','encargado_agencia'])) {
+      throw new HttpsError('permission-denied', 'Sin acceso al calendario.')
+    }
+    const ref = calendarRef()
+    const before = scheduleFrom(await tx.get(ref))
+    if (!Object.keys(request.data || {}).length) return before
+    if (!isOperationalAdmin(profile)) throw new HttpsError('permission-denied', 'Solo administración puede cambiar el calendario.')
+    const { day, following, version, reason } = request.data
+    if (version !== before.version) throw new HttpsError('aborted', 'El calendario cambió. Recargue y revise la nueva fecha.')
+    if (!Number.isInteger(day) || day < 1 || day > 31 || typeof following !== 'boolean' ||
+      typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 250) {
+      throw new HttpsError('invalid-argument', 'Indique un día de 1 a 31 y un motivo de al menos cinco caracteres.')
+    }
+    const after = { day, following, version: version + 1 }
+    tx.set(ref, after)
+    tx.create(db.collection('audit_logs').doc(), { action: 'monthly_dues_calendar', operatorUid: uid,
+      before, after, reason: reason.trim(), createdAt: FieldValue.serverTimestamp() })
+    return after
+  })
+})
+
+function monthlyDeadline(period, schedule) {
+  const [year, month] = period.split('-').map(Number)
+  const end = new Date(Date.UTC(year, month + Number(schedule.following), 0))
+  end.setUTCDate(Math.min(schedule.day, end.getUTCDate()))
+  return end.toISOString().slice(0, 10)
+}
+
 export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para emitir cuotas.')
@@ -6748,7 +6847,8 @@ export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
   }
 
   const nowIso = new Date().toISOString()
-  const effectiveDueDate = dueDate || `${period}-15`
+  const schedule = scheduleFrom(await calendarRef().get())
+  const effectiveDueDate = dueDate || monthlyDeadline(period, schedule)
 
   // BLOQUEO ATÓMICO DE CONCURRENCIA PARA EMISIÓN DE CUOTAS
   const lockRef = db.collection('system_locks').doc(`generate_dues_${period}`)

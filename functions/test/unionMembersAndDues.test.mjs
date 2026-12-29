@@ -4,6 +4,7 @@ import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import {
   manageUnionMember,
+  monthlyDuesCalendar,
   generateMonthlyDues,
   collectMemberDue,
   getMemberAccountStatement,
@@ -222,6 +223,24 @@ test('4. EMISIÓN DE CUOTAS MENSUALES: Generación atómica e idempotente para s
   assert.equal(genRes1.totalAmountCents, 11000) // 5000 + 6000
 
   // 2da emisión del mismo período -> Idempotente: omite las 2 ya generadas
+  const november = await db.collection('union_dues').where('period','==','2026-11').get()
+  assert.equal(november.docs[0].data().dueDate, '2026-12-10')
+  const auth = { uid: 'tesorero-1' }
+  const schedule = await monthlyDuesCalendar.run({ auth, data: {} })
+  assert.equal(schedule.day, 10)
+  const december = await generateMonthlyDues.run({ auth, data: { period: '2026-12' } })
+  assert.equal(december.generatedCount, 2)
+  const dec = await db.collection('union_dues').where('period','==','2026-12').get()
+  assert.equal(dec.docs[0].data().dueDate, '2027-01-10')
+  const settings = { ...schedule, day: 31, reason: 'Prueba de calendario' }
+  await assert.rejects(() => monthlyDuesCalendar.run({auth, data:{...settings, day: 32}}), {code:'invalid-argument'})
+  await monthlyDuesCalendar.run({auth, data:settings})
+  await assert.rejects(() => monthlyDuesCalendar.run({auth, data:settings}), {code:'aborted'})
+  await generateMonthlyDues.run({ auth, data: { period: '2027-01' } })
+  const jan = await db.collection('union_dues').where('period','==','2027-01').get()
+  assert.equal(jan.docs[0].data().dueDate, '2027-02-28')
+  assert.equal((await dec.docs[0].ref.get()).data().dueDate, '2027-01-10')
+  await db.collection('b4_settings').doc('monthlyDuesCalendar').delete()
   const genRes2 = await generateMonthlyDues.run({
     auth: { uid: 'tesorero-1' },
     data: { period: '2026-11' },

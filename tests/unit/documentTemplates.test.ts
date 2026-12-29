@@ -82,7 +82,7 @@ test('official logo is enabled for thermal browser tickets without requiring Raw
 
   const duesReceipt = sample('member_due_receipt')
   duesReceipt.logoUrl = '/brand/expreso-punata-logo.webp'
-  duesReceipt.title = 'RECIBO OFICIAL DE APORTE SOCIAL'
+  duesReceipt.title = 'RECIBO CUOTA MENSUAL'
   duesReceipt.documentNumber = 'REC-SOC-TEST-001'
   duesReceipt.subtitle = 'Período: Noviembre 2026'
   duesReceipt.recipient = { name: 'SOC-TEST-001 - Afiliado Ficticio' }
@@ -266,4 +266,18 @@ test('guide prints both official addresses before a single notice in each copy',
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Pagado</)
   doc.financials = { ...doc.financials!, paymentTiming: 'destination_cod', paymentStatus: 'pending' }
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Por pagar en destino</)
+})
+
+test('cada comprobante usa sus propios campos incluso con plantillas antiguas', async () => {
+  const types: DocumentPrintType[] = ['member_due_receipt','member_profile_sheet','union_fine_receipt','worker_payroll_receipt',
+    'commission_voucher','general_expense_voucher','passenger_ticket','payment_receipt','cash_shift_close','driver_settlement',
+    'financial_report','fixed_asset_label','test_page']
+  for (const type of types) for (const paper of ['58mm','80mm'] as const) {
+    const doc = { ...sample(type), recipient: {name:'PERSONA DE PRUEBA'}, sender: {name:'NOMBRE DE PRUEBA'}, items: [{description:'Concepto',quantity:1}], metadata:{packageCount:3} }
+    const template = createDefaultDocumentTemplate(type)
+    template.copies[0].visibleFields.push('sender','recipientPhone')
+    const outputs = [await buildDocumentHtml(doc,paper),await buildDocumentTemplateHtml(doc,paper,template),
+      new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(doc,paper,template).toBytes())]
+    for (const html of outputs) assert.doesNotMatch(html.replace(/<!--[^]*?-->/g,''), /destinatario|consignatario|bultos|remitente|cant\/desc/i, type + paper)
+  }
 })

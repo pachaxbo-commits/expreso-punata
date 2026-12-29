@@ -368,7 +368,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
           </div>
           <button
             type="button"
-            onClick={() => { setListTab('to_receive'); setCurrentPage(1) }}
+            onClick={() => { setListTab('to_receive'); setStatusFilter('all'); setCurrentPage(1) }}
             className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
           >
             Ver por recibir
@@ -433,7 +433,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
           <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               type="button"
-              onClick={() => { setListTab('to_receive'); setCurrentPage(1) }}
+              onClick={() => { setListTab('to_receive'); setStatusFilter('all'); setCurrentPage(1) }}
               className={`p-2.5 rounded-xl border text-left transition ${listTab === 'to_receive' ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-400' : 'bg-slate-50 border-slate-200 hover:bg-amber-50/50'}`}
             >
               <div className="text-[10px] font-bold uppercase text-amber-800 flex items-center gap-1"><PackageCheck className="w-3.5 h-3.5" />Por recibir</div>
@@ -441,7 +441,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
             </button>
             <button
               type="button"
-              onClick={() => { setListTab('to_deliver'); setCurrentPage(1) }}
+              onClick={() => { setListTab('to_deliver'); setStatusFilter('all'); setCurrentPage(1) }}
               className={`p-2.5 rounded-xl border text-left transition ${listTab === 'to_deliver' ? 'bg-purple-50 border-purple-400 ring-1 ring-purple-400' : 'bg-slate-50 border-slate-200 hover:bg-purple-50/50'}`}
             >
               <div className="text-[10px] font-bold uppercase text-purple-800 flex items-center gap-1"><Boxes className="w-3.5 h-3.5" />Por entregar</div>
@@ -449,7 +449,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
             </button>
             <button
               type="button"
-              onClick={() => { setListTab('delivered'); setCurrentPage(1) }}
+              onClick={() => { setListTab('delivered'); setStatusFilter('all'); setCurrentPage(1) }}
               className={`p-2.5 rounded-xl border text-left transition ${listTab === 'delivered' ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-400' : 'bg-slate-50 border-slate-200 hover:bg-emerald-50/50'}`}
             >
               <div className="text-[10px] font-bold uppercase text-emerald-800 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" />Entregadas</div>
@@ -563,7 +563,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
             {(fromDate || toDate) && <button type="button" className="text-xs font-bold text-[#064e3b] underline" onClick={() => { setFromDate(''); setToDate('') }}>Quitar fechas</button>}
             <select
               value={statusFilter}
-              onChange={e => { setStatusFilter(e.target.value); setCurrentPage(1) }}
+              onChange={e => { setStatusFilter(e.target.value); if (e.target.value === 'cancelled') { setListTab('history'); setDirectionFilter('all'); setPaymentFilter('all') } setCurrentPage(1) }}
               className="bg-slate-50 border border-slate-300 text-slate-700 py-1 px-2 rounded-lg font-semibold text-xs"
             >
               <option value="all">Todos los estados</option>
@@ -577,6 +577,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
               <option value="uncollected">No recogida</option>
               <option value="cancelled">Anulada</option>
             </select>
+            {!renderLocalTransfer && <p className="text-xs text-slate-600">Para corregir o anular, abra la guía. Este filtro solo busca por estado.</p>}
             {invalidRange && <span role="alert" className="text-red-700 font-semibold">La fecha inicial debe ser anterior a la final.</span>}
           </div>
         )}
@@ -750,7 +751,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
                               onClick={() => handleRowClick(s)}
                               className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
                             >
-                              Ver
+                              {!renderLocalTransfer && s.status !== 'cancelled' && hasOperationalRole(currentUser, ['secretaria','encargado_agencia','directiva_admin']) ? 'Ver / Corregir' : 'Ver'}
                             </button>
                           </div>
                         </td>
@@ -836,7 +837,7 @@ export const ShipmentsManagementView: React.FC<ShipmentsManagementViewProps> = (
       />
 
       {/* Modal Ficha Completa de Encomienda */}
-      <ShipmentDetailModal
+      <ShipmentDetailModal key={isDetailOpen ? selectedShipment?.id : "closed"}
         shipment={liveSelectedShipment}
         transfer={liveSelectedShipment && transferAction && (
           <ShipmentTransfer key={liveSelectedShipment.id + ':' + transferAction} shipment={liveSelectedShipment} action={transferAction}

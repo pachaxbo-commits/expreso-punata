@@ -1,3 +1,4 @@
+import { recipientLabel } from '../../adapters/printing/thermalLayout.ts'
 import jsPDF from 'jspdf'
 import type {
   UnifiedDocumentPayload,
@@ -320,7 +321,7 @@ export class PrintEngineService {
         y += 4
       }
       if (doc.recipient) {
-        pdf.text(`Consignatario: ${doc.recipient.name}`, 10, y)
+        pdf.text(`${recipientLabel(doc)}: ${doc.recipient.name}`, 10, y)
         y += 5
       }
 
@@ -779,12 +780,15 @@ export class PrintEngineService {
     operatorName: string
   ): UnifiedDocumentPayload {
     const branch = INITIAL_BRANCHES.find((b) => b.id === branchId) || INITIAL_BRANCHES[0]
-    const amountBob = paymentResult.amountBob || (paymentResult.amountCents / 100) || 0
-
+    const amountBob = paymentResult.amountCents / 100
+    const [year, month] = (paymentResult.period || '').split('-')
+    const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(paymentResult.period)
+      ? new Intl.DateTimeFormat('es-BO', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(+year, +month - 1, 1))).toUpperCase() + ' ' + year
+      : (paymentResult.periodLabel || paymentResult.period || 'Sin período registrado').toUpperCase()
     return {
       documentType: 'member_due_receipt',
-      title: 'RECIBO OFICIAL DE APORTE SOCIAL',
-      subtitle: `Período: ${paymentResult.periodLabel || paymentResult.period}`,
+      title: 'RECIBO CUOTA MENSUAL',
+      subtitle: 'PERÍODO ' + period,
       branchId,
       branchName: branch.name,
       logoUrl: EXPRESO_PUNATA_LOGO_PATH,
@@ -800,30 +804,20 @@ export class PrintEngineService {
         docType: 'CI',
         docNumber: member?.ci,
       },
-      items: [
-        {
-          description: `Cuota mensual ordinaria (${paymentResult.periodLabel || paymentResult.period})`,
-          quantity: 1,
-          totalBob: amountBob,
-        },
-      ],
       financials: {
         subtotalBob: amountBob,
         totalBob: amountBob,
         amountCents: paymentResult.amountCents,
         paymentMethod: printPaymentMethod(paymentResult.paymentMethod),
-        paymentConditionLabel: paymentResult.status === 'paid' ? 'APORTE MENSUAL CANCELADO' : 'PAGO PARCIAL DE APORTE',
+        paymentConditionLabel: paymentResult.status === 'paid' ? 'CUOTA PAGADA' : 'PAGO PARCIAL',
       },
       signatures: {
         operatorSignatureName: paymentResult.collectedByName || operatorName,
         clientSignatureName: paymentResult.memberName || member?.fullName,
       },
       footerNotes: [
-        `Socio: ${paymentResult.memberNumber} | Categoría: ${member?.category || 'Socio'}`,
-        paymentResult.remainingBalanceBob > 0
-          ? `Saldo adeudado de cuota: Bs ${paymentResult.remainingBalanceBob.toFixed(2)}`
-          : 'Cuota del período cancelada en su totalidad.',
-        'Aporte registrado en el libro oficial de recaudaciones sindicales.',
+        ...(paymentResult.dueDate ? ['Vencimiento: ' + paymentResult.dueDate.split('-').reverse().join('/')] : []),
+        ...(paymentResult.remainingBalanceCents > 0 ? ['Saldo pendiente: Bs ' + (paymentResult.remainingBalanceCents / 100).toFixed(2)] : []),
       ],
     }
   }
