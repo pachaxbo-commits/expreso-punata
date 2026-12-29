@@ -135,24 +135,27 @@ test('shipment guide prints the assigned driver name and registered mobile in br
   assert.equal(payload.dispatch?.driverPhone, '70707070')
 
   const thermalTemplate = await buildShipmentTicketTemplateHtml(payload, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
-  assert.match(thermalTemplate, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 70707070/)
+  assert.match(thermalTemplate, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 12/)
+  assert.doesNotMatch(thermalTemplate, /N\.º de móvil:<\/span> 70707070/)
   const configuredTemplate = await buildDocumentTemplateHtml(payload, '58mm', createDefaultDocumentTemplate('shipment_guide'), { includeLogo: true })
-  assert.match(configuredTemplate, /Conductor<\/span><strong class="field-value">Nombre Apellido Registrado<br><span class="driver-phone"><span class="field-label">N\.º de móvil:<\/span> 70707070/)
+  assert.match(configuredTemplate, /Conductor<\/span><strong class="field-value">Nombre Apellido Registrado<br><span class="driver-phone"><span class="field-label">N\.º de móvil:<\/span> 12/)
   const fallbackHtml = await buildDocumentHtml(payload, '80mm')
-  assert.match(fallbackHtml, /N\.º de móvil:<\/span><span>70707070/)
+  assert.match(fallbackHtml, /N\.º de móvil:<\/span><span>12/)
   const rawBt = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(payload, '80mm', createDefaultDocumentTemplate('shipment_guide')).toBytes())
-  assert.match(rawBt, /Conductor: Nombre Apellido Registrado[\s\S]*N\.º de móvil: 70707070/)
+  assert.match(rawBt, /Conductor: Nombre Apellido Registrado[\s\S]*N\.º de móvil: 12/)
 
-  const missingPhone = printEngine.buildFromShipment({ ...operation, assignedVehicle: { ...operation.assignedVehicle, driverPhone: '' } } as unknown as Shipment, 'Operadora')
-  const reprintHtml = await buildShipmentTicketTemplateHtml(missingPhone, '58mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
+  const missingMobile = printEngine.buildFromShipment({ ...operation, assignedVehicle: { ...operation.assignedVehicle, mobileNumber: '' } } as unknown as Shipment, 'Operadora')
+  const reprintHtml = await buildShipmentTicketTemplateHtml(missingMobile, '58mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
   assert.match(reprintHtml, /N\.º de móvil:<\/span> No registrado/)
 
   const legacyAssignment = { ...operation, assignedVehicle: undefined, transportAssignment: { ...operation.assignedVehicle } } as unknown as Shipment
   const legacyReprint = printEngine.buildFromShipment(legacyAssignment, 'Operadora')
   assert.equal(legacyReprint.dispatch?.driverName, 'Nombre Apellido Registrado')
   assert.equal(legacyReprint.dispatch?.driverPhone, '70707070')
+  assert.equal(legacyReprint.dispatch?.mobileNumber, '12')
   const legacyHtml = await buildShipmentTicketTemplateHtml(legacyReprint, '80mm', DEFAULT_SHIPMENT_TICKET_TEMPLATE)
-  assert.match(legacyHtml, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 70707070/)
+  assert.match(legacyHtml, /Conductor:<\/span> Nombre Apellido Registrado<br><span class="label">N\.º de móvil:<\/span> 12/)
+  assert.doesNotMatch(legacyHtml, /N\.º de móvil:<\/span> 70707070/)
 })
 
 test('tercera copia firmable solo a domicilio, también en 58 mm y sin HTML del cliente', async () => {
