@@ -270,6 +270,7 @@ export interface ParcelReceptionRecord {
 }
 
 export interface Shipment {
+  tariffCommercialVersion?: string | number
   receivedAtIso?: string | { toDate: () => Date } | null
   arrivedAt?: string | { toDate: () => Date } | null
   arrivedAtIso?: string | null

@@ -1,4 +1,4 @@
-import { thermalCss, thermalLogo, officeFooter, recipientLabel, receiptSignatures, needsSignatures } from './thermalLayout.ts'
+import { hasCargo, thermalCss, thermalLogo, officeFooter, recipientLabel, receiptSignatures, needsSignatures } from './thermalLayout.ts'
 import QRCode from 'qrcode'
 import { ticketLogoCss, ticketLogoUrl } from './ticketLogoPresentation.ts'
 import { readableError } from '../../utils/readableError.ts'
@@ -181,7 +181,7 @@ export async function buildDocumentHtml(
   </div>
 
   <!-- DATOS DE DESPACHO INTERAGENCIAS (SI APLICA) -->
-  ${doc.dispatch ? `
+  ${hasCargo(doc) && doc.dispatch ? `
     <div class="separator-dashed"></div>
     <div class="info-row"><span class="info-label">Ruta:</span><span>${escapeHtml(doc.dispatch.originBranchName)} ➔ ${escapeHtml(doc.dispatch.destinationBranchName)}</span></div>
     ${doc.dispatch.vehiclePlate ? `<div class="info-row"><span class="info-label">Móvil / Placa:</span><span>Nº ${escapeHtml(doc.dispatch.mobileNumber || '')} (${escapeHtml(doc.dispatch.vehiclePlate)})</span></div>` : ''}
@@ -193,7 +193,7 @@ export async function buildDocumentHtml(
   <!-- DATOS DE REMITENTE Y DESTINATARIO -->
   ${doc.sender || doc.recipient ? `
     <div class="separator-dashed"></div>
-    ${doc.sender ? `
+    ${hasCargo(doc) && doc.sender ? `
       <div><span class="info-label">Remitente:</span> ${escapeHtml(doc.sender.name)}</div>
       ${doc.sender.phone ? `<div style="font-size: 10.5px; margin-left: 6px;">Tel: ${escapeHtml(doc.sender.phone)} ${doc.sender.docNumber ? `| Doc: ${escapeHtml(doc.sender.docType || 'CI')} ${escapeHtml(doc.sender.docNumber)}` : ''}</div>` : ''}
     ` : ''}
@@ -205,7 +205,9 @@ export async function buildDocumentHtml(
   ` : ''}
 
   <!-- TABLA DE PAQUETES / CONTENIDO -->
-  ${doc.items && doc.items.length > 0 ? `
+  ${!hasCargo(doc) && doc.items?.length ? doc.items.map(item =>
+    `<div class="info-row"><b>${doc.documentType === 'union_fine_receipt' || doc.metadata?.unionFinePaymentReceipt ? 'Motivo' : 'Detalle'}:</b> ${item.quantity > 1 ? item.quantity + ' × ' : ''}${escapeHtml(item.description)}${item.totalBob !== undefined && doc.items!.length > 1 ? ' · Bs ' + item.totalBob.toFixed(2) : ''}</div>`).join('') : ''}
+  ${hasCargo(doc) && doc.items && doc.items.length > 0 ? `
     <div class="separator-dashed"></div>
     <table class="items-table">
       <thead>

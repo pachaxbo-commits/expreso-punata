@@ -143,6 +143,7 @@ export interface CollectMemberDueInput {
 }
 
 export interface CollectMemberDueResult {
+  dueDate?: string
   branchId?: string
   success: boolean
   receiptNumber: string

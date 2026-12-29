@@ -22,7 +22,10 @@ import {
   PackageCheck,
   Settings,
 } from 'lucide-react'
-import type { Shipment, UserProfile } from '../../types'
+import { parcelLabels } from './parcelLabels'
+import { subscribeVehicles } from '../../services/dispatchService'
+import { buildTransportPairOptions, subscribeOperationalDrivers } from '../../services/driverRegistryService'
+import type { DriverDirectoryEntry, Vehicle, ParcelItem, Shipment, UserProfile } from '../../types'
 import { formatStorageLocation } from '../../utils/storageLocation.ts'
 import { formatCurrencyBob } from '../../domain/parcelEngine'
 import {
@@ -101,7 +104,20 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
   const [editDeliveryAddress, setEditDeliveryAddress] = useState('')
   const [editHandlingNotes, setEditHandlingNotes] = useState('')
   const [editPriceBob, setEditPriceBob] = useState('')
-  const [priceReason, setPriceReason] = useState('')
+  const [editItems, setEditItems] = useState<ParcelItem[]>([])
+  const [baseline, setBaseline] = useState<Shipment | null>(null)
+  const [mode, setMode] = useState<Shipment['deliveryType']>('agency')
+  const [pair, setPair] = useState('')
+  const [drivers, setDrivers] = useState<DriverDirectoryEntry[]>([])
+  const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'edit' || currentBranchId !== shipment?.originBranchId) return
+    const stopDrivers = subscribeOperationalDrivers(setDrivers)
+    const stopVehicles = subscribeVehicles(setVehicles)
+    return () => { stopDrivers(); stopVehicles() }
+  }, [isOpen, activeTab, currentBranchId, shipment?.originBranchId])
+  const patchItem = (index: number, patch: Partial<ParcelItem>) =>
+    setEditItems(list => list.map((item, i) => i === index ? { ...item, ...patch } : item))
   const [rectificationReason, setRectificationReason] = useState('')
 
   useEffect(() => {
@@ -180,13 +196,24 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     : shipment.handlingNotes || ''
   const isPostDispatch = ['dispatched', 'in_transit', 'received_at_dest', 'stored', 'ready_for_pickup', 'in_delivery', 'delivered'].includes(shipment.status)
   const isDelivered = shipment.status === 'delivered'
-  const canEdit = isOperationalAdmin(currentUser) || currentUser.role === 'encargado_agencia' || (!isDelivered && currentUser.role === 'secretaria' && (isOriginBranch || isDestBranch))
+  const canEdit = shipment.status !== 'cancelled' && (isOperationalAdmin(currentUser) ||
+    ((isOriginBranch || isDestBranch) && (currentUser.role === 'encargado_agencia' || (!isDelivered && currentUser.role === 'secretaria'))))
+  const atOrigin = isOriginBranch && currentBranchId === shipment.originBranchId
+  const editableCargo = atOrigin && ['received','pending_dispatch'].includes(shipment.status) && !shipment.manifestId &&
+    !shipment.assignedVehicle?.manifestId && !shipment.driverCustody && !shipment.receptionRecord && !shipment.deliveryRecord
+  const locked = shipment.paymentStatus !== 'pending' || shipment.cashShiftId || shipment.financialMovementId || shipment.paidAt || shipment.paidShiftId
+  const canPrice = editableCargo && !locked
+  const canMode = canPrice && !shipment.tariffCommercialVersion && !shipment.homeDeliveryFeeCents && shipment.deliveryType !== 'direct_driver'
+  const pairs = activeTab === 'edit' ? buildTransportPairOptions(drivers.filter(d => d.branchId === 'both' || d.branchId === shipment.originBranchId), vehicles) : []
   const directHome = shipment.deliveryType === 'home' && currentBranchId === shipment.destinationBranchId &&
     ['received', 'pending_dispatch', 'dispatched', 'in_transit'].includes(shipment.status) &&
     (isOperationalAdmin(currentUser) || ['secretaria', 'encargado_agencia'].includes(currentUser.role))
   const canReceive = isShipmentPendingDestinationReception(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser)) && isDestBranch
   const canDeliver = !isDelivered && isShipmentReadyForCounterDelivery(shipment.status) && (currentBranchId === shipment.destinationBranchId || isOperationalAdmin(currentUser))
-  const canCancel = !isPaid && ['received', 'pending_dispatch'].includes(shipment.status) && (isOperationalAdmin(currentUser) || isOriginBranch)
+  const canCancel = canEdit && canPrice
+  const cancelBlock = !atOrigin ? 'Solo puede anular en la agencia de origen.' : locked
+    ? 'Hay un cobro o movimiento de caja. Solicite revisión en Caja antes de anular.'
+    : 'La guía ya tiene despacho, custodia o recepción. Solicite revisión a administración.'
   const friendlyStatus = getFriendlyShipmentStatusLabel(shipment.status, {
     isOrigin: currentBranchId === shipment.originBranchId,
     isDestination: currentBranchId === shipment.destinationBranchId,
@@ -213,7 +240,10 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     setEditDeliveryAddress(shipment.deliveryAddress || '')
     setEditHandlingNotes(handlingNotes)
     setEditPriceBob((shipment.finalAmountCents / 100).toFixed(2))
-    setPriceReason(shipment.priceAdjustmentReason || '')
+    setBaseline(shipment)
+    setPair('')
+    setMode(shipment.deliveryType)
+    setEditItems(shipment.items || [])
     setRectificationReason('')
     setEditError(null)
     setEditSuccess(null)
@@ -234,7 +264,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
           (shipment.sender.phone?.trim() || shipment.recipient.phone?.trim())) {
         throw new Error('Conserve al menos un teléfono de contacto del remitente o destinatario.')
       }
-      if (shipment.deliveryType === 'home' && editDeliveryAddress.trim().length < 4) {
+      if (mode === 'home' && editDeliveryAddress.trim().length < 4) {
         throw new Error('Ingrese la dirección de entrega a domicilio.')
       }
       if ((shipment.sender.docNumber && !editSenderDoc.trim()) ||
@@ -259,21 +289,28 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
       }
       if (editHandlingNotes.trim() !== handlingNotes) payload.handlingNotes = editHandlingNotes.trim()
 
-      // Edición de precio si no está cobrado y está en origen
-      if (!isPaid && (shipment.status === 'received' || shipment.status === 'pending_dispatch')) {
-        const numPrice = parseFloat(editPriceBob)
-        if (!isNaN(numPrice) && numPrice >= 0) {
-          payload.agreedAmountCents = Math.round(numPrice * 100)
-          payload.priceAdjustmentReason = priceReason.trim() || undefined
-        }
+      if (!baseline || baseline.id !== shipment.id) throw new Error('Vuelva a abrir la guía.')
+      payload.expectedRevision = baseline.auditHistory?.length || 0
+      payload.expectedStatus = baseline.status
+      if (rectificationReason.trim().length < 5) throw new Error('Indique el motivo de la corrección (mínimo 5 caracteres).')
+      payload.rectificationReason = rectificationReason.trim()
+      if (mode !== baseline.deliveryType && mode !== 'direct_driver') {
+        payload.deliveryType = mode
+        payload.deliveryAddress = mode === 'home' ? editDeliveryAddress.trim() : ''
       }
-
-      // Si es post-despacho, motivo obligatorio
-      if (isPostDispatch) {
-        if (!rectificationReason.trim() || rectificationReason.trim().length < 5) {
-          throw new Error('Debe ingresar un motivo formal de rectificación (mínimo 5 caracteres).')
-        }
-        payload.rectificationReason = rectificationReason.trim()
+      if (JSON.stringify(editItems) !== JSON.stringify(baseline.items || [])) {
+        payload.items = editItems.map(it => ({ ...it, weightKg: it.weightKg ?? 0, description: it.description.trim() || parcelLabels[it.category] }))
+      }
+      if (pair) {
+        const selected = pairs.find(option => option.key === pair)
+        if (!selected) throw new Error('Vuelva a elegir el móvil y conductor.')
+        payload.transport = { vehicleId: selected.vehicleId, driverId: selected.driverId }
+      }
+      const cents = Math.round(Number(editPriceBob) * 100)
+      if (canPrice && cents !== baseline.finalAmountCents) {
+        if (!editPriceBob || !Number.isSafeInteger(cents) || cents < 0) throw new Error('Revise el importe.')
+        payload.agreedAmountCents = cents
+        payload.priceAdjustmentReason = payload.rectificationReason
       }
 
       const res = await updateShipmentThroughBackend(payload)
@@ -281,7 +318,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
         setEditSuccess(res.message)
         return
       }
-      setEditSuccess('Encomienda rectificada y registrada en auditoría exitosamente.')
+      setEditSuccess('Corrección guardada en el historial.')
       if (onShipmentUpdated) {
         onShipmentUpdated({ ...shipment, ...res.shipment, id: shipment.id })
       }
@@ -328,8 +365,9 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     setIsCancelling(true)
     setCancellationError(null)
     try {
-      await cancelShipmentThroughBackend({ trackingCode: shipment.trackingCode, reason: cancellationReason.trim() })
-      onShipmentUpdated?.({ ...shipment, status: 'cancelled' as Shipment['status'], cancellationReason: cancellationReason.trim() } as Shipment)
+      const result = await cancelShipmentThroughBackend({ trackingCode: shipment.trackingCode, reason: cancellationReason.trim() })
+      onShipmentUpdated?.({ ...shipment, status: 'cancelled', auditHistory: [...(shipment.auditHistory || []),
+        { ...result.auditEntry, previousValues: {}, newValues: {} } as NonNullable<Shipment['auditHistory']>[number]] })
       setShowCancelDialog(false)
       setCancellationReason('')
     } catch (err) {
@@ -343,9 +381,9 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
       {showCancelDialog && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4">
             <h3 className="font-black text-slate-900">Anular encomienda {shipment.trackingCode}</h3>
-            <p className="text-xs text-slate-600">Estado actual: <strong>{shipment.status}</strong>. La operación será lógica y quedará registrada para administración.</p>
+            <p className="text-xs text-slate-600">La guía pasará a Anulada. El historial y el motivo se conservarán.</p>
             <textarea autoFocus value={cancellationReason} onChange={e => { setCancellationReason(e.target.value); setCancellationError(null) }} placeholder="Motivo obligatorio de la anulación" className={`w-full min-h-24 p-3 text-sm rounded-lg border ${cancellationError ? 'border-rose-500' : 'border-slate-300'}`} />
             {cancellationError && <p className="text-xs text-rose-700 font-semibold">{cancellationError}</p>}
             <div className="flex justify-end gap-2">
@@ -459,34 +497,20 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
               <AlertTriangle className="w-3 h-3 text-amber-600" />
               <span>Incidencias</span>
             </button>}
-            {!localTransfer && canEdit && (
-              <button
-                type="button"
-                onClick={handleStartEdit}
-                className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition flex items-center gap-1 ${
-                  activeTab === 'edit'
-                    ? 'bg-[#064e3b] text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Edit3 className="w-3 h-3" />
-                <span>Editar / Rectificar</span>
-              </button>
-            )}
-            {!localTransfer && canCancel && (
-              <button
-                type="button"
-                onClick={() => { setCancellationError(null); setShowCancelDialog(true) }}
-                className="px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-lg font-bold text-[11px]"
-              >
-                Anular guía
-              </button>
-            )}
           </div>
         )}
 
         {/* Contenido scrolleable */}
-        <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+        <div key={activeTab} className="p-4 overflow-y-auto space-y-4 text-xs flex-1">
+          {activeTab === 'info' && shipment.status === 'cancelled' && <p className="rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-900">Guía anulada · {shipment.auditHistory?.find(entry => entry.newStatus === 'cancelled')?.reason || 'Consulte el historial'}</p>}
+          {activeTab === 'info' && !localTransfer && canEdit && <div className="rounded-xl border border-slate-200 p-3">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={handleStartEdit} className="flex items-center gap-2 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white"><Edit3 className="h-4 w-4" />Editar / Corregir guía</button>
+              <button type="button" disabled={!canCancel} onClick={() => { setCancellationError(null); setCancellationReason(''); setShowCancelDialog(true) }}
+                className="rounded-lg border border-rose-300 px-4 py-2 text-sm font-bold text-rose-800 disabled:bg-slate-100 disabled:text-slate-500">Anular guía</button>
+            </div>
+            <p className="mt-2">{canCancel ? 'Corrija datos sin perder el número. Anule solo si la guía completa fue registrada por error.' : cancelBlock}</p>
+          </div>}
           {/* TAB 1: RESUMEN PRIORITARIO (1–8) */}
           {activeTab === 'info' && directHome && !localTransfer && onDeliverShipment && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
@@ -859,6 +883,38 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                 </div>
               </div>
 
+              {editableCargo ? <fieldset className="space-y-3 rounded-xl border p-3">
+                <legend className="font-bold">Bultos y transporte</legend>
+                {editItems.map((item, i) => {
+                  const label = parcelLabels[item.category]
+                  const detail = item.description === label ? '' : item.description.startsWith(label + ' · ') ? item.description.slice(label.length + 3) : item.description
+                  return <div key={i} className="grid gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-2">
+                    <label>Categoría {i+1}<select className="block w-full rounded border p-2" value={item.category} onChange={e => {
+                      const category = e.target.value as ParcelItem['category']
+                      patchItem(i, { category, description: [parcelLabels[category],detail].filter(Boolean).join(' · '),
+                        packaging: category === 'box' ? 'caja' : category === 'envelope' ? 'sobre' : 'paquete',
+                        isFragile: category === 'fragile', isPerishable: category === 'food' || category === 'perishable' })
+                    }}>{Object.entries(parcelLabels).map(([id,title]) => <option key={id} value={id}>{title}</option>)}</select></label>
+                    <label>Descripción opcional<input className="block w-full rounded border p-2" maxLength={260} value={detail} onChange={e => patchItem(i,{ description: [label,e.target.value].filter(Boolean).join(' · ') })}/></label>
+                    <label>Cantidad<input required type="number" min="1" max="999" className="block w-full rounded border p-2" value={item.quantity || ''} onChange={e => patchItem(i,{quantity:Number(e.target.value)})}/></label>
+                    <label>Peso por unidad (kg)<input type="number" min="0" step="any" className="block w-full rounded border p-2" value={item.weightKg || ''} onChange={e => patchItem(i,{weightKg:Number(e.target.value)})}/></label>
+                    <label>Embalaje<select className="block w-full rounded border p-2" value={item.packaging} onChange={e => patchItem(i,{packaging:e.target.value as ParcelItem['packaging']})}>{['caja','sobre','bolsa','paquete','fardo','bidon','otro'].map(v => <option key={v}>{v}</option>)}</select></label>
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <label><input type="checkbox" checked={item.isFragile} onChange={e => patchItem(i,{isFragile:e.target.checked})}/> Frágil</label>
+                      <label><input type="checkbox" checked={!!item.isPerishable} onChange={e => patchItem(i,{isPerishable:e.target.checked})}/> Perecedero</label>
+                      {editItems.length > 1 && <button type="button" className="text-rose-800" onClick={() => setEditItems(editItems.filter((_,j)=>i!==j))}>Quitar bulto</button>}
+                    </div>
+                  </div>
+                })}
+                <button type="button" className="font-bold text-emerald-800" onClick={() => setEditItems([...editItems,{ category:'bundle',description:'Bulto',quantity:1,packaging:'paquete',isFragile:false }])}>+ Agregar bulto</button>
+                <label className="block">Móvil y conductor<select value={pair} onChange={e => setPair(e.target.value)} className="block w-full rounded border p-2">
+                  <option value="">Mantener · {shipment.assignedVehicle?.mobileNumber} {shipment.assignedVehicle?.driverName}</option>
+                  {pairs.map(o => <option key={o.key} value={o.key}>{o.mobileNumber} · {o.plate} · {o.driverName}</option>)}
+                </select></label>
+                {canMode && <label className="block">Entrega<select className="block w-full rounded border p-2" value={mode} onChange={e => setMode(e.target.value as Shipment['deliveryType'])}><option value="agency">En agencia</option><option value="home">A domicilio</option></select></label>}
+                <p>{canPrice ? 'Revise el importe acordado. Cambiar bultos o modalidad no recalcula el precio.' : 'El importe y la modalidad están protegidos por caja.'}</p>
+              </fieldset> : <p>Para cambiar bultos, conductor o precio, abra la guía en origen antes del despacho.</p>}
+
               {/* Dirección y notas */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
@@ -867,6 +923,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                   </label>
                   <input
                     type="text"
+                    disabled={mode !== 'home' && !shipment.deliveryAddress}
                     value={editDeliveryAddress}
                     onChange={e => setEditDeliveryAddress(e.target.value)}
                     placeholder="Opcional si es en agencia"
@@ -888,7 +945,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
               </div>
 
               {/* Edición de Precio (si no ha sido cobrado y está en origen) */}
-              {!isPaid && (shipment.status === 'received' || shipment.status === 'pending_dispatch') && (
+              {canPrice && (
                 <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-bold text-[#064e3b] uppercase">
@@ -901,40 +958,21 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="number"
-                      step="0.50"
+                      step="0.01"
                       min="0"
                       value={editPriceBob}
                       onChange={e => setEditPriceBob(e.target.value)}
                       className="p-2 border-2 border-[#064e3b] rounded-lg font-mono font-bold text-base bg-white"
                     />
-                    <input
-                      type="text"
-                      value={priceReason}
-                      onChange={e => setPriceReason(e.target.value)}
-                      placeholder="Motivo de ajuste de precio"
-                      className="p-2 border rounded-lg bg-white"
-                    />
                   </div>
                 </div>
               )}
-
-              {/* Motivo de Rectificación (Obligatorio si ya fue despachado) */}
-              {isPostDispatch && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1">
-                    Motivo Formal de Rectificación * (Mínimo 5 caracteres):
-                  </label>
-                  <textarea
-                    value={rectificationReason}
-                    onChange={e => setRectificationReason(e.target.value)}
-                    rows={2}
-                    placeholder="Explique detalladamente el motivo de la corrección operativa para la auditoría..."
-                    className="w-full p-2 border border-slate-300 rounded-lg text-xs"
-                    required
-                  />
-                </div>
-              )}
-
+              <label className="block text-sm font-bold">Motivo de la corrección *
+                <textarea required minLength={5} maxLength={500} value={rectificationReason} onChange={e => setRectificationReason(e.target.value)}
+                  rows={2} placeholder="Ej. Se anotó mal el teléfono" className="block w-full rounded-lg border p-2 font-normal" />
+              </label>
+              {editError && <p role="alert" className="text-red-800">{editError}</p>}
+              {editSuccess && <p role="status" className="text-emerald-800">{editSuccess}</p>}
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -949,7 +987,7 @@ export const ShipmentDetailModal: React.FC<ShipmentDetailModalProps> = ({
                   className="px-5 py-2 bg-[#064e3b] hover:bg-[#065f46] text-[#facc15] font-extrabold rounded-lg shadow flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{isSubmittingEdit ? 'Guardando...' : 'Guardar Rectificación'}</span>
+                  <span>{isSubmittingEdit ? 'Guardando...' : 'Guardar cambios'}</span>
                 </button>
               </div>
             </form>

@@ -87,11 +87,7 @@ const DEMO_TRANSPORT_OPTIONS: TransportPairOption[] = [
   },
 ]
 
-const parcelLabels: Record<ParcelItem['category'], string> = {
-  bundle: 'Bulto', jewelry: 'Bisutería', envelope: 'Sobre', box: 'Caja', food: 'Alimentos',
-  documents: 'Documentos', clothing: 'Ropa', electronics: 'Electrónica', parts: 'Repuestos',
-  fragile: 'Frágil', perishable: 'Perecedero', general: 'Encomienda general', other: 'Otro',
-}
+import { parcelLabels } from './parcelLabels'
 
 export const NewShipmentWizardModal: React.FC<WizardProps> = ({
   isOpen,

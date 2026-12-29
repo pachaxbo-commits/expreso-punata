@@ -1,3 +1,4 @@
+import { DuesCalendar } from './DuesCalendar'
 import { getDefaultPrinter } from '../../services/printing/printerProfiles'
 import { isOperationalAdmin, hasOperationalRole } from '../auth/operationalRoles'
 import React, { useState, useEffect, useMemo } from 'react'
@@ -756,9 +757,10 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
       {/* PESTAÑA 2: CUOTAS Y MENSUALIDADES POR PERÍODO */}
       {activeTab === 'dues' && (
         <div className="space-y-4">
+          <DuesCalendar admin={isManagement} select={setSelectedPeriod} />
           {/* Selector de Período y Acciones */}
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-700">Período Contable:</span>
               <input
                 type="month"
@@ -1601,7 +1603,7 @@ const CollectDueModal: React.FC<CollectDueModalProps> = ({
     setPrintErrorMessage(null)
     try {
       const doc = printEngine.buildFromMemberPayment(
-        completedResult,
+        { ...completedResult, dueDate: due.dueDate },
         { memberNumber: due.memberNumber, fullName: due.memberName },
         completedResult.branchId || currentBranch.id,
         currentUser.fullName
@@ -1985,6 +1987,7 @@ const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
         dueId: payment.dueId || due.id,
         memberNumber: payment.memberNumber || due.memberNumber,
         memberName: payment.memberName || due.memberName,
+        dueDate: due.dueDate,
         period: payment.period || due.period,
         periodLabel: payment.periodLabel || due.periodLabel,
         amountCents: payment.amountCents,

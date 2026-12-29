@@ -29,8 +29,9 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
       if (id === 'qr') return qr ? `<div class="qr"><img src="${qr}" alt="QR"><small>Escanee para seguimiento</small></div>` : ''
       const value = templateFieldValue(id, doc).trim()
       if (!value || value === 'No registrado') return ''
+      if (doc.documentType === 'member_due_receipt' && id === 'subtitle') return `<div class="field"><b>${e(value)}</b></div>`
       if (id === 'title') return `<div class="ticket-title">${e(value)}</div>`
-      const label = id === 'recipient' ? recipientLabel(doc) : id === 'items' ? (fine ? 'Motivo' : 'Detalle')
+      const label = id === 'timestamp' && doc.documentType === 'member_due_receipt' ? 'Fecha de pago' : id === 'recipient' ? recipientLabel(doc) : id === 'items' ? (fine ? 'Motivo' : 'Detalle')
         : id === 'financials' ? (fine || doc.documentType === 'member_due_receipt' ? 'Importe pagado' : 'Total')
         : id === 'number' ? 'N.º' : id === 'payment' ? 'Pago' : labels.get(id) || id
       return `<div class="${id === 'financials' ? 'receipt-total' : 'field'}"><b>${e(label)}:</b> ${e(value)}</div>`
