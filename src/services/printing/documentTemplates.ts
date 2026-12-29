@@ -7,6 +7,7 @@ export function shouldIncludeDocumentLogo(
   connectionType: PrinterConnectionType,
   isUnionFinePaymentReceipt = false,
 ): boolean {
+  if (connectionType === 'browser_dialog' && (paperFormat === '58mm' || paperFormat === '80mm')) return true
   return supportsLogo || (
     documentType === 'shipment_guide' &&
     paperFormat === '58mm' &&
@@ -182,11 +183,11 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'recipient': return val(doc.recipient?.name)
     case 'recipientPhone': return val(doc.recipient?.phone)
     case 'route': return val(doc.subtitle || [meta.origin, meta.destination].filter(Boolean).join(' → '))
-    case 'items': return doc.items?.length ? doc.items.map(item => `${item.quantity} × ${item.description}`).join(' · ') : val(meta.description || meta.packageCount && `${meta.packageCount} bultos`)
+    case 'items': return doc.items?.length ? doc.items.map(item => item.quantity === 1 && !['shipment_guide','package_label','delivery_proof'].includes(doc.documentType) ? item.description : `${item.quantity} × ${item.description}`).join(' · ') : val(meta.description || meta.packageCount && `${meta.packageCount} bultos`)
     case 'financials': return doc.financials ? `Bs ${Number(doc.financials.totalBob ?? Number(doc.financials.amountCents || 0) / 100).toFixed(2)}` : val(meta.totalLabel || meta.amountBob && `Bs ${Number(meta.amountBob).toFixed(2)}`)
     case 'payment': {
       const condition = resolvePaymentConditionLabel(doc.financials)
-      const isUnionReceipt = doc.documentType === 'member_due_receipt' || doc.metadata?.unionFinePaymentReceipt === true
+      const isUnionReceipt = ['union_fine_receipt','member_due_receipt','payment_receipt'].includes(doc.documentType) || doc.metadata?.unionFinePaymentReceipt === true
       const method = doc.financials?.paymentMethod
       const methodLabel = method === 'cash' ? 'Efectivo' : method === 'qr' ? 'Pago QR' : method === 'transfer' ? 'Transferencia' : method === 'check' ? 'Cheque' : ''
       return isUnionReceipt && methodLabel ? `${condition} · Método: ${methodLabel}` : condition
@@ -195,7 +196,7 @@ export function templateFieldValue(id: TemplateFieldId, doc: UnifiedDocumentPayl
     case 'driver': return val(doc.dispatch?.driverName || meta.driverName || doc.signatures?.driverSignatureName || doc.recipient?.name)
     case 'dispatch': return doc.dispatch ? `${doc.dispatch.originBranchName} → ${doc.dispatch.destinationBranchName} · ${doc.dispatch.totalPackages} bultos · ${doc.dispatch.totalWeightKg} kg` : val(meta.dispatchSummary)
     case 'signatures': return val(doc.signatures?.clientSignatureName || doc.signatures?.operatorSignatureName || doc.signatures?.driverSignatureName)
-    case 'footer': return val([...(doc.footerNotes || []), 'DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL'].join(' · '))
+    case 'footer': return [...new Set([...(doc.footerNotes || []), 'DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL'].filter(Boolean))].join(' · ')
     case 'qr': return ''
     case 'passenger': return val(meta.passengerName)
     case 'travelDate': return val(meta.travelDate)

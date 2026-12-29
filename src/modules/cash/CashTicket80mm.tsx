@@ -1,3 +1,4 @@
+import { officeLines } from '../../adapters/printing/thermalLayout.ts'
 import React, { useState, useEffect } from 'react'
 import { Printer, Download, X, CheckCircle, AlertTriangle, AlertCircle } from 'lucide-react'
 import type { CashShift } from '../../types/index.ts'
@@ -112,6 +113,7 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
               <p className="text-[10px] text-slate-600">Servicio de Transporte y Encomiendas</p>
               <p className="text-[10px] font-bold text-slate-700">{branchName.toUpperCase()}</p>
               <p className="text-[9px] text-slate-400">Punata - Cochabamba • Bolivia</p>
+              {officeLines.map(line => <p key={line}>{line}</p>)}
             </div>
 
             {shift.closingSummary && (
@@ -354,10 +356,14 @@ export const CashTicket80mm: React.FC<CashTicket80mmProps> = ({ shift, onClose }
             box-shadow: none !important;
             background: #ffffff !important;
             color: #000000 !important;
-            font-size: ${ticketWidth === '80mm' ? '9.5px' : '8px'} !important;
+            font-size: ${ticketWidth === '80mm' ? '14px' : '13px'} !important;
+            font-family: Arial, sans-serif;
+            text-align: center;
             line-height: 1.25 !important;
             overflow: visible !important;
           }
+          #thermal-print-area * { font-size: inherit !important; color: black !important; text-align: center !important; }
+          #thermal-print-area img[alt="Logotipo Expreso Punata"] { height: auto; width: 100%; max-height: ${ticketWidth === '80mm' ? '36mm' : '26mm'}; }
           .fixed, .backdrop-blur-sm, [class*="bg-slate-900"] {
             background: transparent !important;
           }

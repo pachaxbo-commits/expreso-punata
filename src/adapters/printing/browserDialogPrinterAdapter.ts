@@ -1,3 +1,4 @@
+import { thermalCss, thermalLogo, officeFooter, recipientLabel, receiptSignatures, needsSignatures } from './thermalLayout.ts'
 import QRCode from 'qrcode'
 import { ticketLogoCss, ticketLogoUrl } from './ticketLogoPresentation.ts'
 import { readableError } from '../../utils/readableError.ts'
@@ -142,17 +143,18 @@ export async function buildDocumentHtml(
     .footer-notes { font-size: 9.5px; text-align: center; margin-top: 6px; color: #222; }
     .agency-contacts { font-size: 9px; text-align: center; line-height: 1.35; margin-top: 3px; }
     .badge { display: inline-block; padding: 1.5px 5px; border: 1px solid #000; font-weight: bold; font-size: 10.5px; }
+    ${isThermal ? thermalCss(paperFormat) : ''}
   </style>
 </head>
 <body>
 
   <!-- ENCABEZADO INSTITUCIONAL OFICIAL (EXCLUSIVAMENTE EXPRESO PUNATA) -->
   <div class="header-box">
-    ${options.includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" alt="Logo institucional" src="${escapeHtml(ticketLogoUrl(doc.logoUrl, isThermal))}" referrerpolicy="no-referrer">` : ''}
+    ${isThermal && options.includeLogo !== false ? thermalLogo : options.includeLogo && (doc.logoUrl?.startsWith('https://') || doc.logoUrl?.startsWith('/brand/')) ? `<img class="logo" alt="Logo institucional" src="${escapeHtml(ticketLogoUrl(doc.logoUrl, isThermal))}" referrerpolicy="no-referrer">` : ''}
     <div class="company-title">${escapeHtml(doc.companyName || 'EXPRESO PUNATA')}</div>
     <div style="font-size: 10px; margin-top: 1px;">Agencia: ${escapeHtml(doc.branchName || doc.branchId)} ${doc.branchAddress ? '— ' + escapeHtml(doc.branchAddress) : ''}</div>
-    ${doc.branchPhone ? `<div style="font-size: 10px;">Teléfono: ${escapeHtml(doc.branchPhone)}</div>` : ''}
-    ${doc.documentType === 'shipment_guide' && doc.guideAgencyAddresses?.length ? `<div class="agency-contacts">${doc.guideAgencyAddresses.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
+    ${!isThermal && doc.branchPhone ? `<div style="font-size: 10px;">Teléfono: ${escapeHtml(doc.branchPhone)}</div>` : ''}
+    ${!isThermal && doc.documentType === 'shipment_guide' && doc.guideAgencyAddresses?.length ? `<div class="agency-contacts">${doc.guideAgencyAddresses.map(agency => `<div><b>${escapeHtml(agency.name)}:</b> ${escapeHtml(agency.address)}${agency.phone ? ` · Tel. ${escapeHtml(agency.phone)}` : ''}</div>`).join('')}${doc.guideMobilePhones?.length ? `<div><b>Celulares:</b> ${doc.guideMobilePhones.map(escapeHtml).join(' · ')}</div>` : ''}</div>` : ''}
     <div class="separator-solid"></div>
     <div class="doc-title uppercase">${escapeHtml(doc.title)}</div>
     ${doc.subtitle ? `<div style="font-size: 10.5px;">${escapeHtml(doc.subtitle)}</div>` : ''}
@@ -196,7 +198,7 @@ export async function buildDocumentHtml(
       ${doc.sender.phone ? `<div style="font-size: 10.5px; margin-left: 6px;">Tel: ${escapeHtml(doc.sender.phone)} ${doc.sender.docNumber ? `| Doc: ${escapeHtml(doc.sender.docType || 'CI')} ${escapeHtml(doc.sender.docNumber)}` : ''}</div>` : ''}
     ` : ''}
     ${doc.recipient ? `
-      <div style="margin-top: 2px;"><span class="info-label">Consignatario:</span> ${escapeHtml(doc.recipient.name)}</div>
+      <div style="margin-top: 2px;"><span class="info-label">${recipientLabel(doc)}:</span> ${escapeHtml(doc.recipient.name)}</div>
       ${doc.recipient.phone ? `<div style="font-size: 10.5px; margin-left: 6px;">Tel: ${escapeHtml(doc.recipient.phone)} ${doc.recipient.docNumber ? `| Doc: ${escapeHtml(doc.recipient.docType || 'CI')} ${escapeHtml(doc.recipient.docNumber)}` : ''}</div>` : ''}
       ${doc.recipient.relationship ? `<div style="font-size: 10.5px; margin-left: 6px;">Parentesco: ${escapeHtml(doc.recipient.relationship)}</div>` : ''}
     ` : ''}
@@ -262,7 +264,7 @@ export async function buildDocumentHtml(
   ` : ''}
 
   <!-- FIRMAS DIGITALES O MANUSCRITAS -->
-  ${doc.signatures ? `
+  ${isThermal && needsSignatures(doc) ? receiptSignatures : doc.signatures ? `
     <div class="signatures-box prevent-split">
       <div class="signature-slot">
         ${doc.signatures.signatureDataUrl ? `<img class="signature-preview" src="${doc.signatures.signatureDataUrl}" alt="Firma">` : '<div style="height: 30px;"></div>'}
@@ -288,9 +290,9 @@ export async function buildDocumentHtml(
   <div class="footer-notes prevent-split">
     ${doc.documentType === 'shipment_guide' ? `<div style="margin:1mm 0;font-style:italic">${escapeHtml(String(doc.metadata?.swornDeclarationText || 'El remitente declara bajo su responsabilidad que el contenido informado es verídico y no incluye artículos prohibidos.'))}</div>` : ''}
     <div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>
-    <div>Expreso Punata — Cochabamba y Punata</div>
+    ${isThermal ? officeFooter : '<div>Expreso Punata — Cochabamba y Punata</div>'}
     ${doc.documentType === 'shipment_guide' && (paperFormat === '58mm' || paperFormat === '80mm') ? '<div><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>' : ''}
-    ${(doc.footerNotes || []).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
+    ${(doc.footerNotes || []).filter(n => !n.includes('NO CONSTITUYE FACTURA FISCAL')).map(note => `<div>${escapeHtml(note)}</div>`).join('')}
   </div>
 
 </body>

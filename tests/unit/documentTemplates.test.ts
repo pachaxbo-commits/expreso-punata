@@ -56,14 +56,14 @@ test('default shipment presentation is centered and the agency copy is compact a
   assert.equal(await buildDocumentHtml(sample('shipment_guide'), '80mm', { documentTemplate: template }), html)
 })
 
-test('official logo is enabled for browser shipment guides at 58mm without enabling other 58mm documents or RawBT', async () => {
+test('official logo is enabled for thermal browser tickets without requiring RawBT graphics', async () => {
   assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'network_tcp'), true)
-  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '80mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'member_due_receipt', '58mm', 'rawbt_intent'), false)
-  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '80mm', 'browser_dialog'), false)
+  assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '80mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'shipment_guide', '58mm', 'rawbt_intent'), false)
   assert.equal(shouldIncludeDocumentLogo(true, 'shipment_guide', '80mm', 'browser_dialog'), true)
   assert.equal(shouldIncludeDocumentLogo(false, 'payment_receipt', '58mm', 'browser_dialog', true), true)
@@ -114,9 +114,23 @@ test('payment receipts for sports, transport and conflicts show the thermal logo
   fineReceipt.metadata = { unionFinePaymentReceipt: true }
 
   for (const width of ['58mm', '80mm'] as const) {
+    const fine = { ...fineReceipt, documentType: 'union_fine_receipt' as const, metadata: {} }
+    const layout = createDefaultDocumentTemplate(fine.documentType)
+    const raw = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(fine, width, layout).toBytes())
+    for (const output of [raw, await buildDocumentTemplateHtml(fine, width, layout)]) {
+      assert.match(output, /Afiliado multado[\s\S]*Afiliado Ficticio/)
+      assert.match(output, /Entregado por[\s\S]*Recibido por/)
+      assert.doesNotMatch(output, /Destinatario|bultos|Consignatario/i)
+    }
     const html = await buildDocumentTemplateHtml(fineReceipt, width, { ...template, paperFormat: width }, { includeLogo: true, includeQr: false })
     assert.match(html, new RegExp(`<img class="logo" src="/brand/expreso-punata-logo-thermal\\.png"`))
     assert.match(html, /REC-MUL-2026-00001/)
+    assert.match(html, /Afiliado multado/)
+    assert.doesNotMatch(html, /Destinatario|bultos|Consignatario/i)
+    assert.equal(html.match(/Inasistencia ficticia/g)?.length, 1)
+    assert.match(html, /Entregado por.*Recibido por/)
+    assert.match(html, /4577050.*4569662.*67401648/)
+    assert.equal(html.match(/NO CONSTITUYE FACTURA FISCAL/g)?.length, 1)
     assert.match(html, /SOC-TEST-001 - Afiliado Ficticio/)
     assert.match(html, /Deportes: Inasistencia ficticia/)
     assert.match(html, /Bs 15\.00/)
@@ -245,10 +259,10 @@ test('guide prints both official addresses before a single notice in each copy',
   const receiptHtml = await buildDocumentHtml(sample('payment_receipt'), 'letter')
   assert.doesNotMatch(receiptHtml, /Recoja su encomienda a la brevedad posible/)
   const rawbtText = new TextDecoder('windows-1252').decode(buildEscPosTemplateDocument(doc, '80mm', template, { includeQr: false }).toBytes())
-  assert.doesNotMatch(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
-  assert.doesNotMatch(rawbtText, /Oficina Cochabamba: Av\. República, esquina Guayaramerín\./)
-  assert.doesNotMatch(rawbtText, /Tel: 4577050|Tel: 4569662/)
-  assert.doesNotMatch(rawbtText, /Celulares: 67401648/)
+  assert.match(rawbtText, /Oficina Punata: Calle Bolívar y Antofagasta\./)
+  assert.match(rawbtText, /Oficina Cochabamba: Av\. República, esquina Guayaramerín\./)
+  assert.match(rawbtText, /Tel\. 4577050[\s\S]+Tel\. 4569662/)
+  assert.match(rawbtText, /Celulares: 67401648/)
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Pagado</)
   doc.financials = { ...doc.financials!, paymentTiming: 'destination_cod', paymentStatus: 'pending' }
   assert.match(await buildDocumentTemplateHtml(doc, '58mm', template, { copyIndex: 0 }), />Por pagar en destino</)

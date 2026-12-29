@@ -78,6 +78,12 @@ test('Deportes: convocatoria, asistencia, multas idempotentes, justificaciones, 
     auth: { uid: treasurerUid },
     data: { eventId: created.eventId, memberId: memberIds[index], attendance: value, reason: 'Control de cancha', idempotencyKey: key },
   })
+  for (const mark of ['late', 'absent']) {
+    const result = await attendance(0, mark, `no-policy-${mark}-${suffix}`)
+    assert.equal(result.fineId, null)
+    assert.equal((await db.collection('union_fines').doc(`sports_${created.eventId}_${memberIds[0]}`).get()).exists, false)
+  }
+  await eventRef.update({ finePolicy: { lateFineCents: 5000, absentFineCents: 10000, version: 1 } })
   const present = await attendance(0, 'present', `sports-present-${suffix}`)
   assert.equal(present.fineId, null, 'la asistencia puntual no genera multa')
   const lateInput = { eventId: created.eventId, memberId: memberIds[1], attendance: 'late', reason: 'Control de cancha', idempotencyKey: `sports-late-${suffix}` }

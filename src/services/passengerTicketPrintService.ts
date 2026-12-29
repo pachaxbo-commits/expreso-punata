@@ -1,3 +1,4 @@
+import { thermalCss, thermalLogo, officeFooter } from '../adapters/printing/thermalLayout.ts'
 import QRCode from 'qrcode'
 import { formatCurrencyBob } from '../domain/parcelEngine.ts'
 import type { PassengerTicketOperation } from '../types/index.ts'
@@ -53,7 +54,7 @@ export async function buildPassengerTicketPairHtml(
         paymentVerification: `QR VERIFICADO · ${formatDateTime(operation.paymentVerifiedAtIso)}`,
         settlement: operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CONDUCTOR' : 'PENDIENTE DE ENTREGA AL CONDUCTOR',
       },
-    }, `${paperWidth}mm`, options.documentTemplate, { includeLogo: false })
+    }, `${paperWidth}mm`, options.documentTemplate, { includeLogo: true })
   }
   const ticketCode = escapeHtml(operation.ticketCode)
   const qrDataUrl = await QRCode.toDataURL(operation.ticketCode, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
@@ -80,9 +81,10 @@ export async function buildPassengerTicketPairHtml(
   *{box-sizing:border-box}body{margin:0;background:#e2e8f0;color:#0f172a;font:12px Arial,sans-serif}.tickets{display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px}.ticket{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;width:min(100%,76mm);box-shadow:0 2px 8px #0f172a20}.brand{text-align:center;color:#064e3b;font-weight:800;font-size:15px}.title{text-align:center;font-weight:800;font-size:13px;margin:8px 0}.row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed #cbd5e1;padding:4px 0}.row span{color:#475569}.row strong{text-align:right}.total{font-size:13px;color:#064e3b}.status{text-align:center;border:1px solid #059669;background:#ecfdf5;color:#065f46;padding:7px;font-weight:800;margin-top:8px}.qrbox{text-align:center;margin-top:8px}.qr{width:100px;height:100px}.code{font-family:monospace;font-weight:800;letter-spacing:.06em}.foot{text-align:center;color:#64748b;font-size:9px;margin-top:6px}.duplicate{text-align:center;background:#fef3c7;color:#92400e;font-weight:800;padding:5px;margin:-4px -4px 8px;border:1px dashed #b45309}.ticket+.ticket{border-top:2px dashed #64748b}
   @media screen and (min-width:600px){.ticket{width:76mm}}
   @media print{@page{size:${paperWidth}mm auto;margin:2mm}body{background:#fff}.tickets{display:block;padding:0}.ticket{width:${paperWidth - 4}mm;max-width:none;margin:0 auto;border:0;border-radius:0;box-shadow:none;break-after:page;page-break-after:always;padding:1mm}.ticket:last-child{break-after:auto;page-break-after:auto}.ticket+.ticket{border-top:0}.duplicate{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+  ${thermalCss(paperWidth === 58 ? '58mm' : '80mm')}
 </style></head><body><main class="tickets">
-<article class="ticket" data-ticket-copy="office">${reprintBanner}<div class="brand">${brand}</div><div class="title">COMPROBANTE DE OFICINA</div>${commonDetails}<div class="status">PAGADO / ${operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CONDUCTOR' : 'PENDIENTE DE ENTREGA AL CONDUCTOR'}</div><div class="foot">Respaldo de pago QR y entrega al conductor · No es factura fiscal</div>${notice}</article>
-<article class="ticket" data-ticket-copy="driver">${reprintBanner}<div class="brand">${brand}</div><div class="title">PASAJE PAGADO</div>${commonDetails}<div class="status">PAGO VERIFICADO · PRESENTAR AL CONDUCTOR</div><div class="qrbox">${qr}<div class="code">${ticketCode}</div></div><div class="foot">La validez del pasaje se consulta en el registro digital · No es factura fiscal</div>${notice}</article>
+<article class="ticket" data-ticket-copy="office">${thermalLogo}${reprintBanner}<div class="brand">${brand}</div><div class="title">COMPROBANTE DE OFICINA</div>${commonDetails}<div class="status">PAGADO / ${operation.settlementStatus === 'delivered' ? 'ENTREGADO AL CONDUCTOR' : 'PENDIENTE DE ENTREGA AL CONDUCTOR'}</div><div class="foot">Respaldo de pago QR y entrega al conductor · No es factura fiscal</div>${notice}${officeFooter}</article>
+<article class="ticket" data-ticket-copy="driver">${thermalLogo}${reprintBanner}<div class="brand">${brand}</div><div class="title">PASAJE PAGADO</div>${commonDetails}<div class="status">PAGO VERIFICADO · PRESENTAR AL CONDUCTOR</div><div class="qrbox">${qr}<div class="code">${ticketCode}</div></div><div class="foot">La validez del pasaje se consulta en el registro digital · No es factura fiscal</div>${notice}${officeFooter}</article>
 </main></body></html>`
 }
 
