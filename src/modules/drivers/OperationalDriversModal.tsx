@@ -1,3 +1,5 @@
+import { subscribeVehicles } from '../../services/dispatchService'
+import type { Vehicle } from '../../types'
 import React, { useState, useEffect } from 'react'
 import { X, Truck, UserCheck, AlertCircle, Save } from 'lucide-react'
 import type { DriverDirectoryEntry, UserProfile } from '../../types/index.ts'
@@ -38,6 +40,13 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
   const canEditIdentity = !isEditing || isOperationalAdmin(currentUser) || currentUser.role === 'encargado_agencia'
 
   const [fullName, setFullName] = useState('')
+  const [vehicleId, setVehicleId] = useState('')
+  const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  const selectedVehicle = vehicles.find(v => v.id === vehicleId)
+  const vehicleScope = selectedVehicle?.operatingScope || selectedVehicle?.branchId
+  useEffect(() => {
+    if (isOpen && !editingDriver) return subscribeVehicles(setVehicles)
+  }, [isOpen, editingDriver])
   const [mobileNumber, setMobileNumber] = useState('')
   const [plate, setPlate] = useState('')
   const [phone, setPhone] = useState('')
@@ -61,6 +70,7 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
       setFullName('')
       setMobileNumber('')
       setPlate('')
+      setVehicleId('')
       setPhone('')
       setBranchId(
         defaultBranchId === 'punata' || defaultBranchId === 'cochabamba'
@@ -103,6 +113,7 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
       const driverData = canEditIdentity
         ? {
             fullName: fullName.trim(),
+            existingVehicleId: !editingDriver && vehicleId ? vehicleId : null,
             mobileNumber: mobileNumber.trim(),
             plate: plate.trim().toUpperCase(),
             phone: phoneValidation.normalized,
@@ -199,13 +210,27 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
+            {!editingDriver && <label className="col-span-full block text-xs font-bold">Móvil del conductor
+              <select className="mt-1 block w-full rounded-xl border p-2" value={vehicleId} onChange={e => {
+                const chosen = vehicles.find(v => v.id === e.target.value)
+                setVehicleId(chosen?.id || '')
+                const scope = chosen?.operatingScope || chosen?.branchId
+                if (scope === 'punata' || scope === 'cochabamba') setBranchId(scope)
+                setMobileNumber(chosen?.mobileNumber || '')
+                setPlate(chosen?.plate || '')
+              }}>
+                <option value="">Registrar un móvil nuevo</option>
+                {vehicles.filter(v => v.status === 'active').map(v => <option key={v.id} value={v.id}>Usar móvil {v.mobileNumber} · {v.plate} {v.assignedDriverName ? '(compartido)' : ''}</option>)}
+              </select>
+              <span className="block mt-1 font-normal">Si otro conductor usa el mismo auto, elija su móvil. Se conserva el titular.</span>
+            </label>}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Nº de móvil *
               </label>
               <input
                 type="text"
-                value={mobileNumber}
+                value={mobileNumber} readOnly={!!vehicleId && !editingDriver}
                 onChange={(e) => setMobileNumber(e.target.value)}
                 disabled={!canEditIdentity}
                 placeholder="Ej. 14"
@@ -220,7 +245,7 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
               </label>
               <input
                 type="text"
-                value={plate}
+                value={plate} readOnly={!!vehicleId && !editingDriver}
                 onChange={(e) => setPlate(e.target.value.toUpperCase())}
                 disabled={!canEditIdentity}
                 placeholder="Ej. 4055-XYZ"
@@ -251,7 +276,7 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value as OperationalDriverBranchScope)}
-                disabled={!canEditIdentity}
+                disabled={!canEditIdentity || vehicleScope === 'punata' || vehicleScope === 'cochabamba'}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b] focus:outline-none disabled:bg-slate-100"
               >
                 <option value="both">Ambas agencias</option>

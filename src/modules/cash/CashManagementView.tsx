@@ -1,3 +1,5 @@
+import { movementLabel, outgoing } from '../../domain/movementLabels'
+import { PrintExpense, ShiftExpenses } from './MovementReceipt'
 import { isOperationalAdmin } from '../auth/operationalRoles'
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import type { QueryDocumentSnapshot } from 'firebase/firestore'
@@ -104,6 +106,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
   const [isHandoverModalOpen, setIsHandoverModalOpen] = useState(false)
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false)
   const [isDriverSettlementOpen, setIsDriverSettlementOpen] = useState(false)
+  const [expenseHistory,setExpenseHistory] = useState<CashShift | null>(null)
   const [ticketShiftToPrint, setTicketShiftToPrint] = useState<CashShift | null>(null)
   const [handoverToPrint, setHandoverToPrint] = useState<CashShiftHandover | null>(null)
 
@@ -123,6 +126,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
         setIsLoading(false)
       },
       (err) => {
+        setActiveShift(null)
         console.error('Error al suscribir a turno activo:', err)
         setIsLoading(false)
       }
@@ -175,6 +179,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
       return
     }
 
+    setMovements([])
     const unsubscribe = subscribeShiftMovements(
       activeShift.id,
       currentBranch.id,
@@ -238,15 +243,15 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
     return movements.filter((m) => {
       // Filtro por método / tipo
       if (movementFilterMethod === 'expense') {
-        if (!['expense', 'passenger_ticket_payout'].includes(m.type)) return false
+        if (!outgoing(m)) return false
       } else if (movementFilterMethod !== 'all') {
-        if (m.paymentMethod !== movementFilterMethod || m.type === 'expense') return false
+        if (m.paymentMethod !== movementFilterMethod) return false
       }
 
       // Filtro por búsqueda
       if (!movementSearch) return true
       const q = movementSearch.toLowerCase()
-      const conceptMatch = m.concept.toLowerCase().includes(q)
+      const conceptMatch = (m.concept + ' ' + movementLabel(m)).toLowerCase().includes(q)
       const guideMatch = m.trackingCode ? m.trackingCode.toLowerCase().includes(q) : false
       const refMatch = m.referenceId ? m.referenceId.toLowerCase().includes(q) : false
       return conceptMatch || guideMatch || refMatch
@@ -419,7 +424,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                       </span>
                       <span>•</span>
                       <span>
-                        {new Date(activeShift.openedAt).toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(activeShift.openedAt).toLocaleTimeString('es-BO', { timeZone:'America/La_Paz', hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
                   </div>
@@ -617,15 +622,14 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium">
                         {filteredMovements.map((mov) => {
-                          const isPassengerTicketPayout = mov.type === 'passenger_ticket_payout'
-                          const isExpense = mov.type === 'expense' || isPassengerTicketPayout || mov.amountCents < 0
+                          const isExpense = outgoing(mov) || mov.amountCents < 0
                           const isInit = mov.type === 'initial_cash'
                           const amountFormatted = formatCurrencyBob(Math.abs(mov.amountCents), true)
 
                           return (
                             <tr key={mov.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="p-3 text-slate-500 whitespace-nowrap">
-                                {mov.timestamp ? new Date(mov.timestamp).toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'N/D'}
+                                {mov.timestamp ? new Date(mov.timestamp).toLocaleTimeString('es-BO', { timeZone:'America/La_Paz', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'N/D'}
                               </td>
                               <td className="p-3">
                                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
@@ -664,31 +668,8 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                                 )}
                               </td>
                               <td className="p-3 whitespace-nowrap">
-                                {isInit ? (
-                                  <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-                                    Fondo Base
-                                  </span>
-                                ) : isExpense ? (
-                                  <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                                    Egreso
-                                  </span>
-                                ) : isPassengerTicketPayout ? (
-                                  <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                                    Entrega de pasajes
-                                  </span>
-                                ) : mov.type === 'driver_remittance' ? (
-                                  <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                    {mov.settlementType === 'partial' || mov.concept?.includes('parcial') ? 'Rendición Parcial' : 'Rendición Completa'}
-                                  </span>
-                                ) : mov.type === 'cod_income' ? (
-                                  <span className="text-[10px] font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
-                                    Cobro en destino ingresado a caja
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                    Cobro Encomienda (Origen)
-                                  </span>
-                                )}
+                                <span className={isExpense ? 'text-rose-800 font-bold' : 'text-emerald-800 font-bold'}>{movementLabel(mov)}</span>
+                                {outgoing(mov) && <div className="mt-1"><PrintExpense movement={mov}/></div>}
                               </td>
                               <td className="p-3 text-right whitespace-nowrap font-bold">
                                 <span
@@ -807,7 +788,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                         <td className="p-3 whitespace-nowrap text-slate-500">
                           <div>{new Date(sh.openedAt).toLocaleDateString('es-BO')}</div>
                           <div className="text-[10px] text-slate-400">
-                            {sh.closedAt ? new Date(sh.closedAt).toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }) : 'Abierto'}
+                            {sh.closedAt ? new Date(sh.closedAt).toLocaleTimeString('es-BO', { timeZone:'America/La_Paz', hour: '2-digit', minute: '2-digit' }) : 'Abierto'}
                           </div>
                         </td>
                         <td className="p-3 whitespace-nowrap font-medium text-slate-700">
@@ -847,6 +828,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
                           )}
                         </td>
                         <td className="p-3 text-right whitespace-nowrap">
+                          <button type="button" className="mr-2 rounded border px-2 py-1 font-bold" onClick={()=>setExpenseHistory(sh)}>Egresos</button>
                           <button
                             onClick={() => setTicketShiftToPrint(sh)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
@@ -964,6 +946,7 @@ export const CashManagementView: React.FC<CashManagementViewProps> = ({
       )}
 
       {/* MODAL 3: REGISTRAR EGRESO MENOR */}
+      {expenseHistory && <ShiftExpenses key={expenseHistory.id} shift={expenseHistory} onClose={()=>setExpenseHistory(null)}/>}
       {isExpenseModalOpen && activeShift && (
         <RegisterExpenseModal
           currentBranch={currentBranch}

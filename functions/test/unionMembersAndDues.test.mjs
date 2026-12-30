@@ -4,7 +4,7 @@ import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import {
   manageUnionMember,
-  monthlyDuesCalendar,
+  voidMemberDuePayment, unionLedgerPage, monthlyDuesCalendar,
   generateMonthlyDues,
   collectMemberDue,
   getMemberAccountStatement,
@@ -323,6 +323,21 @@ test('5. RECAUDACIÓN DE CUOTA EN CAJA: Cobro en ventanilla ingresa a turno acti
   assert.equal(dueFinal.data().status, 'paid')
   assert.equal(dueFinal.data().balanceCents, 0)
   assert.equal(dueFinal.data().paymentsCount, 2)
+  const auth = {uid:'admin-1'}
+  const list = await unionLedgerPage.run({auth,data:{kind:'dues',branchId:'punata'}})
+  const row = list.rows.find(r => r.id === dueId)
+  assert.equal(row.payments.length,2)
+  const data = {dueId,paymentId:row.payments[0].id,branchId:'punata',reason:'Corrección en ventanilla'}
+  await createTestUser('operador-test','secretaria','punata')
+  await assert.rejects(() => voidMemberDuePayment.run({auth:{uid:'operador-test'},data}),{code:'permission-denied'})
+  await assert.rejects(() => voidMemberDuePayment.run({auth,data:{...data,branchId:'cochabamba'}}),{code:'failed-precondition'})
+  const results = await Promise.allSettled([1,2].map(()=>voidMemberDuePayment.run({auth,data})))
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  assert.equal((await dueFinal.ref.get()).data().balanceCents,row.payments[0].amount)
+  assert.equal((await shiftDocFinal.ref.get()).data().expectedCashCents,15000-row.payments[0].amount)
+  await shiftDocFinal.ref.update({status:'closed'})
+  await assert.rejects(() => voidMemberDuePayment.run({auth,data:{...data,paymentId:row.payments[1].id}}),{code:'failed-precondition'})
+
 })
 
 test('6. RECAUDACIÓN: Idempotencia estricta previene duplicar cobros ante reintentos', async () => {

@@ -41,18 +41,18 @@ test('catalog contains only actual thermal print paths and does not advertise re
   assert.ok(!DOCUMENT_PRINT_CATALOG.some(item => item.type === 'discrepancy_act'))
 })
 
-test('default shipment presentation is centered and the agency copy is compact and institutionally minimal', async () => {
+test('shipment customer and agency copies are identical and centered', async () => {
   const template = createDefaultDocumentTemplate('shipment_guide')
   const html = await buildDocumentTemplateHtml(sample('shipment_guide'), '80mm', template)
   assert.match(html, /text-align:center/)
-  assert.match(html, /COPIA AGENCIA/)
+  assert.doesNotMatch(html, /COPIA AGENCIA/)
   assert.equal((html.match(/class="copy /g) || []).length, 2)
   assert.match(html, /Remitente de prueba/)
   assert.match(html, /Destinatario de prueba/)
   assert.doesNotMatch(html, /Dirección de prueba/)
-  const agencySection = html.split('class="copy agency"')[1]
-  assert.ok(agencySection)
-  assert.doesNotMatch(agencySection, /Dirección de prueba|Teléfono institucional/)
+  const sections = html.match(/<section[^]*?<\/section>/g)
+  assert.equal(sections?.length,2)
+  assert.equal(sections[0],sections[1])
   assert.equal(await buildDocumentHtml(sample('shipment_guide'), '80mm', { documentTemplate: template }), html)
 })
 
@@ -207,7 +207,7 @@ test('guide blocks follow saved field order and omit disabled or empty content a
     assert.doesNotMatch(client, /class="qr"|field-senderPhone/)
     assert.equal(client, await buildDocumentHtml(doc, width, { ...options, documentTemplate: template }))
     const agency = await buildDocumentTemplateHtml(doc, width, template, { copyIndex: 1 })
-    assert.match(agency, /COPIA AGENCIA/)
+    assert.equal(agency, client)
     for (const html of [client, agency]) {
       assert.equal((html.match(/class="copy /g) || []).length, 1)
       assert.match(html, /EP-TEST-001/)

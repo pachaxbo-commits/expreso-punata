@@ -461,6 +461,7 @@ async function createShipmentOperation(request) {
     }
     const vehicleAssignedId = vehicleData.assignedDriverId || vehicleData.assignedDriverUid || null
     const matchesDriver = !vehicleAssignedId ||
+      (assignedDriver.vehicleId === vehicleDoc.id && vehicleData.sharedDriverIds?.includes(assignedDriver.driverId)) ||
       vehicleAssignedId === assignedDriver.driverId ||
       (assignedDriver.authUid && vehicleAssignedId === assignedDriver.authUid)
     if (!matchesDriver) {
@@ -964,8 +965,8 @@ export const updateShipment = onCall({ cors: true }, async (request) => {
       const data = vehicle.data()
       const linked = data?.assignedDriverId || data?.assignedDriverUid
       if (!driver || data?.status !== 'active' || !['both', currentData.originBranchId].includes(driver.branchId) ||
-          (data.branchId && !['both',currentData.originBranchId].includes(data.branchId)) ||
-          (linked && linked !== driver.driverId && linked !== driver.authUid)) {
+          (data.branchId && !['both',currentData.originBranchId].includes(data.operatingScope || data.branchId)) ||
+          (linked && linked !== driver.driverId && linked !== driver.authUid && !(driver.vehicleId === vehicle.id && data.sharedDriverIds?.includes(driver.driverId)))) {
         throw new HttpsError('failed-precondition', 'El móvil y el conductor deben estar activos y habilitados juntos en origen.')
       }
       const assignment = { vehicleId, mobileNumber: data.mobileNumber || driver.mobileNumber || '', vehiclePlate: data.plate || driver.plate || '',
@@ -4676,26 +4677,21 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
         if (vData.status === 'inactive') {
           throw new HttpsError('failed-precondition', 'El vehículo seleccionado está inactivo.')
         }
-        if (vData.assignedDriverId || vData.assignedDriverUid) {
-          throw new HttpsError('already-exists', `El vehículo ${vData.plate} ya está vinculado a otro conductor (${vData.assignedDriverName || 'asignado'}).`)
+        if (vData.status !== 'active' || normalizePlateKeyServer(vData.plate) !== plateKey ||
+            normalizeMobileKeyServer(vData.mobileNumber) !== mobileKey ||
+            ((vData.operatingScope || vData.branchId) && (vData.operatingScope || vData.branchId) !== 'both' && (vData.operatingScope || vData.branchId) !== branchId)) {
+          throw new HttpsError('failed-precondition', 'Seleccione un móvil activo de la agencia con placa y número coincidentes.')
         }
         vehicleRef = existingVehicleSnap.ref
         vehicleId = existingVehicleSnap.id
-        vehiclePayload = {
-          ...vData,
-          assignedDriverId: driverId,
-          assignedDriverName: fullName,
-          assignedDriverPhone: phoneCheck.normalized,
-          updatedAt: now,
-          updatedAtIso: nowIso,
+        vehiclePayload = vData
+        // El chofer adicional queda ligado al vehículo en su propia ficha. Conservar titular y placa.
+        if (!vData.assignedDriverId && !vData.assignedDriverUid) {
+          transaction.update(vehicleRef, { assignedDriverId: driverId, assignedDriverName: fullName,
+            assignedDriverPhone: phoneCheck.normalized, updatedAt: now, updatedAtIso: nowIso })
+        } else {
+          transaction.update(vehicleRef, { sharedDriverIds: FieldValue.arrayUnion(driverId), updatedAt: now, updatedAtIso: nowIso })
         }
-        transaction.update(vehicleRef, {
-          assignedDriverId: driverId,
-          assignedDriverName: fullName,
-          assignedDriverPhone: phoneCheck.normalized,
-          updatedAt: now,
-          updatedAtIso: nowIso,
-        })
       } else {
         if (plateLockSnap.exists || !existingPlateSnap.empty) {
           throw new HttpsError('already-exists', `Ya existe un móvil registrado con la placa ${plate}.`)
@@ -4878,6 +4874,9 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
       const plateChanged = isManager && driverData.plate !== undefined && newPlateKey !== oldPlateKey
       const mobileChanged = isManager && driverData.mobileNumber !== undefined && newMobileKey !== oldMobileKey
 
+      if ((plateChanged || mobileChanged) && vehicleSnap?.data()?.sharedDriverIds?.length) {
+        throw new HttpsError('failed-precondition', 'Este móvil es compartido. Edite el vehículo desde Flota.')
+      }
       if (plateChanged && (newPlate.length < 4 || !newPlateKey)) {
         throw new HttpsError('invalid-argument', 'La placa del vehículo es inválida.')
       }
@@ -4929,7 +4928,7 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
       }
 
       transaction.update(driverRef, { ...updates, operationalEditedAtIso: nowIso })
-      if (vehicleSnap?.exists) {
+      if (vehicleSnap?.exists && !vehicleSnap.data().sharedDriverIds?.includes(cleanDriverId)) {
         transaction.update(vehicleSnap.ref, vehicleUpdates)
       }
 
@@ -4983,7 +4982,7 @@ export const manageOperationalDriver = onCall({ cors: true }, async (request) =>
         updatedAt: now,
         updatedAtIso: nowIso,
       })
-      if (vehicleSnap?.exists) {
+      if (vehicleSnap?.exists && !vehicleSnap.data().sharedDriverIds?.length) {
         transaction.update(vehicleSnap.ref, { status: nextStatus, updatedAt: now, updatedAtIso: nowIso })
       }
       transaction.set(db.collection('audit_logs').doc(), {
@@ -7053,6 +7052,111 @@ export const generateMonthlyDues = onCall({ cors: true }, async (request) => {
  * Transaccional: vincula a turno de caja activo si es cobrado en ventanilla,
  * actualiza balance, registra pago inmutable y genera movimiento financiero.
  */
+// Listado administrativo paginado. Cada fila se autoriza antes de proyectar sus datos.
+export const unionLedgerPage = onCall({ cors: true }, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Inicie sesión.')
+  const user = (await db.collection('users').doc(request.auth.uid).get()).data()
+  if (!user?.isActive || !isOperationalAdmin(user)) throw new HttpsError('permission-denied', 'Solo administración puede consultar este listado.')
+  const { kind, branchId, cursor, start, end } = request.data || {}
+  const collections = { dues:'union_dues', loans:'union_loans', fines:'union_fines', sports:'union_sports_events' }
+  if (!Object.hasOwn(collections,kind) || !['punata','cochabamba'].includes(branchId) ||
+      (start && !loanDateIsValid(start)) || (end && !loanDateIsValid(end)) || (start && end && end < start) ||
+      (cursor && (typeof cursor !== 'string' || cursor.includes('/')))) throw new HttpsError('invalid-argument', 'Revise filtros y agencia.')
+  let q = db.collection(collections[kind]).orderBy('__name__')
+  if (cursor) q = q.startAfter(cursor)
+  const page = await q.limit(60).get()
+  const rows = await Promise.all(page.docs.map(async doc => {
+    const d = doc.data()
+    const date = kind === 'dues' ? d.dueDate : kind === 'loans' ? d.grantDate : d.date
+    const instant = d.createdAtIso || d.createdAt?.toDate?.()
+    const day = date || (instant ? new Intl.DateTimeFormat('sv-SE',{timeZone:'America/La_Paz'}).format(new Date(instant)) : '')
+    if ((start && day < start) || (end && (!day || day > end))) return null
+    if (kind === 'sports') {
+      const parts = await doc.ref.collection('participants').get()
+      const visible = await Promise.all(parts.docs.map(async p => {
+        const part = p.data()
+        const member = await db.collection('union_members').doc(part.memberId || p.id).get()
+        if (member.data()?.branchId !== branchId) return null
+        return {id: doc.id + '-' + p.id, day, number:part.memberNumber || member.data().memberNumber, name:part.memberName || member.data().fullName, detail:d.activityName, status:part.attendance || 'pending'}
+      }))
+      return visible.filter(Boolean)
+    }
+    const branch = d.branchId || (d.memberId && (await db.collection('union_members').doc(d.memberId).get()).data()?.branchId)
+    if (branch !== branchId) return null
+    const payments = kind === 'dues' && d.paymentsCount !== 0 ? (await doc.ref.collection('payments').get()).docs.flatMap(p => {
+      const payment = p.data()
+      if (payment.branchId !== branchId || payment.memberId !== d.memberId || payment.dueId !== doc.id) return []
+      return [{ id:p.id, receipt:payment.receiptNumber, amount:payment.amountCents, date:payment.paidAtIso, voided:!!payment.voidedAtIso, shift:!!payment.shiftId }]
+    }) : []
+    return [{ id:doc.id, day, number:d.memberNumber, name:d.memberName, detail:d.periodLabel || d.period || d.loanNumber || d.reason || '',
+      status:d.disbursementStatus === 'pending' ? 'pending_disbursement' : d.status,
+      amount:d.principalCents ?? d.amountCents, paid:d.paidAmountCents ?? d.paidCents ?? 0, balance:d.balanceCents, payments }]
+  }))
+  return { rows:rows.filter(Boolean).flat(), cursor:page.size === 60 ? page.docs.at(-1).id : null }
+})
+
+export const voidMemberDuePayment = onCall({ cors: true }, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Inicie sesión.')
+  const uid = request.auth.uid
+  const {dueId,paymentId,branchId,reason} = request.data || {}
+  if (![dueId,paymentId].every(id => typeof id === 'string' && id && !id.includes('/')) ||
+      !['punata','cochabamba'].includes(branchId) || typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 300) {
+    throw new HttpsError('invalid-argument','Seleccione el recibo e indique el motivo de corrección.')
+  }
+  return db.runTransaction(async tx => {
+    const caller = (await tx.get(db.collection('users').doc(uid))).data()
+    if (!caller?.isActive || !isOperationalAdmin(caller)) throw new HttpsError('permission-denied','Solo administración puede anular una mensualidad.')
+    const dueRef = db.collection('union_dues').doc(dueId)
+    const payRef = dueRef.collection('payments').doc(paymentId)
+    const due = (await tx.get(dueRef)).data()
+    const pay = (await tx.get(payRef)).data()
+    if (!due || !pay || due.memberId !== pay.memberId || pay.dueId !== dueId || pay.branchId !== branchId || due.branchId !== branchId ||
+      !pay.shiftId || !pay.receiptNumber || pay.voidedAtIso) throw new HttpsError('failed-precondition','El pago ya fue anulado o no tiene una caja original verificable.')
+    const shiftRef = db.collection('cash_shifts').doc(pay.shiftId)
+    const shift = (await tx.get(shiftRef)).data()
+    if (shift?.status !== 'open' || shift.branchId !== branchId) throw new HttpsError('failed-precondition','La caja original debe seguir abierta en esta agencia.')
+    const matches = (await tx.get(db.collection('financial_movements').where('receiptNumber','==',pay.receiptNumber))).docs
+      .filter(snap => snap.data().type === 'contribution_income' && snap.data().dueId === dueId)
+    const movement = matches[0]?.data()
+    const amount = pay.amountCents
+    if (matches.length !== 1 || movement.memberId !== pay.memberId || movement.shiftId !== pay.shiftId || movement.branchId !== branchId ||
+      movement.amountCents !== amount || movement.paymentMethod !== pay.paymentMethod || !Number.isSafeInteger(amount) || amount <= 0 ||
+      !(due.paidAmountCents >= amount) || due.amountCents !== due.paidAmountCents + due.balanceCents ||
+      !['cash','qr','transfer'].includes(pay.paymentMethod)) throw new HttpsError('failed-precondition','El recibo no coincide con los movimientos. Revise la caja.')
+    const now = new Date().toISOString()
+    const paid = due.paidAmountCents - amount
+    const balance = due.amountCents - paid
+    const cash = pay.paymentMethod === 'cash' ? amount : 0
+    const adjustment = db.collection('financial_movements').doc()
+    const trace = {dueId,paymentId,memberId:pay.memberId,branchId,shiftId:pay.shiftId,receiptNumber:pay.receiptNumber,originalMovementId:matches[0].id,
+      reason:reason.trim(),operatorUid:uid,operatorName:caller.fullName || 'Administración'}
+    const remaining = paid ? (await tx.get(dueRef.collection('payments'))).docs
+      .filter(doc => doc.id !== paymentId).map(doc => doc.data()).filter(p => !p.voidedAtIso)
+      .sort((a,b) => String(b.paidAtIso).localeCompare(String(a.paidAtIso))) : []
+    if (remaining.reduce((sum,p) => sum+p.amountCents,0) !== paid) {
+      throw new HttpsError('failed-precondition','Los pagos registrados no coinciden con el saldo de la cuota.')
+    }
+    tx.update(payRef,{voidedAtIso:now,voidedByUid:uid,voidReason:trace.reason,adjustmentId:adjustment.id})
+    tx.update(dueRef,{paidAmountCents:paid,paidAmountBob:paid/100,balanceCents:balance,balanceBob:balance/100,
+      paidAtIso:null,paidShiftId:remaining[0]?.shiftId || null,status:paid?'partial':'pending',updatedAtIso:now})
+    const changes = { movementsCount:FieldValue.increment(1),updatedAtIso:now }
+    for (const key of ['totalIncomeCents','contributionsIncomeCents','monthlyFeesIncomeCents',pay.paymentMethod+'IncomeCents']) {
+      if (!(shift.breakdown?.[key] >= amount)) throw new HttpsError('failed-precondition','El desglose del turno no coincide con el pago.')
+      changes['breakdown.'+key] = FieldValue.increment(-amount)
+    }
+    if (cash) {
+      changes.expectedCashCents = FieldValue.increment(-cash)
+      changes.expectedCashBob = (shift.expectedCashCents-cash)/100
+      changes['breakdown.netCashCents'] = FieldValue.increment(-cash)
+    }
+    tx.update(shiftRef,changes)
+    tx.create(adjustment,{...trace,type:'contribution_income',category:'anulacion_mensualidad',amountCents:-amount,amountBob:-amount/100,
+      paymentMethod:pay.paymentMethod,description:'Anulación de mensualidad '+pay.receiptNumber,createdAt:FieldValue.serverTimestamp(),createdAtIso:now,timestamp:now})
+    tx.create(db.collection('audit_logs').doc(),{...trace,action:'void_member_due_payment',amountCents:amount,adjustmentId:adjustment.id,timestampIso:now,timestamp:FieldValue.serverTimestamp()})
+    return {success:true}
+  })
+})
+
 export const collectMemberDue = onCall({ cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Debe iniciar sesión para registrar aportes.')
@@ -7428,6 +7532,7 @@ export const getMemberAccountStatement = onCall({ cors: true }, async (request) 
     let paidBeforeCents = 0
     const payments = paymentSnapshot.docs.map((paymentDoc) => {
       const payment = paymentDoc.data()
+      if (payment.voidedAtIso) return null
       const amountCents = Number.isSafeInteger(payment.amountCents) ? payment.amountCents : 0
       paidBeforeCents += amountCents
       const remainingBalanceCents = Math.max(0, (Number(due.amountCents) || 0) - paidBeforeCents)
@@ -8815,7 +8920,7 @@ async function getFinancialMovementsForRange(startIso, endIso) {
     for (const doc of docs) {
       const movement = { ...doc.data(), id: doc.id }
       const time = Date.parse(financialMovementDateKey(movement))
-      if (time >= Date.parse(startIso) && time <= Date.parse(endIso)) byId.set(doc.id, movement)
+      if (time >= Date.parse(startIso) && time <= Date.parse(endIso)) byId.set(doc.id, { ...movement, timestamp:new Date(time).toISOString() })
     }
   }
   return [...byId.values()]
@@ -9513,6 +9618,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let commercialIncomeCents = 0
     let contributionsIncomeCents = 0
     let fineIncomeCents = 0
+    let loanDisbursementsCents = 0
     let loanRepaymentsCents = 0
     let driverRemittancesCents = 0
     let passengerTicketIncomeCents = 0
@@ -9535,7 +9641,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     for (const m of movements) {
       const amt = m.amountCents || Math.round((Number(m.amountBob) || 0) * 100) || 0
       const isIncome = ['shipment_income', 'cod_income', 'origin_paid', 'driver_route_cod_collected', 'passenger_ticket_income', 'contribution_income', 'monthly_fee_income', 'driver_remittance', 'fine_income', 'loan_repayment'].includes(m.type)
-      const isExpense = ['expense', 'general_expense', 'worker_payroll', 'refund', 'passenger_ticket_payout'].includes(m.type)
+      const isExpense = ['expense', 'general_expense', 'worker_payroll', 'refund', 'passenger_ticket_payout', 'loan_disbursement'].includes(m.type)
 
       if (['shipment_income', 'cod_income', 'origin_paid', 'driver_route_cod_collected'].includes(m.type)) {
         commercialIncomeCents += amt
@@ -9547,14 +9653,16 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         contributionsIncomeCents += amt
       } else if (m.type === 'fine_income') {
         fineIncomeCents += amt
+      } else if (m.type === 'loan_disbursement') {
+        loanDisbursementsCents += Math.abs(amt)
       } else if (m.type === 'loan_repayment') {
         loanRepaymentsCents += amt
       } else if (m.type === 'driver_remittance') {
         driverRemittancesCents += amt
       } else if (['expense', 'general_expense', 'worker_payroll'].includes(m.type)) {
-        expensesCents += amt
+        expensesCents += Math.abs(amt)
       } else if (m.type === 'refund') {
-        refundsCents += amt
+        refundsCents += Math.abs(amt)
       } else if (m.type === 'adjustment') {
         adjustmentsCents += amt
       }
@@ -9564,13 +9672,13 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       if (isIncome) {
         byPaymentMethod[pm].incomeCents += amt
       } else if (isExpense) {
-        byPaymentMethod[pm].expenseCents += amt
+        byPaymentMethod[pm].expenseCents += Math.abs(amt)
       }
 
       // Sucursal
       if (m.branchId && byBranch[m.branchId]) {
         if (isIncome) byBranch[m.branchId].incomeCents += amt
-        if (isExpense) byBranch[m.branchId].expenseCents += amt
+        if (isExpense) byBranch[m.branchId].expenseCents += Math.abs(amt)
         byBranch[m.branchId].netCents = byBranch[m.branchId].incomeCents - byBranch[m.branchId].expenseCents
       }
     }
@@ -9624,6 +9732,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
         contributionsIncomeBob: contributionsIncomeCents / 100,
         fineIncomeCents,
         fineIncomeBob: fineIncomeCents / 100,
+        loanDisbursementsCents,
         loanRepaymentsCents,
         loanRepaymentsBob: loanRepaymentsCents / 100,
         driverRemittancesCents,
@@ -10080,6 +10189,7 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
     let commercialIncomeCents = 0
     let contributionsIncomeCents = 0
     let fineIncomeCents = 0
+    let loanDisbursementsCents = 0
     let loanRepaymentsCents = 0
     let driverRemittancesCents = 0
     let passengerTicketIncomeCents = 0
@@ -10094,10 +10204,11 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
       else if (m.type === 'passenger_ticket_payout') passengerTicketPayoutCents += amt
       else if (['contribution_income', 'monthly_fee_income'].includes(m.type)) contributionsIncomeCents += amt
       else if (m.type === 'fine_income') fineIncomeCents += amt
+      else if (m.type === 'loan_disbursement') loanDisbursementsCents += Math.abs(amt)
       else if (m.type === 'loan_repayment') loanRepaymentsCents += amt
       else if (m.type === 'driver_remittance') driverRemittancesCents += amt
-      else if (['expense', 'general_expense', 'worker_payroll'].includes(m.type)) expensesCents += amt
-      else if (m.type === 'refund') refundsCents += amt
+      else if (['expense', 'general_expense', 'worker_payroll'].includes(m.type)) expensesCents += Math.abs(amt)
+      else if (m.type === 'refund') refundsCents += Math.abs(amt)
     }
 
     // 3. Custodia pendiente de conductores
@@ -10186,7 +10297,8 @@ export const getSystemReport = onCall({ cors: true }, async (request) => {
           contributionsIncomeBob: contributionsIncomeCents / 100,
           fineIncomeCents,
           fineIncomeBob: fineIncomeCents / 100,
-          loanRepaymentsCents,
+          loanDisbursementsCents,
+        loanRepaymentsCents,
           loanRepaymentsBob: loanRepaymentsCents / 100,
           driverRemittancesCents,
           driverRemittancesBob: driverRemittancesCents / 100,
@@ -11875,7 +11987,7 @@ export const createUnionLoan = onCall({ cors: true }, async (request) => {
     })
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date())
     const loanData = {
-      id: loanRef.id, loanNumber, memberId: memberRef.id,
+      id: loanRef.id, loanNumber, memberId: memberRef.id, branchId: member.branchId || null,
       memberNumber: member.memberNumber || '', memberName: member.fullName || '',
       grantDate: grantDate || new Date().toISOString().slice(0, 10),
       ...(rule?.enabled ? { commercialVersion: rule.version } : {}),
@@ -11930,6 +12042,7 @@ export const disburseUnionLoan = onCall({ cors: true }, async (request) => {
     const loan = loanDoc.data()
     if (loan.disbursementStatus === undefined) throw new HttpsError('failed-precondition', 'El préstamo antiguo requiere revisión antes de desembolsarse.')
     if (loan.disbursementStatus === 'legacy_unknown') throw new HttpsError('failed-precondition', 'El préstamo antiguo requiere revisión antes de desembolsarse.')
+    if (loan.paidCents > 0 || loan.balanceCents < loan.principalCents) throw new HttpsError('failed-precondition', 'Existen pagos previos. Revise el préstamo antes de desembolsar.')
     if (loan.disbursementStatus !== 'pending') throw new HttpsError('already-exists', 'El préstamo ya tiene un desembolso registrado.')
     const memberDoc = await transaction.get(db.collection('union_members').doc(loan.memberId))
     if (!memberDoc.exists || ['inactive', 'retired'].includes(memberDoc.data()?.status)) throw new HttpsError('failed-precondition', 'El afiliado no está activo.')
@@ -12002,6 +12115,7 @@ export const collectUnionLoanPayment = onCall({ cors: true }, async (request) =>
       throw new HttpsError('permission-denied', 'El afiliado no pertenece a una sucursal autorizada.')
     }
     const effectiveBranchId = memberBranchId
+    if (loan.disbursementStatus === 'pending') throw new HttpsError('failed-precondition', 'Registre el desembolso antes de cobrar el préstamo.')
     if (loan.balanceCents <= 0 || loan.status === 'paid') throw new HttpsError('failed-precondition', 'El préstamo ya está pagado.')
     if (amountCents > loan.balanceCents) throw new HttpsError('invalid-argument', 'El pago supera el saldo pendiente del préstamo.')
 
@@ -12127,7 +12241,8 @@ export const listUnionLoans = onCall({ cors: true }, async (request) => {
     : loanSnapshot.docs
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date())
   const loans = await Promise.all(visibleLoanDocs.map(async (loanDoc) => {
-    const [installmentSnapshot, paymentSnapshot] = await Promise.all([
+    const [disbursementSnapshot, installmentSnapshot, paymentSnapshot] = await Promise.all([
+      loanDoc.ref.collection('disbursements').get(),
       loanDoc.ref.collection('installments').orderBy('sequence', 'asc').get(),
       loanDoc.ref.collection('payments').orderBy('paidAtIso', 'asc').get(),
     ])
@@ -12141,9 +12256,12 @@ export const listUnionLoans = onCall({ cors: true }, async (request) => {
     // Esto corrige extractos antiguos donde paidCents quedó en cero aunque existan pagos.
     const paidCents = payments.reduce((sum, payment) => sum + (Number(payment.amountCents) || 0), 0)
     const balanceCents = Math.max(0, (Number(data.principalCents) || 0) - paidCents)
-    const overdue = installments.some((item) => item.dueDate < today && item.balanceCents > 0)
-    const overdueBalanceCents = installments.reduce((sum, item) => sum + (item.dueDate < today ? item.balanceCents : 0), 0)
-    return { ...data, paidCents, balanceCents, balanceBob: balanceCents / 100, status: balanceCents === 0 ? 'paid' : overdue ? 'overdue' : 'active', overdueBalanceCents, installments, payments }
+    const overdue = data.disbursementStatus !== 'pending' && installments.some((item) => item.dueDate < today && item.balanceCents > 0)
+    const overdueBalanceCents = !overdue ? 0 : installments.reduce((sum, item) => sum + (item.dueDate < today ? item.balanceCents : 0), 0)
+    const disbursements = disbursementSnapshot.docs.map(d => d.data()).filter(d => d.loanId === loanDoc.id &&
+      (!isBranchScopedUnionLoanReader(caller) || unionLoanAllowedBranches(caller).includes(d.branchId)) &&
+      (!data.branchId || d.branchId === data.branchId) && d.receiptNumber && d.disbursedAtIso && d.amountCents > 0)
+    return { ...data, disbursements, paidCents, balanceCents, balanceBob: balanceCents / 100, status: balanceCents === 0 ? 'paid' : overdue ? 'overdue' : 'active', overdueBalanceCents, installments, payments }
   }))
   return { success: true, loans }
 })
@@ -12495,8 +12613,14 @@ export const createUnionSportsEvent = onCall({ cors: true }, async (request) => 
   if (!Array.isArray(memberIds) || memberIds.length < 1 || memberIds.length > 300 || memberIds.some((id) => typeof id !== 'string' || !id.trim() || id.includes('/'))) throw new HttpsError('invalid-argument', 'Seleccione entre 1 y 300 afiliados convocados.')
   if (new Set(memberIds).size !== memberIds.length) throw new HttpsError('invalid-argument', 'No se puede convocar dos veces al mismo afiliado.')
   if (typeof idempotencyKey !== 'string' || idempotencyKey.trim().length < 8) throw new HttpsError('invalid-argument', 'Se requiere una clave de idempotencia válida.')
+  const custom = request.data?.eventRates
+  if (custom !== undefined && (!isOperationalAdmin(caller) ||
+    ![custom?.lateFineCents,custom?.absentFineCents].every(amount => Number.isSafeInteger(amount) && amount >= 0 && amount <= 100000000))) {
+    throw new HttpsError('invalid-argument', 'Revise los importes de multa de la jornada.')
+  }
+  const eventRates = custom ? {lateFineCents:custom.lateFineCents,absentFineCents:custom.absentFineCents,version:1,source:'event',approvedByUid:caller.uid} : undefined
   const cleanedMemberIds = memberIds.map((id) => id.trim())
-  const fingerprint = JSON.stringify({ date, scheduledTime, activityName: activityName.trim(), place: place.trim(), notes: notes.trim(), memberIds: cleanedMemberIds })
+  const fingerprint = JSON.stringify({ date, scheduledTime, activityName: activityName.trim(), place: place.trim(), notes: notes.trim(), memberIds: cleanedMemberIds, eventRates })
   const eventRef = db.collection('union_sports_events').doc()
   const idempotencyRef = db.collection('idempotency_keys').doc(`union_sports_event_${idempotencyKey.trim()}`)
   const memberRefs = cleanedMemberIds.map((id) => db.collection('union_members').doc(id))
@@ -12516,7 +12640,7 @@ export const createUnionSportsEvent = onCall({ cors: true }, async (request) => 
       id: eventRef.id, date, scheduledTime, activityName: activityName.trim(),
       place: place.trim(), notes: notes.trim(), status: 'scheduled',
       branchId: caller.primaryBranchId || 'punata',
-      ...(rule?.enabled ? { finePolicy: { lateFineCents: rule.lateFineCents, absentFineCents: rule.absentFineCents, version: rule.version } } : {}),
+      ...(eventRates ? {finePolicy:eventRates} : rule?.enabled ? { finePolicy: { lateFineCents: rule.lateFineCents, absentFineCents: rule.absentFineCents, version: rule.version } } : {}),
       participantCount: cleanedMemberIds.length, createdAtIso: nowIso,
       createdByUid: caller.uid, createdByName: caller.fullName || 'Operador',
       updatedAtIso: nowIso,
@@ -13038,7 +13162,7 @@ export const createPassengerTicket = onCall({ cors: true }, async (request) => {
       }
       const vehicleAssignedId = vehicle.assignedDriverId || vehicle.assignedDriverUid || null
       const matchesDriver = !vehicleAssignedId ||
-        vehicleAssignedId === driver.driverId ||
+        vehicle.sharedDriverIds?.includes(driver.driverId) || vehicleAssignedId === driver.driverId ||
         (driver.authUid && vehicleAssignedId === driver.authUid)
       if (!matchesDriver) {
         throw new HttpsError('failed-precondition', 'El vehículo está asignado a otro conductor.')

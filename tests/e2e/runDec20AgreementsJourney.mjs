@@ -281,6 +281,10 @@ async function run() {
       ...original, id: homeId, trackingCode: homeId, deliveryType: 'home', deliveryAddress: 'Calle Prueba 10',
       paymentTiming: 'origin_paid', paymentStatus: 'paid',
     })
+    const shiftErrors = []
+    pagePun.on('console', message => {
+      if (message.text().includes('Error al suscribir a turno activo')) shiftErrors.push(message.text())
+    })
     await sidebarPun.getByRole('button', { name: /Caja del Turno/i }).click()
     await pagePun.getByRole('button', { name: 'Cambio de turno', exact: true }).click()
     const shiftDialog = pagePun.getByRole('dialog', { name: 'Cambio de turno' })
@@ -293,6 +297,7 @@ async function run() {
     await pagePun.getByRole('button', { name: 'Historial de Turnos', exact: true }).click()
     await pagePun.getByLabel('Buscar responsable del cambio').fill('Relevo Prueba')
     await pagePun.getByText(/Secretaría Punata → Relevo Prueba/).waitFor()
+    assert.deepEqual(shiftErrors, [])
     await ctxPun.close()
 
     // =========================================================================
@@ -388,6 +393,23 @@ async function run() {
     //    alta de secretarias Punata/Cochabamba, conductores, plantillas y reportes
     // =========================================================================
     const ctxNelson = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  await ctxNelson.addInitScript(() => {
+    // Capturar el contenido al imprimir, antes de que afterprint elimine el iframe.
+    window.syntheticReceipts = []
+    window.print = () => window.dispatchEvent(new Event('afterprint'))
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const frame of record.addedNodes) {
+          if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow) continue
+          frame.contentWindow.print = () => {
+            const doc = frame.contentDocument
+            window.syntheticReceipts.push({ html: doc.documentElement.innerHTML, text: doc.body.innerText })
+            frame.contentWindow.dispatchEvent(new Event('afterprint'))
+          }
+        }
+      }
+    }).observe(document, { childList: true, subtree: true })
+  })
     const pageNelson = await ctxNelson.newPage()
     pageNelson.setDefaultTimeout(90000)
     pageNelson.on('dialog', async (dialog) => { await dialog.accept() })
@@ -409,6 +431,31 @@ async function run() {
     }
     assert.equal(await sidebarNelson.getByText(/Despachos y Ruta/i).count(), 0, 'Nelson no debe ver Despachos y Ruta')
     assert.equal(await sidebarNelson.getByText(/Comisiones de conductores/i).count(), 0, 'Nelson no debe ver Comisiones de conductores')
+
+    // Comprobar tres salidas del turno cerrado, incluida una por préstamo.
+    const historyShift = (await db.collection('cash_shifts').where('operatorUid','==',punSec.uid).get()).docs[0]
+    for (const [i,type] of ['expense','expense','loan_disbursement'].entries()) {
+      await db.collection('financial_movements').add({
+        type, branchId:'punata', shiftId:historyShift.id, paymentMethod:'cash',
+        amountCents:-5000, concept:'Egreso de prueba '+i, receiptNumber:'EGR-DEMO-'+i,
+        operatorName:punSec.name, ...(i===1 ? {createdAt:new Date()} : {createdAtIso:new Date().toISOString()}),
+      })
+    }
+    await sidebarNelson.getByRole('button',{name:/Caja del Turno/i}).click()
+    await pageNelson.getByRole('button',{name:'Historial de Turnos',exact:true}).click()
+    await pageNelson.getByRole('row').filter({hasText:punSec.name}).first().getByRole('button',{name:'Egresos'}).click({timeout:15000})
+    const expenseDialog=pageNelson.getByRole('dialog',{name:'Egresos del turno'})
+    const vouchers=expenseDialog.getByRole('button',{name:'Imprimir egreso'})
+    await vouchers.nth(2).waitFor({timeout:15000})
+    for(let i=1;i<=2;i++){
+      await vouchers.first().click()
+      await pageNelson.waitForFunction(n=>window.syntheticReceipts.length>=n,i,{timeout:15000})
+    }
+    const printedExpenses=await pageNelson.evaluate(()=>window.syntheticReceipts.map(r=>r.text))
+    assert.match(printedExpenses[0],/EGR-DEMO-/)
+    assert.equal(printedExpenses[0],printedExpenses[1])
+    await expenseDialog.getByRole('button',{name:/Cerrar/}).click()
+    console.log('Tres egresos históricos visibles y reimpresión verificada.')
 
     // Configuración -> Usuarios y Permisos: crear secretaria Punata y secretaria Cochabamba
     await sidebarNelson.getByRole('button', { name: 'Configuración', exact: true }).click()

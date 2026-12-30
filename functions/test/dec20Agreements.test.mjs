@@ -134,6 +134,14 @@ test('acuerdos 20 dic: conductores sin Auth, sin duplicados concurrentes, afilia
     action: 'create',
     driverData: { fullName: 'Juan Mamani', mobileNumber: '12', plate: '4055-EPN', phone: '71700001', branchId: 'both' },
   }))
+  const shared = await manageOperationalDriver.run(req('admin-1', {
+    action: 'create', driverData: {fullName:'Relevo de prueba', mobileNumber:'12', plate:'4055-EPN', phone:'',branchId:'both',existingVehicleId:drv1.vehicleId}
+  }))
+  assert.equal(shared.vehicleId,drv1.vehicleId)
+  assert.notEqual(shared.driverId,drv1.driverId)
+  const car = (await db.collection('vehicles').doc(drv1.vehicleId).get()).data()
+  assert.equal(car.assignedDriverId,drv1.driverId)
+  assert.ok(car.sharedDriverIds.includes(shared.driverId))
   const drv2 = await manageOperationalDriver.run(req('sec-cbb-1', {
     action: 'create',
     driverData: { fullName: 'Carlos Quispe', mobileNumber: '18', plate: '5120-EPN', phone: '', branchId: 'both' },

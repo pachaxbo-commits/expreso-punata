@@ -38,6 +38,9 @@ export const UnionSportsView: React.FC<{
   const [notice, setNotice] = useState('')
   const [memberFilter, setMemberFilter] = useState('')
   const [eventFilter, setEventFilter] = useState('')
+  const [customRates,setCustomRates] = useState(false)
+  const [lateRate,setLateRate] = useState('')
+  const [absentRate,setAbsentRate] = useState('')
   const [dateFilter, setDateFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [justificationReasons, setJustificationReasons] = useState<Record<string, string>>({})
@@ -65,12 +68,14 @@ export const UnionSportsView: React.FC<{
   const createEvent = async (event: React.FormEvent) => {
     event.preventDefault(); setSaving(true); setError(''); setNotice('')
     try {
-      const fingerprint = JSON.stringify(form)
+      const payload = { ...form, ...(customRates ? {eventRates: {lateFineCents:Math.round(Number(lateRate)*100), absentFineCents:Math.round(Number(absentRate)*100)}} : {}) }
+      const fingerprint = JSON.stringify(payload)
       if (!createOperationRef.current || createOperationRef.current.fingerprint !== fingerprint) createOperationRef.current = { fingerprint, key: makeKey('sports-event') }
-      await createUnionSportsEventThroughBackend({ ...form, idempotencyKey: createOperationRef.current.key })
+      await createUnionSportsEventThroughBackend({ ...payload, idempotencyKey: createOperationRef.current.key })
       setNotice('Jornada creada y afiliados convocados. La asistencia quedó pendiente de control.')
       setForm((current) => ({ ...current, activityName: '', place: '', notes: '', memberIds: [] }))
       setMemberSearch('')
+      setCustomRates(false); setLateRate(''); setAbsentRate('')
       createOperationRef.current = null
       await reload()
     } catch (e: unknown) { setError(readableError(e, 'No se pudo crear la jornada.')) }
@@ -126,6 +131,15 @@ export const UnionSportsView: React.FC<{
   return <div className="space-y-4">
     {canManage && <form onSubmit={(event) => void createEvent(event)} className={unionCard + ' space-y-4'}>
       <div><h3 className="text-lg font-extrabold text-emerald-950">Crear jornada deportiva</h3><p className="text-sm text-slate-600">Los campos con * son obligatorios.</p></div>
+      <fieldset className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+        <label className="font-bold"><input type="checkbox" checked={customRates} onChange={e=>setCustomRates(e.target.checked)}/> Definir multas para esta jornada</label>
+        {customRates ? <div className="grid gap-2 sm:grid-cols-2">
+          <label>Tardanza (Bs)<input type="number" required min="0" step="0.01" className={unionField} value={lateRate} onChange={e=>setLateRate(e.target.value)}/></label>
+          <label>Ausencia (Bs)<input type="number" required min="0" step="0.01" className={unionField} value={absentRate} onChange={e=>setAbsentRate(e.target.value)}/></label>
+          <p>Escriba 0 si no corresponde multa. Cobre en Multas después de confirmar la falta.</p>
+        </div> : <p>Se usará la tarifa vigente. Sin tarifa, la asistencia no genera deuda. Para una jornada ya creada sin tarifa, registre la multa una sola vez en Multas → Deportes.</p>}
+        <p>Pendiente de control deja la marca sin definir y anula la multa automática sin pagos. No devuelve dinero.</p>
+      </fieldset>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className={unionLabel}>Fecha *<input required type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={unionField} /></label>
         <label className={unionLabel}>Hora programada *<input required type="time" value={form.scheduledTime} onChange={(e) => setForm({ ...form, scheduledTime: e.target.value })} className={unionField} /></label>
@@ -199,7 +213,7 @@ export const UnionSportsView: React.FC<{
                 <div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={saving} className={unionPrimary} onClick={() => {
                   const pending = attendancePending; setAttendancePending(null)
                   if (pending) void setAttendance(pending.event, pending.memberId, pending.attendance)
-                }}>Confirmar asistencia</button><button type="button" onClick={() => setAttendancePending(null)} className="rounded-lg border border-slate-400 px-3 py-2">Cancelar</button></div>
+                }}>{attendancePending.attendance === 'absent' ? 'Confirmar ausencia' : attendancePending.attendance === 'late' ? 'Confirmar tardanza' : attendancePending.attendance === 'pending' ? 'Volver a pendiente' : 'Confirmar asistencia'}</button><button type="button" onClick={() => setAttendancePending(null)} className="rounded-lg border border-slate-400 px-3 py-2">Cancelar</button></div>
               </div>}
             </div>
             {participant.sportsFine && <div className={`rounded-lg border p-3 text-xs ${participant.sportsFine.financialReviewRequired ? 'border-red-300 bg-red-50' : 'border-amber-200 bg-amber-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><strong>Multa deportiva {participant.sportsFine.fineNumber}</strong><span>Importe {formatCurrencyBob(participant.sportsFine.amountCents, true)} · Pagado {formatCurrencyBob(participant.sportsFine.paidCents, true)} · Saldo {formatCurrencyBob(participant.sportsFine.balanceCents, true)}</span></div><p className="mt-1">Estado: {participant.sportsFine.status === 'voided' ? 'Anulada por corrección' : participant.sportsFine.status === 'paid' ? 'Pagada' : participant.sportsFine.status === 'partial' ? 'Parcialmente pagada' : 'Pendiente'} · Visible en Multas y en la ficha del afiliado.</p>{participant.sportsFine.financialReviewRequired && <p className="mt-1 font-bold text-red-800">Requiere una decisión financiera autorizada. No se borraron pagos ni movimientos.</p>}</div>}

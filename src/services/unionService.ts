@@ -231,6 +231,7 @@ export interface UnionLoan {
   firstDueDate: string
   notes: string
   status: 'active' | 'overdue' | 'paid'
+  disbursements?: UnionLoanDisbursement[]
   disbursementStatus?: 'pending' | 'disbursed' | 'legacy_unknown'
   disbursedCents?: number
   disbursedAtIso?: string | null
