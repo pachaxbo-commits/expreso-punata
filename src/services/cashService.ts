@@ -285,7 +285,7 @@ export function subscribeActiveCashShift(
   onUpdate: (shift: CashShift | null) => void,
   onError?: (err: Error) => void
 ): () => void {
-  if (!userUid || !branchId) {
+  if (!userUid || !branchId || auth.currentUser?.uid !== userUid) {
     onUpdate(null)
     return () => {}
   }
@@ -357,11 +357,21 @@ export function subscribeActiveCashShift(
     }
   )
 
-  return () => {
+  // Soltar el candado de la secretaria saliente antes de cambiar de identidad.
+  const stop = () => {
     unsubscribeLock()
-    if (unsubscribeShift) {
-      unsubscribeShift()
+    unsubscribeShift?.()
+    unsubscribeShift = null
+  }
+  const detach = auth.beforeAuthStateChanged(next => {
+    if (next?.uid !== userUid) {
+      stop()
+      onUpdate(null)
     }
+  })
+  return () => {
+    detach()
+    stop()
   }
 }
 
