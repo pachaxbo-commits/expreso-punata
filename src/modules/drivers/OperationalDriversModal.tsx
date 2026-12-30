@@ -42,6 +42,8 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
   const [fullName, setFullName] = useState('')
   const [vehicleId, setVehicleId] = useState('')
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  const selectedVehicle = vehicles.find(v => v.id === vehicleId)
+  const vehicleScope = selectedVehicle?.operatingScope || selectedVehicle?.branchId
   useEffect(() => {
     if (isOpen && !editingDriver) return subscribeVehicles(setVehicles)
   }, [isOpen, editingDriver])
@@ -212,6 +214,8 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
               <select className="mt-1 block w-full rounded-xl border p-2" value={vehicleId} onChange={e => {
                 const chosen = vehicles.find(v => v.id === e.target.value)
                 setVehicleId(chosen?.id || '')
+                const scope = chosen?.operatingScope || chosen?.branchId
+                if (scope === 'punata' || scope === 'cochabamba') setBranchId(scope)
                 setMobileNumber(chosen?.mobileNumber || '')
                 setPlate(chosen?.plate || '')
               }}>
@@ -272,7 +276,7 @@ export const QuickCreateDriverModal: React.FC<QuickCreateDriverModalProps> = ({
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value as OperationalDriverBranchScope)}
-                disabled={!canEditIdentity}
+                disabled={!canEditIdentity || vehicleScope === 'punata' || vehicleScope === 'cochabamba'}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#064e3b] focus:outline-none disabled:bg-slate-100"
               >
                 <option value="both">Ambas agencias</option>

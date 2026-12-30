@@ -886,6 +886,7 @@ export interface UnionDuePayment {
 // =========================================================================
 
 export interface Vehicle {
+  operatingScope?: 'both' | 'punata' | 'cochabamba'
   id: string
   mobileNumber: string // ej. '04', '12' (número interno de móvil)
   plate: string // ej. '3456-ABC' (placa oficial)
