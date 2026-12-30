@@ -1,3 +1,4 @@
+import { LedgerPanel } from './LedgerPanel'
 import { DuesCalendar } from './DuesCalendar'
 import { getDefaultPrinter } from '../../services/printing/printerProfiles'
 import { isOperationalAdmin, hasOperationalRole } from '../auth/operationalRoles'
@@ -754,6 +755,8 @@ export const UnionMembersView: React.FC<UnionMembersViewProps> = ({
         </div>
       )}
 
+      {isManagement && (activeTab === 'dues' || activeTab === 'loans' || activeTab === 'fines' || activeTab === 'sports') &&
+        <LedgerPanel key={currentBranch.id + activeTab} kind={activeTab} branchId={currentBranch.id} />}
       {/* PESTAÑA 2: CUOTAS Y MENSUALIDADES POR PERÍODO */}
       {activeTab === 'dues' && (
         <div className="space-y-4">
@@ -1241,6 +1244,7 @@ const MemberFormModal: React.FC<MemberFormModalProps> = ({
             <label htmlFor="union-member-number" className="block text-xs font-bold text-slate-700 uppercase mb-1">
               Nº de Afiliado *
             </label>
+            <p className="mb-1 text-xs text-emerald-800">Número personal único. Para compartir un vehículo repita solo el móvil y la placa.</p>
             <input
               type="text"
               id="union-member-number"

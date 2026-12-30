@@ -105,7 +105,7 @@ export async function buildShipmentTicketTemplateHtml(
   const paperWidth = paperFormat === '58mm' ? 58 : 80
   const customer = renderCopy('customer', template.customer, doc, qrDataUrl, template, options.includeLogo !== false)
   const agency = template.secondCopyEnabled
-    ? renderCopy('agency', template.agency, doc, qrDataUrl, template, options.includeLogo !== false)
+    ? renderCopy('agency', template.customer, doc, qrDataUrl, template, options.includeLogo !== false)
     : ''
   const agencyClass = template.betweenCopies === 'page_break' ? 'page-break' : 'continuous'
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(doc.title)} · ${escapeHtml(doc.documentNumber)}</title>

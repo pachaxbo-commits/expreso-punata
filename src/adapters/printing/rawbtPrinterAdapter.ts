@@ -391,9 +391,10 @@ export function buildEscPosTemplateDocument(doc: UnifiedDocumentPayload, paperFo
   const proof = homeReceiptLines(doc)
   const copies = proof.length || template.secondCopyEnabled ? template.copies : [template.copies[0]]
   copies.forEach((copy, index) => {
+    if (doc.documentType === 'shipment_guide') copy = template.copies[0]
     builder.align('center').logo(options.logo).bold(true).doubleSize(true).line(doc.companyName || 'EXPRESO PUNATA').doubleSize(false).bold(false)
     if (doc.branchName) builder.line(doc.branchName)
-    if ((doc.documentType === 'passenger_ticket') || (index === 1 && doc.documentType === 'shipment_guide')) builder.bold(true).line(copy.label).bold(false)
+    if ((doc.documentType === 'passenger_ticket')) builder.bold(true).line(copy.label).bold(false)
     builder.separator(template.separator === 'solid' ? '=' : '-', width)
     for (const id of copy.order.filter(field => copy.visibleFields.includes(field))) {
       if (id === 'qr') {

@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { manageUnionMember, createUnionLoan, collectUnionLoanPayment, listUnionLoans, openCashShift, getSystemReport } from '../index.js'
+import { disburseUnionLoan, manageUnionMember, createUnionLoan, collectUnionLoanPayment, listUnionLoans, openCashShift, getSystemReport } from '../index.js'
 
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
@@ -71,8 +71,11 @@ test('Préstamos internos: cronograma exacto, caja, idempotencia, pagos parciale
     loanId: created.loan.id, amountCents: 100, paymentMethod: 'transfer', idempotencyKey: `loan-denied-${suffix}`,
   } }), (error) => error.code === 'permission-denied')
 
+  await assert.rejects(() => collectUnionLoanPayment.run({auth:{uid:managerUid},data:{loanId:created.loan.id,amountCents:200,paymentMethod:'qr',idempotencyKey:'antes-desembolso-1'}}), {code:'failed-precondition'})
+  const disbursed = await disburseUnionLoan.run({auth:{uid:managerUid},data:{loanId:created.loan.id,paymentMethod:'transfer',idempotencyKey:'desembolso-'+suffix}})
   const listed = await listUnionLoans.run({ auth: { uid: managerUid }, data: { memberId } })
   assert.equal(listed.loans.length, 1)
+  assert.equal(listed.loans[0].disbursements[0].receiptNumber, disbursed.receiptNumber)
   assert.equal(listed.loans[0].status, 'overdue')
   assert.equal(listed.loans[0].overdueBalanceCents, 3334)
   assert.equal(listed.loans[0].installments[0].status, 'overdue')
@@ -116,8 +119,8 @@ test('Préstamos internos: cronograma exacto, caja, idempotencia, pagos parciale
   assert.equal(payments.size, 3)
   assert.equal(payments.docs.reduce((sum, item) => sum + item.data().amountCents, 0), 10001)
   const loanMovements = await db.collection('financial_movements').where('loanId', '==', created.loan.id).get()
-  assert.equal(loanMovements.size, 3)
-  assert.equal(loanMovements.docs.every((item) => item.data().type === 'loan_repayment'), true)
+  assert.equal(loanMovements.size, 4)
+  assert.equal(loanMovements.docs.filter((item) => item.data().type === 'loan_repayment').length, 3)
   const cashShift = (await db.collection('cash_shifts').doc(shiftId).get()).data()
   assert.equal(cashShift.expectedCashCents, 17000)
   assert.equal(cashShift.breakdown.totalIncomeCents, 0)

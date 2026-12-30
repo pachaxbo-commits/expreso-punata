@@ -90,6 +90,7 @@ export async function buildDocumentTemplateHtml(doc: UnifiedDocumentPayload, pap
       <div>Conserve este comprobante</div><div>DOCUMENTO OPERATIVO INTERNO — NO CONSTITUYE FACTURA FISCAL</div>${doc.metadata?.deliveryType === 'Entrega a domicilio' ? '' : '<div><b>IMPORTANTE:</b> Recoja su encomienda a la brevedad posible.</div>'}</div>`
   }
   const renderCopy = (copy: DocumentPrintTemplate['copies'][number], index: number) => {
+    if (isGuide) { copy = template.copies[0]; index = 0 }
     const fields: TemplateFieldId[] = copy.order.filter(id => copy.visibleFields.includes(id))
     return `<section${doc.documentType === 'passenger_ticket' ? ` data-ticket-copy="${index === 0 ? 'office' : 'driver'}"` : ''} class="copy ${index === 1 ? 'agency' : ''}" style="--copy-pad:${copy.compact ? '1mm' : '2mm'}">
       ${logo}

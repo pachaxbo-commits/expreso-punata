@@ -1,3 +1,4 @@
+import { getDefaultPrinter } from '../../services/printing/printerProfiles'
 import { hasOperationalRole } from '../auth/operationalRoles'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, CircleDollarSign, FileText, Minus, Plus, Printer, RefreshCw, Search } from 'lucide-react'
@@ -43,7 +44,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
   const [memberId, setMemberId] = useState('')
   const [principalBob, setPrincipalBob] = useState('')
   const [installmentCount, setInstallmentCount] = useState('1')
-  const [grantDate, setGrantDate] = useState(new Date().toISOString().slice(0, 10))
+  const [grantDate, setGrantDate] = useState(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/La_Paz'}).format(new Date()))
   const [firstDueDate, setFirstDueDate] = useState('')
   const [loanNotes, setLoanNotes] = useState('')
   const [paymentAmount, setPaymentAmount] = useState('')
@@ -55,6 +56,23 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
   const canCreateLoan = hasOperationalRole(currentUser, loanOperatorRoles)
   const canCollect = hasOperationalRole(currentUser, loanOperatorRoles)
   const canDisburse = hasOperationalRole(currentUser, loanOperatorRoles)
+
+  const printDisbursement = async (loan: UnionLoan, receipt: NonNullable<UnionLoan['disbursements']>[number]) => {
+    try {
+      const amount = receipt.amountCents
+      const label = {cash:'Efectivo',qr:'Pago QR',transfer:'Transferencia'}[receipt.paymentMethod]
+      const result = await printEngine.printDocument({
+        documentType:'payment_receipt', title:'COMPROBANTE DE DESEMBOLSO DE PRÉSTAMO', subtitle:loan.loanNumber,
+        branchId:receipt.branchId,branchName:receipt.branchId === 'punata' ? 'Punata' : 'Cochabamba',
+        operatorName:receipt.disbursedByName,documentNumber:receipt.receiptNumber,timestampIso:receipt.disbursedAtIso,
+        recipient:{name:loan.memberNumber + ' · ' + loan.memberName},
+        financials:{subtotalBob:amount/100,totalBob:amount/100,amountCents:amount,paymentMethod:receipt.paymentMethod,
+          paymentConditionLabel:'DESEMBOLSADO'},
+        footerNotes:['Recibí conforme el importe del préstamo por ' + label + '. Firma del afiliado en Recibido por.']
+      },getDefaultPrinter(receipt.branchId))
+      if (!result.success) throw Error(result.message)
+    } catch(e) { setError(e instanceof Error ? e.message : 'No se pudo imprimir el desembolso.') }
+  }
 
   const loadLoans = useCallback(async () => {
     setLoading(true)
@@ -134,7 +152,7 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
     if (!window.confirm(`¿Confirmas entregar ${formatCurrencyBob(loan.principalCents, true)} del préstamo ${loan.loanNumber}?`)) return
     setSavingDisbursement(true); setError('')
     try {
-      const result = await disburseUnionLoanThroughBackend({ loanId: loan.id, paymentMethod: disbursementMethod, shiftId: disbursementMethod === 'cash' ? activeShift?.id : undefined, branchId: currentBranch.id, idempotencyKey: `loan-disbursement-${crypto.randomUUID()}` })
+      const result = await disburseUnionLoanThroughBackend({ loanId: loan.id, paymentMethod: disbursementMethod, shiftId: activeShift?.branchId === currentBranch.id ? activeShift.id : undefined, branchId: currentBranch.id, idempotencyKey: `loan-disbursement-${crypto.randomUUID()}` })
       setNotice(`Desembolso ${result.receiptNumber} registrado correctamente.`); setDisbursingLoanId(null); await loadLoans()
     } catch (err: unknown) { setError(readableError(err, 'No se pudo registrar el desembolso.')) } finally { setSavingDisbursement(false) }
   }
@@ -194,10 +212,13 @@ export const UnionLoansView: React.FC<UnionLoansViewProps> = ({ members, current
 
     {loading ? <div className="rounded-xl border bg-white p-8 text-center text-sm text-slate-500">Cargando préstamos…</div> : filteredLoans.length === 0 ? <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">No hay préstamos para mostrar con estos filtros.</div> : <div className="space-y-3">{filteredLoans.map((loan) => <article key={loan.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
-        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h4 className="font-extrabold text-slate-800">{loan.loanNumber}</h4><span className={`rounded-full px-2 py-1 text-[10px] font-extrabold ${loan.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : loan.status === 'overdue' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>{statusLabels[loan.status]}</span></div><p className="mt-1 text-xs text-slate-600">{loan.memberNumber} · {loan.memberName}</p></div>
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h4 className="font-extrabold text-slate-800">{loan.loanNumber}</h4><span className={`rounded-full px-2 py-1 text-[10px] font-extrabold ${loan.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : loan.status === 'overdue' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>{loan.disbursementStatus === 'pending' ? 'Sin desembolsar' : statusLabels[loan.status]}</span></div><p className="mt-1 text-xs text-slate-600">{loan.memberNumber} · {loan.memberName}</p></div>
         <div className="grid grid-cols-2 gap-3 text-xs md:min-w-[440px] lg:grid-cols-4"><div><span className="text-slate-500">Original</span><strong className="block text-slate-800">{formatCurrencyBob(loan.principalCents, true)}</strong></div><div><span className="text-slate-500">Pagado</span><strong className="block text-emerald-700">{formatCurrencyBob(loan.paidCents, true)}</strong></div><div><span className="text-slate-500">Saldo</span><strong className="block text-amber-700">{formatCurrencyBob(loan.balanceCents, true)}</strong></div><div><span className="text-slate-500">Vencido</span><strong className="block text-red-700">{formatCurrencyBob(loan.overdueBalanceCents || 0, true)}</strong></div></div>
-        {canDisburse && loan.disbursementStatus === 'pending' && <button type="button" onClick={() => { setError(''); setDisbursementMethod('cash'); setDisbursingLoanId((id) => id === loan.id ? null : loan.id) }} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-extrabold text-white">Desembolsar préstamo</button>}
-        {canCollect && loan.balanceCents > 0 && <button type="button" onClick={() => { setError(''); setPaymentAmount(''); setPaymentNotes(''); setPaymentMethod('cash'); setPayingLoanId((id) => id === loan.id ? null : loan.id) }} className="flex items-center justify-center gap-2 rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950"><CircleDollarSign className="h-4 w-4" />Registrar pago</button>}
+        {loan.disbursementStatus === 'pending' && loan.paidCents > 0 && <p className="text-red-800">Hay pagos anteriores sin desembolso. Solicite conciliación a administración.</p>}
+        {canDisburse && loan.disbursementStatus === 'pending' && !loan.paidCents && <button type="button" onClick={() => { setError(''); setDisbursementMethod('cash'); setDisbursingLoanId((id) => id === loan.id ? null : loan.id) }} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-extrabold text-white">Desembolsar préstamo</button>}
+        {loan.disbursements?.map(receipt=><button type="button" key={receipt.id} onClick={()=>void printDisbursement(loan,receipt)} className="rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white">Imprimir desembolso · {receipt.receiptNumber}</button>)}
+        {loan.disbursementStatus === 'disbursed' && !loan.disbursements?.length && <span>Sin comprobante verificable. Solicite revisión.</span>}
+        {canCollect && loan.disbursementStatus !== 'pending' && loan.balanceCents > 0 && <button type="button" onClick={() => { setError(''); setPaymentAmount(''); setPaymentNotes(''); setPaymentMethod('cash'); setPayingLoanId((id) => id === loan.id ? null : loan.id) }} className="flex items-center justify-center gap-2 rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950"><CircleDollarSign className="h-4 w-4" />Registrar pago</button>}
         {onOpenStatement && (() => { const member = members.find((item) => item.id === loan.memberId); return member ? <button type="button" onClick={() => onOpenStatement(member)} className="flex items-center justify-center gap-2 rounded-lg border border-emerald-200 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50" title="Ver extracto del afiliado"><FileText className="h-4 w-4" />Ver extracto</button> : null })()}
       </div>
       {disbursingLoanId === loan.id && <div className="border-t border-slate-100 bg-blue-50/50 p-4"><label className="text-xs font-bold">Método de desembolso<select value={disbursementMethod} onChange={(event) => setDisbursementMethod(event.target.value as typeof disbursementMethod)} className="ml-2 rounded-lg border bg-white p-2"><option value="cash">Efectivo</option><option value="qr">QR</option><option value="transfer">Transferencia</option></select></label><button type="button" disabled={savingDisbursement || (disbursementMethod === 'cash' && !activeShift)} onClick={() => void handleDisbursement(loan)} className="ml-3 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{savingDisbursement ? 'Registrando…' : 'Confirmar desembolso'}</button>{disbursementMethod === 'cash' && !activeShift && <span className="ml-2 text-[10px] text-red-700">Requiere turno abierto.</span>}</div>}

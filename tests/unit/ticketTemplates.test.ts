@@ -40,7 +40,7 @@ test('preview renderer escapes custom text and synthetic content, keeps legal an
   assert.match(html, /Agencia Punata/)
   assert.equal((html.match(/class="ticket-copy/g) || []).length, 2)
   assert.equal((html.match(/GUÍA TEST-SINTETICO-0001/g) || []).length, 2)
-  assert.equal((html.match(/Teléfono del remitente:/g) || []).length, 1)
+  assert.equal((html.match(/Teléfono del remitente:/g) || []).length, 2)
   assert.match(html, /page-break-before:always/)
   assert.match(html, /data:image\/png;base64,/)
 })

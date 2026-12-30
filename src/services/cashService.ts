@@ -383,7 +383,7 @@ export function subscribeShiftMovements(
   const q = query(
     movementsRef,
     where('branchId', '==', branchId),
-    limit(200)
+    where('shiftId', '==', shiftId)
   )
 
   return onSnapshot(
@@ -392,11 +392,14 @@ export function subscribeShiftMovements(
       const list: FinancialMovement[] = []
       snapshot.forEach((d) => {
         const data = d.data() as FinancialMovement
-        if (data.shiftId !== shiftId && data.shiftId) return
-        list.push({
-          ...data,
-          id: d.id,
-        })
+        if (data.shiftId !== shiftId || data.branchId !== branchId) return
+        const raw = d.data()
+        const time = [raw.timestamp, raw.createdAtIso, raw.createdAt, raw.paidAtIso, raw.timestampIso]
+          .map(value => value?.toDate?.() ?? (typeof value === 'string' || typeof value === 'number' ? new Date(value) : null))
+          .find(date => date && Number.isFinite(date.getTime()))
+        list.push({ ...data, id:d.id, timestamp: time?.toISOString() || '',
+          concept:data.concept || data.description || raw.receiptNumber || 'Sin concepto',
+          amountCents:data.amountCents ?? Math.round(Number(raw.amountBob || 0) * 100) })
       })
 
       // Ordenar cronológico inverso por timestamp

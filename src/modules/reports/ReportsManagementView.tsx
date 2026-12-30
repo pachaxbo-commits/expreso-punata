@@ -1,3 +1,4 @@
+import { reportLabel, reportCell } from './reportSpanish'
 import { fetchSystemConfig } from '../../services/configService'
 import { hasOperationalRole } from '../auth/operationalRoles'
 import React, { useState, useEffect, useCallback } from 'react'
@@ -90,7 +91,7 @@ const reportDetailCount = (data: unknown) => isRecord(data) && Array.isArray(dat
 const dashboardExportRows = (dashboard: unknown) => Object.entries(isRecord(dashboard) ? dashboard : {}).flatMap(([section, values]) =>
   Object.entries(isRecord(values) ? values : {})
     .filter(([, value]) => typeof value === 'number' || typeof value === 'string')
-    .map(([key, value]) => [section, key, typeof value === 'number' && key.endsWith('Cents') ? formatCurrencyBob(value, true) : String(value)])
+    .map(([key, value]) => [reportLabel(section), reportLabel(key), typeof value === 'number' && key.endsWith('Cents') ? formatCurrencyBob(value, true) : String(value)])
 )
 const genericReportColumns = (records: readonly unknown[]) => Array.from(new Set(records.filter(isRecord).flatMap((record) => Object.entries(record)
   .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))
@@ -104,7 +105,6 @@ const configuredReportColumns = (records: readonly unknown[], report: string, pr
   const columns = available.filter(key => !allowedOptional.has(key) || selectedOptional.has(key))
   return preferences?.order === 'alphabetical' ? columns.sort((a, b) => a.localeCompare(b)) : columns
 }
-const genericReportCell = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'number' ? value : String(value)
 const laPazDateParts = () => Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/La_Paz', year: 'numeric', month: '2-digit', day: '2-digit',
 }).formatToParts(new Date()).map(({ type, value }) => [type, value])) as { year: string; month: string; day: string }
@@ -353,18 +353,18 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
   const handleExportPdf = () => {
     if (!reportData) return
     const dateRangeStr = (startDate && endDate ? `${startDate} al ${endDate}` : `Período: ${period || 'Actual'}`) + reportPageLabel + reportLimitLabel
-    const branchLabel = `${getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))} · Estado: ${statusFilter} · Categoría: ${categoryFilter} · Condición de pago: ${paymentConditionFilter} · Método: ${paymentMethodFilter}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
+    const branchLabel = `${getBranchLabel(reportData.branchId || (isSecretaria ? currentBranch.id : selectedBranch))} · Estado: ${reportCell(statusFilter,'type')} · Categoría: ${reportCell(categoryFilter,'type')} · Condición de pago: ${reportCell(paymentConditionFilter,'type')} · Método: ${reportCell(paymentMethodFilter,'type')}${memberIdFilter ? ` · Afiliado: ${memberIdFilter}` : ''}${patrimonialLocationFilter !== 'all' ? ` · Sede: ${patrimonialLocationFilter}` : ''}`
 
     if (GENERIC_REPORTS.includes(activeTab)) {
       const records = genericReportRecords(reportData)
       const headers = configuredReportColumns(records, activeTab, reportPreferences)
-      const rows = records.map((record) => headers.map((key) => genericReportCell(record[key])))
+      const rows = records.map((record) => headers.map((key) => reportCell(record[key], key)))
       const summary = reportData.summary || {}
       const kpiCards = Object.entries(summary).filter(([key, value]) => typeof value === 'number' && !key.endsWith('Bob'))
-        .slice(0, 4).map(([key, value]) => ({ label: key.replace(/([A-Z])/g, ' $1').replace(/Cents$/, ' (centavos)'), value: key.endsWith('Cents') ? formatCurrencyBob(Number(value), true) : String(value) }))
+        .slice(0, 4).map(([key, value]) => ({ label: reportLabel(key), value: key.endsWith('Cents') ? formatCurrencyBob(Number(value), true) : String(value) }))
       exportReportToPdf({ companyName, title: `Reporte ${GENERIC_REPORT_LABELS[activeTab] || activeTab}`, dateRangeStr,
         branchLabel,
-        generatedByName: currentUser.fullName, kpiCards, tableHeaders: headers.map((key) => key.replace(/([A-Z])/g, ' $1')),
+        generatedByName: currentUser.fullName, kpiCards, tableHeaders: headers.map((key) => reportLabel(key)),
         tableRows: rows, filename: `Reporte_${activeTab}_${startDate || 'periodo'}` })
       return
     }
@@ -397,10 +397,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const rows = (data.records || []).map((m) => [
         m.timestamp ? new Date(m.timestamp).toLocaleString('es-BO') : '',
         reportAgency(m.branchId),
-        m.type,
-        m.paymentMethod || 'cash',
+        reportCell(m.type,'type'),
+        reportCell(m.paymentMethod || 'cash','method'),
         m.operatorName || 'Ventanilla',
-        formatCurrencyBob(m.amountCents, false),
+        formatCurrencyBob(m.amountCents, true),
       ])
       exportReportToPdf({ companyName,
         title: 'Reporte Financiero y Arqueo de Caja',
@@ -576,13 +576,13 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
     if (GENERIC_REPORTS.includes(activeTab)) {
       const records = genericReportRecords(reportData)
       const headers = configuredReportColumns(records, activeTab, reportPreferences)
-      const rows = records.map((record) => headers.map((key) => genericReportCell(record[key])))
+      const rows = records.map((record) => headers.map((key) => reportCell(record[key], key)))
       const filename = `Expreso_Punata_${activeTab}_${startDate || 'periodo'}`
       const additionalSheets = activeTab === 'physical_inventory' ? [
-        { name: 'Bienes patrimoniales', headers: genericReportColumns(reportRows(reportData, 'records')), rows: reportRows(reportData, 'records').map((record) => genericReportColumns(reportRows(reportData, 'records')).map((key) => genericReportCell(record[key]))) },
-        { name: 'Documentos físicos', headers: genericReportColumns(reportRows(reportData, 'documents')), rows: reportRows(reportData, 'documents').map((record) => genericReportColumns(reportRows(reportData, 'documents')).map((key) => genericReportCell(record[key]))) },
+        { name: 'Bienes patrimoniales', headers: genericReportColumns(reportRows(reportData, 'records')), rows: reportRows(reportData, 'records').map((record) => genericReportColumns(reportRows(reportData, 'records')).map((key) => reportCell(record[key], key))) },
+        { name: 'Documentos físicos', headers: genericReportColumns(reportRows(reportData, 'documents')), rows: reportRows(reportData, 'documents').map((record) => genericReportColumns(reportRows(reportData, 'documents')).map((key) => reportCell(record[key], key))) },
       ] : []
-      saveExport(filename, headers, rows, additionalSheets)
+      saveExport(filename, headers.map(reportLabel), rows, additionalSheets.map(sheet=>({...sheet,headers:sheet.headers.map(reportLabel)})))
       return
     }
     if (activeTab === 'consolidated_dashboard') {
@@ -601,10 +601,10 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
       const rows = (data.records || []).map((m) => [
         m.id,
         m.branchId,
-        m.type,
+        reportCell(m.type,'type'),
         (m.amountCents / 100).toFixed(2),
         m.amountCents,
-        m.paymentMethod,
+        reportCell(m.paymentMethod,'method'),
         m.operatorName || '',
         m.timestamp,
       ])
@@ -1067,8 +1067,8 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
             const columns = configuredReportColumns(records, activeTab, reportPreferences)
             const metrics = Object.entries(reportData.summary || {}).filter(([key, value]) => typeof value === 'number' && !key.endsWith('Bob'))
             return <section className="space-y-4">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{metrics.map(([key, value]) => <article key={key} className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm"><div className="text-[11px] text-slate-500 capitalize">{key.replace(/([A-Z])/g, ' $1').replace(/Cents$/, ' (centavos)')}</div><div className="text-lg font-black text-slate-900 mt-1">{key.endsWith('Cents') ? formatCurrencyBob(Number(value), true) : Number(value).toLocaleString('es-BO')}</div></article>)}</div>
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div className="px-4 py-3 bg-slate-50 border-b text-xs font-bold text-slate-700">{GENERIC_REPORT_LABELS[activeTab] || activeTab} · {records.length} registros</div><div className="overflow-auto max-h-[70vh]"><table className="min-w-full text-left text-xs"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr>{columns.map((key) => <th key={key} className="px-3 py-2 whitespace-nowrap">{key.replace(/([A-Z])/g, ' $1')}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{records.map((record, index) => <tr key={String(record.id ?? `${record.tipoRegistro}-${index}`)} className="hover:bg-slate-50">{columns.map((key) => <td key={key} className="px-3 py-2 max-w-xs truncate" title={String(record[key] ?? '')}>{typeof record[key] === 'number' && key.endsWith('Cents') ? formatCurrencyBob(record[key], true) : genericReportCell(record[key])}</td>)}</tr>)}{records.length === 0 && <tr><td colSpan={Math.max(columns.length, 1)} className="px-4 py-8 text-center text-slate-500">No hay registros para los filtros seleccionados.</td></tr>}</tbody></table></div></div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{metrics.map(([key, value]) => <article key={key} className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm"><div className="text-[11px] text-slate-500 capitalize">{reportLabel(key)}</div><div className="text-lg font-black text-slate-900 mt-1">{key.endsWith('Cents') ? formatCurrencyBob(Number(value), true) : Number(value).toLocaleString('es-BO')}</div></article>)}</div>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div className="px-4 py-3 bg-slate-50 border-b text-xs font-bold text-slate-700">{GENERIC_REPORT_LABELS[activeTab] || activeTab} · {records.length} registros</div><div className="overflow-auto max-h-[70vh]"><table className="min-w-full text-left text-xs"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr>{columns.map((key) => <th key={key} className="px-3 py-2 whitespace-nowrap">{reportLabel(key)}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{records.map((record, index) => <tr key={String(record.id ?? `${record.tipoRegistro}-${index}`)} className="hover:bg-slate-50">{columns.map((key) => <td key={key} className="px-3 py-2 max-w-xs truncate" title={String(reportCell(record[key],key))}>{typeof record[key] === 'number' && key.endsWith('Cents') ? formatCurrencyBob(record[key], true) : reportCell(record[key], key)}</td>)}</tr>)}{records.length === 0 && <tr><td colSpan={Math.max(columns.length, 1)} className="px-4 py-8 text-center text-slate-500">No hay registros para los filtros seleccionados.</td></tr>}</tbody></table></div></div>
             </section>
           })()}
 
@@ -1336,9 +1336,9 @@ export const ReportsManagementView: React.FC<ReportsManagementViewProps> = ({
                             {m.timestamp ? new Date(m.timestamp).toLocaleString('es-BO') : '-'}
                           </td>
                           <td className="px-4 py-2.5 capitalize font-semibold text-slate-700">{m.branchId}</td>
-                          <td className="px-4 py-2.5 text-slate-800">{m.type}</td>
+                          <td className="px-4 py-2.5 text-slate-800">{reportCell(m.type,'type')}</td>
                           <td className="px-4 py-2.5 uppercase font-mono text-[11px] text-slate-500">
-                            {m.paymentMethod || 'cash'}
+                            {reportCell(m.paymentMethod || 'cash','method')}
                           </td>
                           <td className="px-4 py-2.5 text-slate-600">{m.operatorName || 'Ventanilla'}</td>
                           <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-900">

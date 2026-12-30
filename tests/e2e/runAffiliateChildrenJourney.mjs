@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
@@ -259,6 +260,33 @@ try {
   assert.equal((await db.collection('financial_movements').where('dueId', '==', dueId).get()).size, 1)
   await page.getByRole('button', { name: 'Cerrar Ventana' }).click()
 
+  await page.getByText(/Historial e impresión · Mensualidades/).click()
+  await page.getByRole('button',{name:'Consultar listado'}).click()
+  await page.getByRole('button',{name:/Imprimir listado/}).waitFor()
+  await page.locator('details').filter({hasText:'Historial e impresión · Mensualidades'}).first().screenshot({path:'.runtime/listado97.png'})
+  const grant = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/La_Paz'}).format(new Date())
+  const firstDue = new Date(Date.now()+32*86400000).toISOString().slice(0,10)
+  const createdLoan = await callAs(admin,'createUnionLoan',{memberId:memberDoc.id,principalCents:13050,installmentCount:2,grantDate:grant,firstDueDate:firstDue})
+  assert.equal(createdLoan.status,200,JSON.stringify(createdLoan.body))
+  const loanId = createdLoan.body.result.loan.id
+  const disbursed = await callAs(admin,'disburseUnionLoan',{loanId,paymentMethod:'transfer',branchId:'punata',idempotencyKey:'test-desembolso-'+loanId})
+  assert.equal(disbursed.status,200,JSON.stringify(disbursed.body))
+  await page.getByRole('button',{name:/Préstamos internos/i}).first().click()
+  const printLoan = page.getByRole('button',{name:/Imprimir desembolso/}).first()
+  await printLoan.waitFor()
+  const beforePrint = await page.evaluate(()=>window.syntheticReceipts.length)
+  for(let i=1;i<=2;i++) {
+    await printLoan.click()
+    await page.waitForFunction(n=>window.syntheticReceipts.length>=n,beforePrint+i)
+    const printed = await page.evaluate(()=>window.syntheticReceipts.at(-1))
+    assert.ok(printed.text.includes(disbursed.body.result.receiptNumber))
+    assert.match(printed.text,/Recibí conforme/)
+    assert.match(printed.text,/Recibido por/)
+    assert.doesNotMatch(printed.text,/Destinatario|bultos/i)
+    if(i===1) await fs.promises.writeFile('.runtime/prestamo97.html',printed.html)
+  }
+  assert.equal((await db.collection('financial_movements').where('loanId','==',loanId).get()).size,1)
+  console.log('Desembolso impreso dos veces sin duplicar movimiento.')
   await page.screenshot({ path: `${evidenceDir}/desktop.png`, fullPage: true })
   await page.reload()
   await navigation.getByRole('button', { name: 'Afiliados & Aportes', exact: true }).click()

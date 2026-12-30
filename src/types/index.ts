@@ -536,6 +536,7 @@ export interface CashboxSessionClosingSummary {
 }
 
 export type FinancialMovementType =
+  | 'loan_disbursement' | 'general_expense' | 'loan_repayment' | 'fine_income' | 'origin_paid' | 'driver_route_cod_collected'
   | 'shipment_income'
   | 'passenger_ticket_income'
   | 'passenger_ticket_payout'
@@ -550,6 +551,8 @@ export type FinancialMovementType =
   | 'adjustment'
 
 export interface FinancialMovement {
+  receiptNumber?: string
+  category?: string
   id: string
   shiftId: string
   branchId: string

@@ -181,7 +181,7 @@ export class PrintEngineService {
           const template = options.documentTemplate || { ...createDefaultDocumentTemplate('shipment_guide'), paperFormat: paperFormat === '58mm' ? '58mm' : '80mm' as const }
           const printOptions = { ...options, documentTemplate: template }
           result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 0 })
-          if (result.success && (homeGuide || guideCopies === 2 || (guideCopies === undefined && template.secondCopyEnabled))) {
+          if (result.success && (homeGuide || guideCopies !== 1)) {
             result = await printViaBrowserDialog(documentWithPresentation, template.paperFormat, { ...printOptions, copyIndex: 1 })
             if (result.success) result.message = 'Chrome recibió los trabajos de cliente y agencia. Compruebe las dos copias en la impresora.'
             else result.message = 'El flujo de cliente terminó. Copia de agencia sin confirmar. ' + result.message
